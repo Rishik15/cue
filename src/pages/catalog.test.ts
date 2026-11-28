@@ -39,7 +39,7 @@ const snippet = { id: 1, name: "a", triggers: ["a"], body: "b", uses: 0, last_us
 /** What Rust would answer, in the smallest form each page needs. Input: the command. Return: its answer. */
 const answer = (cmd: string): unknown => {
   if (cmd === "list_models") return { revision: 1, models: ["speech", "text", "dictionary"].map(model) };
-  if (cmd === "shortcut_catalog") return { revision: 1, health: "ok", last_error: null, shortcuts: ["dictation", "selection", "grab", "define", "notes"].map(shortcut) };
+  if (cmd === "shortcut_catalog") return { revision: 1, health: "ok", last_error: null, shortcuts: ["dictation", "selection", "grab", "define", "notes", "settings"].map(shortcut) };
   if (cmd === "list_snippets") return { snippets: [snippet], folders: [] };
   if (cmd === "get_stats") return { wpm: 0, words: 0, speakingSecs: 0, savedSecs: 0, days: [] };
   return [];

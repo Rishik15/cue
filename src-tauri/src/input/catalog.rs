@@ -1,6 +1,6 @@
 //! File: input/catalog.rs
 //! Purpose: The one place every Cue shortcut is defined. A new shortcut is one `Spec` row here and one row on the Shortcuts page, which draws from the catalog snapshot.
-//! Contents: Run — what a shortcut does (Press on key down, or Hold on both edges); Spec — id, label, default and action; Catalog — the specs plus the observers of global Escape and typing; SPECS / CATALOG — Cue's five shortcuts.
+//! Contents: Run — what a shortcut does (Press on key down, or Hold on both edges); Spec — id, label, default and action; Catalog — the specs plus the observers of global Escape and typing; SPECS / CATALOG — Cue's six shortcuts.
 
 use tauri::AppHandle;
 
@@ -49,13 +49,15 @@ pub const SELECTION: &str = "selection";
 pub const GRAB: &str = "grab";
 pub const DEFINE: &str = "define";
 pub const NOTES: &str = "notes";
+pub const SETTINGS: &str = "settings";
 
-pub const SPECS: [Spec; 5] = [
+pub const SPECS: [Spec; 6] = [
     Spec::hold(DICTATION, "Dictation", (Mods::CTRL_L, Key::Space), crate::dictation::on_hotkey),
     Spec::press(SELECTION, "Transform Text", (CA, Key::Space), crate::selection::on_press),
     Spec::press(GRAB, "Grab Text", (CA, Key::G), crate::grab::on_press),
     Spec::press(DEFINE, "Dictionary", (CA, Key::D), crate::dictionary::on_press),
     Spec::press(NOTES, "Notes", (CA, Key::N), crate::notes::on_press),
+    Spec::press(SETTINGS, "Settings", (CA, Key::O), crate::tray::on_press),
 ];
 
 const _: () = assert!(

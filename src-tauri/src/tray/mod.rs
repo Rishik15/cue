@@ -2,7 +2,7 @@
 //! Purpose: Tray icon and settings-window lifecycle. Closing the settings window destroys it (frees the webview);
 //! Cue keeps running in the tray so the global shortcut stays active.
 //! Contents: init — builds the tray (right click opens the popup menu from `menu`, left click opens settings);
-//! SettingsWindow — the window's open lock, close tracker and pending page, one per app (managed by `lib::run`, never a static); Closing — the close-in-progress flag and its condvar; open_settings / open_settings_at — under one lock (open_with), focus the window or build it (build) from the config, after a closing one is gone (wait_for_close; with an update waiting, every open lands on About); request_page / take_start_page — the page the window was asked to show, kept until it takes it; note_window_event — tells it when the settings window starts and finishes closing.
+//! SettingsWindow — the window's open lock, close tracker and pending page, one per app (managed by `lib::run`, never a static); Closing — the close-in-progress flag and its condvar; on_press — the Settings shortcut, which opens or focuses the window on its own thread; open_settings / open_settings_at — under one lock (open_with), focus the window or build it (build) from the config, after a closing one is gone (wait_for_close; with an update waiting, every open lands on About); request_page / take_start_page — the page the window was asked to show, kept until it takes it; note_window_event — tells it when the settings window starts and finishes closing.
 
 mod menu;
 #[cfg(test)]
@@ -126,6 +126,12 @@ pub fn take_start_page(state: tauri::State<'_, SettingsWindow>) -> Option<&'stat
 /// Opening the settings while an update waits starts on About, until it is installed.
 pub fn open_settings(app: &AppHandle) {
     open_settings_at(app, crate::update::ready_version(app).is_some().then_some("about"));
+}
+
+/// The Settings shortcut: opens the window, or focuses it when open, on its own thread so a slow first build or a close being waited out never holds up the input effects thread. Input: the app.
+pub fn on_press(app: &AppHandle) {
+    let handle = app.clone();
+    crate::guard::spawn_or_report(app, "open-settings", 512 * 1024, "Settings", move || open_settings(&handle));
 }
 
 /// Brings the window forward: records `page` if given and tells the window, restores it if minimized, shows and focuses it.

@@ -24,6 +24,8 @@ fn toggles_take_only_booleans() {
     assert!(accepted("show_overlay", json!(false)));
     assert!(!accepted("show_overlay", json!("true")));
     assert!(!accepted("notes_enabled", json!(1)));
+    assert!(accepted("settings_shortcut_on", json!(false)));
+    assert!(!accepted("settings_shortcut_on", json!("false")));
     assert_eq!(validate("check_updates", &json!(null)), Err("Invalid value for check_updates.".into()));
 }
 
