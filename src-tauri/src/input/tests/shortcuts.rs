@@ -63,13 +63,17 @@ fn a_press_shortcut_runs_on_key_down() {
     let _ = CA;
 }
 
-/// In Cue's real catalog Ctrl+Alt+O is the Settings shortcut: one press runs it once on key down, and no two shortcuts share a default.
+/// In Cue's real catalog Ctrl+Alt+O is the Settings shortcut, wired to `tray::on_press`: one press runs it once on key down, and no two shortcuts share a default.
 #[test]
 fn ctrl_alt_o_opens_the_settings() {
     let specs = crate::input::CATALOG.specs;
     let idx = specs.iter().position(|s| s.id == crate::input::catalog::SETTINGS).expect("settings row");
     assert_eq!(specs[idx].default, (CA, Key::O));
-    assert!(matches!(specs[idx].run, crate::input::catalog::Run::Press(_)));
+    let on_press: fn(&tauri::AppHandle) = crate::tray::on_press;
+    assert!(
+        matches!(specs[idx].run, crate::input::catalog::Run::Press(f) if std::ptr::fn_addr_eq(f, on_press)),
+        "the row runs tray::on_press"
+    );
     let defaults: std::collections::HashSet<_> = specs.iter().map(|s| s.default).collect();
     assert_eq!(defaults.len(), specs.len(), "default chords are distinct");
     let f = Fake::new(&crate::input::CATALOG);
