@@ -1,6 +1,6 @@
 /**
  * File: notes/TimerGutter.tsx
- * Purpose: The timer's strip in the card's left margin: stopwatch (scale on top, dots fill upward, elapsed at the bottom), countdown (time left on top, the dots drain toward it) or pomodoro (rounds, then time left). Click, Enter or Space pauses (the strip takes keyboard focus), double-click stops.
+ * Purpose: The timer's strip in the card's left margin: stopwatch (scale on top, dots fill upward, elapsed at the bottom), countdown (time left on top, the dots drain toward it) or pomodoro (rounds, then time left). Click, Enter or Space pauses (the strip takes Tab focus; Enter or Space then hands the keyboard back through `onKeyPause`), double-click stops.
  * Contents: TimerGutter — drawn from `useTimer`'s clock; Clock — what it needs.
  */
 import { For, onCleanup, Show } from "solid-js";
@@ -13,8 +13,8 @@ const CLICK_MS = 250;
 /** The time groups, one per line. Input: the groups. Return: the lines. */
 const Nums = (p: { groups: string[] }) => <For each={p.groups}>{(g) => <span class="note-row note-time t-micro tabular-nums note-num">{g}</span>}</For>;
 
-/** The timer strip. Input: the clock to draw and the pause and stop handlers. Return: the focusable strip. */
-export function TimerGutter(p: { clock: Clock; onPause: () => void; onStop: () => void }) {
+/** The timer strip. Input: the clock to draw, the pause and stop handlers, and `onKeyPause`, called after a keyboard pause to give the keyboard back. Return: the focusable strip. */
+export function TimerGutter(p: { clock: Clock; onPause: () => void; onKeyPause: () => void; onStop: () => void }) {
   let wait = 0;
   onCleanup(() => clearTimeout(wait));
   const stopwatch = () => p.clock.kind === "stopwatch";
@@ -24,7 +24,7 @@ export function TimerGutter(p: { clock: Clock; onPause: () => void; onStop: () =
       role="button"
       aria-label="Pause or resume timer"
       tabindex="0"
-      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); p.onPause(); } }}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); p.onPause(); p.onKeyPause(); } }}
       data-kind={p.clock.kind}
       data-muted={p.clock.paused ? "" : undefined}
       onClick={() => { clearTimeout(wait); wait = window.setTimeout(p.onPause, CLICK_MS); }}
