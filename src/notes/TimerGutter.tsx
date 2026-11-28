@@ -13,7 +13,7 @@ const CLICK_MS = 250;
 /** The time groups, one per line. Input: the groups. Return: the lines. */
 const Nums = (p: { groups: string[] }) => <For each={p.groups}>{(g) => <span class="note-row note-time t-micro tabular-nums note-num">{g}</span>}</For>;
 
-/** The timer strip. Input: the clock to draw, the pause and stop handlers, and `onKeyPause`, called after a keyboard pause to give the keyboard back. Return: the focusable strip. */
+/** The timer strip. Input: the clock to draw, the pause and stop handlers, and `onKeyPause`, called after a keyboard pause to give the keyboard back. Return: the focusable strip, which yields the keyboard to the editor (`data-yields-focus`). */
 export function TimerGutter(p: { clock: Clock; onPause: () => void; onKeyPause: () => void; onStop: () => void }) {
   let wait = 0;
   onCleanup(() => clearTimeout(wait));
@@ -24,6 +24,7 @@ export function TimerGutter(p: { clock: Clock; onPause: () => void; onKeyPause: 
       role="button"
       aria-label="Pause or resume timer"
       tabindex="0"
+      data-yields-focus
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); p.onPause(); p.onKeyPause(); } }}
       data-kind={p.clock.kind}
       data-muted={p.clock.paused ? "" : undefined}

@@ -111,4 +111,17 @@ describe("useNoteKeys focus ownership", () => {
     expect(document.activeElement).toBe(list);
     dispose();
   });
+
+  it("takes the keyboard back from a focused timer strip on notes-focus", async () => {
+    const { editor, dispose } = setup();
+    const strip = place("div");
+    strip.tabIndex = 0;
+    strip.setAttribute("data-yields-focus", "");
+    strip.focus();
+    await vi.waitFor(async () => {
+      await emit("notes-focus");
+      expect(document.activeElement).toBe(editor);
+    });
+    dispose();
+  });
 });
