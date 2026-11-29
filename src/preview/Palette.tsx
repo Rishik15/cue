@@ -44,10 +44,10 @@ function Row(p: { item: Item; selected: boolean; query: string; onPick: () => vo
 /** The shown actions grouped under their headings. Inputs: the rows, the highlighted index, the filter and the pick handler. Return: the list. */
 function Rows(p: { rows: Item[]; active: number; query: string; onPick: (index: number) => void }) {
   const position = createMemo(() => new Map(p.rows.map((r, i) => [r.id, i])));
-  // Arrow keys move the highlight, not the scroll position: keep the highlighted row in view.
+  // Arrow keys move the highlight, not the scroll position: keep the highlighted row in view, with a row of look-ahead (`scroll-py-12`) so it never hugs the edge.
   createEffect(on(() => p.active, () => document.querySelector('[role="listbox"] [aria-selected="true"]')?.scrollIntoView({ block: "nearest" })));
   return (
-    <div class="thin-scroll flex min-h-0 flex-col gap-3 overflow-y-auto px-2 py-3" id="palette-list" role="listbox" aria-label="Actions">
+    <div class="thin-scroll flex min-h-0 scroll-py-12 flex-col gap-3 overflow-y-auto px-2 py-3" id="palette-list" role="listbox" aria-label="Actions">
       <For each={GROUPS} >
         {(g) => (
           <Show when={p.rows.some((r) => r.group === g.id)}>
