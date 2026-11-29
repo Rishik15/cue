@@ -7,9 +7,9 @@ use tauri::{AppHandle, Window};
 
 use super::book::{Entry, Hit};
 use super::label::id_of;
-use super::placement::{self, Placed, Request, Side};
 use super::state::{Download, Mode};
 use super::{catalog, dismiss_if, installed_book, saved, send, state, window};
+use crate::placement::{self, Placed, Request, Side};
 
 /// What a command answers to a page whose window is not the open one.
 const CLOSED: &str = "This window is closed.";

@@ -54,7 +54,7 @@ pub use clip_watch::{stop as stop_clipboard_watch, watch as watch_clipboard};
 pub use clipboard::set_plain_text as copy_text;
 pub use clipboard::unicode_text as clipboard_text;
 pub use clock::local_time;
-pub use context::{focused_is_password, uia_selection};
+pub use context::focused_is_password;
 pub use disk::free_bytes;
 pub use focus::{capture_target, focus_window, foreground_window, press_target, raise_window, window_owner};
 pub use front_watch::{class_and_owner, in_front, roots, watch as watch_front, FrontWatch};
@@ -67,7 +67,7 @@ pub use input::{lift_blocked, os_modifiers, send_keys, send_menu_mask, start_inp
 pub use insert::{insert, replace, replace_rich};
 pub use mem::trim_working_set;
 pub use menu::menu_open_at_press;
-pub use monitor::{displays, work_area_of};
+pub use monitor::work_area_of;
 pub use open::{open_url, run_installer};
 pub use popup::show_menu;
 pub use port_owner::port_owner;
@@ -75,7 +75,7 @@ pub use process::{
     background_engine, background_thread, disable_power_throttling, end_with_parent, harden_process, hide_console, performance_cores,
     process_killer,
 };
-pub use screen::{caret_in, pointer_box, selection_anchor};
+pub use screen::pointer_box;
 pub use sound::play_wav;
 pub use text_read::{read, wake as wake_clipboard_waits, Grace};
 pub use theme::system_uses_dark_theme;

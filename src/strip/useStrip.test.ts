@@ -18,8 +18,6 @@ const GOOD = {
   ],
   chips: [0, 1],
   theme: {},
-  anchor: { x: 10, y: 10, w: 100, h: 18 },
-  work: { x: 0, y: 0, w: 1280, h: 680 },
 };
 
 /** The roots of the hooks a test mounted, disposed after it so no old page hears the next test's keys. */

@@ -1,6 +1,6 @@
 //! File: selection.rs
-//! Purpose: The selection shortcut: copy the selected text and open the Transform Text strip beside it (`strip`), a few chips and a command list of every action that changes it; what the user pastes goes back into the field.
-//! Contents: on_press — shortcut pressed: take the window-level target at once (`platform::press_target`), run the flow on its own thread (one at a time; a press while the strip is up closes it, a press while a flow runs cancels it), logging the press and why one is ignored; gate — what a press does; cancel / stop_flow / stopped — Escape or a second press drops a flow still running, with its reason, and wakes its waits; flow — the thread: the flow under `BUSY`, then the read's grace after it; run — build the strip window, read the selection (`platform::read`), build the rows, open the strip (cancellation is checked after the read and right before the strip opens); same_selection — whether two readings are one selection; anchor — where the selection is on the screen; notice — log and show a pill line; selected — what a read means: the text, or the sentence saying why there is none.
+//! Purpose: The selection shortcut: copy the selected text and open the Transform Text strip at the mouse pointer (`strip`), a few chips and a command list of every action that changes it; what the user pastes goes back into the field.
+//! Contents: on_press — shortcut pressed: take the window-level target at once (`platform::press_target`), run the flow on its own thread (one at a time; a press while the strip is up closes it, a press while a flow runs cancels it), logging the press and why one is ignored; gate — what a press does; cancel / stop_flow / stopped — Escape or a second press drops a flow still running, with its reason, and wakes its waits; flow — the thread: the flow under `BUSY`, then the read's grace after it; run — build the strip window, read the selection (`platform::read`), build the rows, open the strip (cancellation is checked after the read and right before the strip opens); notice — log and show a pill line; selected — what a read means: the text, or the sentence saying why there is none.
 //! Escape and a second press bump `CURRENT` (`WHY` says which), so a cancelled flow opens nothing; `BUSY` stays held until the cancelled flow has cleaned up.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
@@ -9,10 +9,10 @@ use tauri::AppHandle;
 
 use crate::actions::Source;
 use crate::input::{Press, Stop};
-use crate::platform::{self, overlay, Grace, Read, Rect, Refusal, Target};
+use crate::platform::{self, overlay, Grace, Read, Refusal, Target};
 use crate::prefs::Prefs;
 use crate::rules::{self, model::Trigger};
-use crate::{palette, status, strip, text};
+use crate::{palette, placement, status, strip, text};
 
 /// Longest selection an action will work on: a runaway select-all in a huge document must not stall the flow or fill memory.
 const MAX_SELECTION_CHARS: usize = 200_000;
@@ -155,9 +155,9 @@ fn run<'a>(app: &AppHandle, id: u64, token: &'a Target, press: Press, cancel: &'
         notice("No action changes this text");
         return Some(grace);
     }
-    let Some(place) = anchor(&text) else {
+    let Some(place) = placement::at_pointer(platform::pointer_box(), platform::work_area_of(token.window)) else {
         strip::dismiss(app);
-        notice("Could not find the selection on the screen");
+        notice("Could not find the screen");
         return Some(grace);
     };
     if cancelled() {
@@ -166,18 +166,6 @@ fn run<'a>(app: &AppHandle, id: u64, token: &'a Target, press: Press, cancel: &'
     }
     strip::open(app, items, (text, program), token.clone(), place, press.at);
     Some(grace)
-}
-
-/// Whether two readings of one selection are the same text: the first 32 characters with all whitespace removed, so a copy and a UI Automation read that differ in line breaks or length still match. Input: the two texts. Return: the answer.
-pub(crate) fn same_selection(a: &str, b: &str) -> bool {
-    let start = |t: &str| t.split_whitespace().flat_map(str::chars).take(32).collect::<String>();
-    start(a) == start(b)
-}
-
-/// Where the selection is, with the work area and scale of the one monitor it is on: the rectangle UI Automation gives for the selection when it reads the same text, else the caret, else the pointer. Input: the copied text. Return: None when nothing can be placed.
-fn anchor(text: &str) -> Option<(Rect, Rect, f32)> {
-    let rect = platform::uia_selection(64).filter(|found| same_selection(&found.text, text)).and_then(|found| found.rect);
-    platform::selection_anchor(rect)
 }
 
 /// What a read means for Transform Text: the cleaned text (for the palette) and the HTML, or None after showing why there is none. A password field and a focus that moved show nothing (both are logged), a cancel shows nothing unless the keys were held past the limit. Input: the app and the read. Return: the texts.

@@ -24,6 +24,7 @@ mod mem;
 mod model_download;
 mod notes;
 mod palette;
+mod placement;
 mod platform;
 mod prefs;
 mod preview;

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::label::id_of;
-use super::placement::{Kind, Placed};
+use crate::placement::{Kind, Placed};
 use crate::platform::Rect;
 
 /// A second press this soon after the one that started the lookup is a double tap, not a request to close.
@@ -40,7 +40,7 @@ pub enum Download {
     OpenSettings(u64),
 }
 
-/// What a window points at: the selection's visible lines (never their union) or the box round the pointer (the search window), what they are and the reading direction.
+/// What a window points at: the box round the pointer, which window it is (a Card points its notch at it) and the reading direction.
 pub struct Anchor {
     pub lines: Vec<Rect>,
     pub kind: Kind,

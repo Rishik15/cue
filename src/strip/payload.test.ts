@@ -1,10 +1,10 @@
 /**
  * File: strip/payload.test.ts
- * Purpose: Protect the check on Rust's open event: a good payload passes whole, and each kind of malformed one (bad session, no rows, a row of the wrong shape (a missing diff policy included) or unknown group, chips out of range or repeated, a non-finite rectangle, a theme of the wrong type) is refused.
- * Contents: cases for asOpen.
+ * Purpose: Protect the checks on what Rust sends: a good open event passes whole, and each kind of malformed one (bad session, no rows, a row of the wrong shape (a missing diff policy included) or unknown group, chips out of range or repeated, a theme of the wrong type) is refused; a placement's answer passes only with a known side and finite lengths.
+ * Contents: cases for asOpen and isFrame.
  */
 import { describe, expect, it } from "vitest";
-import { asOpen } from "./payload";
+import { asOpen, isFrame } from "./payload";
 
 const GOOD = {
   session: 3,
@@ -12,8 +12,6 @@ const GOOD = {
   rows: [{ id: "action:upper_case", name: "Uppercase", hint: "Convert to capital letters", group: "convert", model: false, diff: false, result: "HELLO" }],
   chips: [0],
   theme: { theme_family: "github", theme_mode: "Dark" },
-  anchor: { x: 10, y: 20, w: 100, h: 18 },
-  work: { x: 0, y: 0, w: 1280, h: 680 },
 };
 
 describe("asOpen", () => {
@@ -35,10 +33,18 @@ describe("asOpen", () => {
       { ...GOOD, rows: [{ ...row, diff: undefined }] },
       { ...GOOD, chips: [1] },
       { ...GOOD, chips: [0, 0] },
-      { ...GOOD, anchor: { ...GOOD.anchor, x: Number.NaN } },
-      { ...GOOD, work: { ...GOOD.work, w: -1 } },
       { ...GOOD, theme: { theme_mode: 1 } },
     ];
     for (const b of bad) expect(asOpen(b)).toBeNull();
+  });
+});
+
+describe("isFrame", () => {
+  it("accepts a side of the pointer with finite lengths and refuses anything else", () => {
+    const good = { side: "above", tall: 360, w: 332, h: 392 };
+    expect(isFrame(good)).toBe(true);
+    for (const bad of [null, { ...good, side: "left" }, { ...good, tall: Number.NaN }, { ...good, w: 0 }, { ...good, h: "392" }, { side: "below" }]) {
+      expect(isFrame(bad)).toBe(false);
+    }
   });
 });

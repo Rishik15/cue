@@ -1,12 +1,11 @@
-//! File: dictionary/placement_tests.rs
-//! Purpose: Protect the card's placement with the cases of the placement research (physical coordinates, negative origins, scales, tiny and huge input, right to left, tall selections, each-side resize) and a property test that a card is always inside the work area.
-//! Contents: tests of `to_px`, `anchor`, `place` (a card beside a selection and the search window beside the pointer), `centred`, `resize`, `choose_display`, `clip_lines`, `is_rtl` and `Placed::arrow`.
+//! File: placement/tests.rs
+//! Purpose: Protect placement with the cases of the placement research (physical coordinates, negative origins, scales, tiny and huge input, right to left, tall anchors, each-side resize), the Card, the Search window and the strip at the pointer near every edge and corner of a monitor (a taskbar seam included), and a property test that a window is always inside the work area.
+//! Contents: tests of `to_px`, `at_pointer` (a taskbar seam included), `place` (a Card pointing at its anchor, the Search window beside the pointer and the strip only above or below it), `centred`, `resize`, `clip_lines`, `is_rtl` and `Placed::arrow`.
 
 use proptest::prelude::*;
 
-use super::placement::{
-    anchor, centred, choose_display, clip_lines, is_rtl, place, resize, to_px, Kind, Placed, Request, Side, ARROW_INSET, ARROW_OFFSET,
-};
+use super::display::clip_lines;
+use super::{at_pointer, centred, is_rtl, place, resize, to_px, Kind, Placed, Request, Side, ARROW_INSET, ARROW_OFFSET};
 use crate::platform::Rect;
 
 /// A rectangle from its four sides.
@@ -16,9 +15,9 @@ const fn r(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
 
 const WORK: Rect = r(0, 0, 1920, 1080);
 
-/// A selection request for a 300 by 200 card on the standard work area at scale 1.
+/// A Card request for a 300 by 200 card on the standard work area at scale 1.
 fn ask(lines: &[Rect]) -> Request<'_> {
-    Request { lines, kind: Kind::Selection, work: WORK, size: (300, 200), scale: 1.0, rtl: false }
+    Request { lines, kind: Kind::Card, work: WORK, size: (300, 200), scale: 1.0, rtl: false }
 }
 
 /// Whether `inner` lies inside `outer`.
@@ -93,51 +92,32 @@ fn a_wrapped_selection_anchors_to_its_last_and_first_lines() {
     assert!(low.iter().all(|l| !overlap(l, &above.rect)));
 }
 
-/// Two distant paragraphs: the card sits at the last line, never at the middle of their union, and the monitor with more of the lines wins.
+/// Two distant paragraphs: the card sits at the last line, never at the middle of their union.
 #[test]
 fn distant_paragraphs_anchor_on_a_line_not_on_their_union() {
     let lines = [r(100, 100, 200, 120), r(100, 700, 200, 720)];
     let got = place(&ask(&lines)).expect("placed");
     assert_eq!((got.side, got.rect.top), (Side::Below, 731));
-    let works = [r(-1920, 0, 0, 1080), r(0, 0, 1920, 1080)];
-    assert_eq!(choose_display(&[r(-100, 100, 50, 120)], &works), Some(0));
-    assert_eq!(choose_display(&[r(-100, 100, 50, 120), r(0, 300, 400, 320)], &works), Some(1));
 }
 
-/// Right to left aligns a caret's card's right edge with the line's end and puts a selection card's arrow 36 px from its right edge, and the first strong letter tells the direction.
+/// Right to left aligns a notchless window's right edge with the anchor's end and puts a Card's arrow 36 px from its right edge, and the first strong letter tells the direction.
 #[test]
 fn right_to_left_aligns_the_right_edge() {
-    let caret = place(&Request { rtl: true, kind: Kind::Caret, ..ask(&[r(900, 300, 1000, 320)]) }).expect("placed");
-    assert_eq!((caret.side, caret.rect.right), (Side::Below, 1000));
+    let plain = place(&Request { rtl: true, kind: Kind::Search, ..ask(&[r(900, 300, 1000, 320)]) }).expect("placed");
+    assert_eq!((plain.side, plain.rect.right), (Side::Below, 1000));
     let selection = place(&Request { rtl: true, ..ask(&[r(900, 300, 1000, 320)]) }).expect("placed");
     assert_eq!((selection.rect.right, selection.arrow(34)), (986, Some(264)));
     assert!(is_rtl("\u{5e9}\u{5dc}\u{5d5}\u{5dd} world") && is_rtl("123 \u{627}\u{644}") && !is_rtl("hello \u{5e9}") && !is_rtl("123"));
 }
 
-/// Lines off one monitor, between two, or on none are clipped or moved onto the chosen work area; the nearest monitor wins when none overlaps.
+/// Lines partly off a work area are clipped to it, and lines wholly off it are moved onto its nearest edge.
 #[test]
-fn lines_are_clipped_to_the_chosen_monitor() {
+fn lines_are_clipped_to_the_work_area() {
     let works = [r(-1920, 0, 0, 1080), r(0, 0, 1920, 1080)];
-    assert_eq!(choose_display(&[r(5000, 100, 5100, 120)], &works), Some(1));
-    assert_eq!(choose_display(&[r(-5000, 100, -4900, 120)], &works), Some(0));
-    assert_eq!(choose_display(&[r(1, 1, 2, 2)], &[r(0, 0, 0, 0)]), None);
     assert_eq!(clip_lines(&[r(-100, 100, 50, 120)], works[1]), [r(0, 100, 50, 120)]);
     let moved = clip_lines(&[r(5000, 100, 5100, 120)], works[1]);
     assert_eq!(moved, [r(1820, 100, 1920, 120)]);
     assert!(clip_lines(&[r(0, 0, 0, 0)], works[1]).is_empty());
-}
-
-/// A selection that wraps across the seam of two side-by-side monitors goes to the monitor holding most of it, is clipped to that one, and its card is placed wholly inside it.
-#[test]
-fn a_selection_across_two_monitors_is_placed_on_the_one_with_most_of_it() {
-    let works = [r(0, 0, 1920, 1080), r(1920, 0, 3840, 1080)];
-    let lines = [r(1800, 300, 2100, 320)];
-    let chosen = choose_display(&lines, &works).expect("a monitor");
-    assert_eq!(chosen, 1);
-    let clipped = clip_lines(&lines, works[chosen]);
-    assert_eq!(clipped, [r(1920, 300, 2100, 320)]);
-    let got = place(&Request { work: works[chosen], ..ask(&clipped) }).expect("placed");
-    assert!(inside(&got.rect, &works[chosen]));
 }
 
 /// A work area with a negative origin and the taskbar cut out is never left, and the card stays on its own monitor.
@@ -184,14 +164,12 @@ fn a_tall_selection_gets_the_card_beside_it() {
     assert_eq!(got.target, Some(550));
 }
 
-/// A caret or the pointer gets a tighter gap and no arrow; the same lines as a selection get the arrow.
+/// The Search window gets a tighter gap and no arrow; a Card at the same anchor gets the arrow.
 #[test]
-fn a_caret_or_the_pointer_has_a_tight_gap_and_no_arrow() {
+fn the_search_window_has_a_tight_gap_and_no_arrow() {
     let line = r(500, 300, 560, 320);
-    for kind in [Kind::Caret, Kind::Cursor] {
-        let got = place(&Request { kind, ..ask(&[line]) }).expect("placed");
-        assert_eq!((got.rect.top, got.target, got.arrow(12)), (324, None, None));
-    }
+    let got = place(&Request { kind: Kind::Search, ..ask(&[line]) }).expect("placed");
+    assert_eq!((got.rect.top, got.target, got.arrow(12)), (324, None, None));
     assert!(place(&ask(&[line])).expect("placed").arrow(12).is_some());
 }
 
@@ -237,21 +215,21 @@ const fn pointer(x: i32, y: i32) -> Rect {
 }
 
 /// A search window anchored at the pointer on `work`.
-fn at_pointer(at: Rect, work: Rect) -> Placed {
-    place(&Request { lines: &[at], kind: Kind::Cursor, work, size: SEARCH, scale: 1.0, rtl: false }).expect("placed")
+fn search_at(at: Rect, work: Rect) -> Placed {
+    place(&Request { lines: &[at], kind: Kind::Search, work, size: SEARCH, scale: 1.0, rtl: false }).expect("placed")
 }
 
 /// With room, the search window opens below and to the right of the pointer, 4 px under its box, with no arrow.
 #[test]
 fn the_search_window_opens_below_right_of_the_pointer() {
-    let got = at_pointer(pointer(800, 400), WORK);
+    let got = search_at(pointer(800, 400), WORK);
     assert_eq!((got.side, got.rect, got.arrow(12)), (Side::Below, r(788, 414, 1148, 774), None));
 }
 
 /// Near the right edge the search window flips to the pointer's left (its right edge at the pointer's box) instead of sliding under it, and keeps that edge when it is resized.
 #[test]
 fn the_search_window_flips_left_near_the_right_edge() {
-    let got = at_pointer(pointer(1800, 400), WORK);
+    let got = search_at(pointer(1800, 400), WORK);
     assert_eq!((got.side, got.rect), (Side::Below, r(1452, 414, 1812, 774)));
     assert_eq!(resize(&got, (300, 420), WORK, 1.0).expect("resized").rect.right, 1812);
 }
@@ -259,18 +237,15 @@ fn the_search_window_flips_left_near_the_right_edge() {
 /// Near the bottom edge the search window flips above the pointer, 4 px over its box.
 #[test]
 fn the_search_window_flips_above_near_the_bottom_edge() {
-    let got = at_pointer(pointer(800, 1000), WORK);
+    let got = search_at(pointer(800, 1000), WORK);
     assert_eq!((got.side, got.rect), (Side::Above, r(788, 626, 1148, 986)));
 }
 
-/// On a monitor left of the primary (negative origin) the pointer's monitor is chosen and, in its bottom right corner, the window flips above and left and stays inside that work area.
+/// On a monitor left of the primary (negative origin), in its bottom right corner, the window flips above and left and stays inside that work area.
 #[test]
 fn the_search_window_stays_on_the_pointers_monitor_with_a_negative_origin() {
-    let works = [r(0, 0, 1920, 1040), r(-1920, 0, 0, 1040)];
-    let at = pointer(-100, 1000);
-    let work = works[choose_display(&[at], &works).expect("monitor")];
-    assert_eq!(work, works[1]);
-    let got = at_pointer(clip_lines(&[at], work)[0], work);
+    let work = r(-1920, 0, 0, 1040);
+    let got = search_at(clip_lines(&[pointer(-100, 1000)], work)[0], work);
     assert_eq!((got.side, got.rect), (Side::Above, r(-448, 626, -88, 986)));
     assert!(inside(&got.rect, &work));
 }
@@ -305,7 +280,7 @@ proptest! {
     ) {
         let lines: Vec<Rect> = lines.into_iter().map(|(a, b, c, d)| r(a, b, c, d)).collect();
         let work = r(work.0, work.1, work.0 + work.2, work.1 + work.3);
-        if let Some(got) = place(&Request { lines: &lines, kind: Kind::Selection, work, size, scale, rtl }) {
+        if let Some(got) = place(&Request { lines: &lines, kind: Kind::Card, work, size, scale, rtl }) {
             prop_assert!(inside(&got.rect, &work));
             prop_assert!(got.rect.right > got.rect.left && got.rect.bottom > got.rect.top);
             let again = resize(&got, size, work, scale).expect("resize");
@@ -328,20 +303,6 @@ fn a_very_tall_card_is_cut_not_refused() {
     assert!(inside(&placed.rect, &WORK));
 }
 
-/// A caret with no width or height cannot be placed beside, so the pointer's box is used instead of closing the card; a usable caret is still preferred to the pointer, and a selection to both.
-#[test]
-fn an_empty_caret_falls_back_to_the_pointer() {
-    let pointer = r(500, 500, 524, 520);
-    for caret in [r(10, 10, 10, 30), r(10, 10, 12, 10), r(10, 10, 10, 10)] {
-        assert_eq!(anchor(&[], Some(caret), Some(pointer)), Some((vec![pointer], Kind::Cursor)), "{caret:?}");
-    }
-    let caret = r(10, 10, 12, 30);
-    assert_eq!(anchor(&[], Some(caret), Some(pointer)), Some((vec![caret], Kind::Caret)));
-    let line = r(50, 50, 90, 70);
-    assert_eq!(anchor(&[line], Some(caret), Some(pointer)), Some((vec![line], Kind::Selection)));
-    assert_eq!(anchor(&[], None, None), None);
-}
-
 /// A one-line selection placed on `side` at `scale`: the work area and line (in dip, scaled to physical pixels) that leave only that side free. Input: the side and the scale. Return: the work area and the line in physical pixels.
 fn only_room_on(side: Side, scale: f64) -> (Rect, Rect) {
     let px = |v: f64| (v * scale).round() as i32;
@@ -361,7 +322,7 @@ fn the_arrow_points_at_the_middle_of_the_line_on_every_side_and_scale() {
         let px = |v: f64| (v * scale).round() as i32;
         for side in [Side::Below, Side::Above, Side::Right, Side::Left] {
             let (work, line) = only_room_on(side, scale);
-            let req = Request { lines: &[line], kind: Kind::Selection, work, size: (px(300.0), px(200.0)), scale, rtl };
+            let req = Request { lines: &[line], kind: Kind::Card, work, size: (px(300.0), px(200.0)), scale, rtl };
             let got = place(&req).expect("placed");
             assert_eq!(got.side, side, "{scale}");
             let arrow = got.arrow(px(ARROW_INSET)).expect("arrow");
@@ -393,7 +354,7 @@ fn a_card_pushed_by_the_screen_edge_keeps_its_arrow_off_the_corner() {
         let line = r(0, px(300.0), px(20.0), px(320.0));
         let req = Request {
             lines: &[line],
-            kind: Kind::Selection,
+            kind: Kind::Card,
             work: r(0, 0, px(1920.0), px(1080.0)),
             size: (px(300.0), px(200.0)),
             scale,
@@ -413,7 +374,7 @@ fn a_card_pushed_by_the_right_edge_slides_its_arrow_to_stay_on_the_word() {
         let line = r(px(1690.0), px(300.0), px(1710.0), px(320.0));
         let req = Request {
             lines: &[line],
-            kind: Kind::Selection,
+            kind: Kind::Card,
             work: r(0, 0, px(1920.0), px(1080.0)),
             size: (px(300.0), px(200.0)),
             scale,
@@ -435,7 +396,7 @@ fn a_pushed_right_to_left_or_side_card_slides_its_arrow_to_stay_on_the_word() {
         let rtl_line = r(px(120.0), px(300.0), px(140.0), px(320.0));
         let req = Request {
             lines: &[rtl_line],
-            kind: Kind::Selection,
+            kind: Kind::Card,
             work: r(0, 0, px(1920.0), px(1080.0)),
             size: (px(300.0), px(200.0)),
             scale,
@@ -448,7 +409,7 @@ fn a_pushed_right_to_left_or_side_card_slides_its_arrow_to_stay_on_the_word() {
         let side_line = r(px(500.0), px(200.0), px(560.0), px(220.0));
         let req = Request {
             lines: &[side_line],
-            kind: Kind::Selection,
+            kind: Kind::Card,
             work: r(0, 0, px(1920.0), px(320.0)),
             size: (px(300.0), px(200.0)),
             scale,
@@ -460,4 +421,109 @@ fn a_pushed_right_to_left_or_side_card_slides_its_arrow_to_stay_on_the_word() {
         assert_eq!(got.rect.top + arrow, (side_line.top + side_line.bottom) / 2, "{scale}");
         assert!(arrow > px(ARROW_OFFSET), "{scale}");
     }
+}
+
+/// A 1920 by 1080 dip monitor at `scale` left of and above the primary (a negative origin): its work area and scale, as `platform::pointer_box` returns them with the box. Input: the scale. Return: both.
+fn left_monitor(scale: f64) -> (Rect, f32) {
+    let px = |v: f64| (v * scale).round() as i32;
+    (r(-px(1920.0), -px(100.0), 0, px(980.0)), scale as f32)
+}
+
+/// What `platform::pointer_box` gives for a pointer `(x, y)` dip from the left monitor's top-left at `scale`: a 24 by 20 dip box round it with that monitor. Input: the point in dip and the scale. Return: the box with the monitor's work area and scale, and the pointer in physical pixels.
+fn pointer_on_left(x: f64, y: f64, scale: f64) -> ((Rect, Rect, f32), (i32, i32)) {
+    let px = |v: f64| (v * scale).round() as i32;
+    let (cx, cy) = (px(x - 1920.0), px(y - 100.0));
+    let (work, s) = left_monitor(scale);
+    ((r(cx - px(12.0), cy - px(10.0), cx + px(12.0), cy + px(10.0)), work, s), (cx, cy))
+}
+
+/// One window of `kind` and `size` (dip) at the pointer `(x, y)` on the left monitor at `scale`, checked: on the pointer's monitor and inside its margin, never over the pointer's box, below it unless the pointer is at the bottom edge; the Search window and the strip start at the box or, with no room on the right, end at it; the Card's notch is at the box's middle, slid along the edge only as far as the corner inset allows. Input: the window, its size, the pointer and the scale.
+fn check_at_pointer(kind: Kind, size: (f64, f64), (x, y): (f64, f64), scale: f64) {
+    let px = |v: f64| (v * scale).round() as i32;
+    let (pointer, _) = pointer_on_left(x, y, scale);
+    let (at, work, s) = at_pointer(Some(pointer), None).expect("a monitor");
+    let at = at.expect("the pointer's box");
+    let case = format!("{kind:?} at {x},{y} scale {scale}");
+    assert_eq!((work, s), left_monitor(scale), "{case}");
+    let area = r(work.left + px(8.0), work.top + px(8.0), work.right - px(8.0), work.bottom - px(8.0));
+    let got = place(&Request { lines: &[at], kind, work, size: (px(size.0), px(size.1)), scale, rtl: false }).expect("placed");
+    assert!(inside(&got.rect, &area) && !overlap(&got.rect, &at), "{case} {got:?}");
+    assert_eq!(got.side, if y > 1000.0 { Side::Above } else { Side::Below }, "{case}");
+    let middle = (at.left + at.right) / 2;
+    match kind {
+        Kind::Card => {
+            let inset = px(ARROW_INSET);
+            let tip = got.rect.left + got.arrow(inset).expect("a notch");
+            assert_eq!(tip, middle.clamp(got.rect.left + inset, got.rect.right - inset), "{case}");
+        }
+        _ if x > 1500.0 => assert_eq!(got.rect.right, at.right.min(area.right), "{case}"),
+        _ => assert_eq!(got.rect.left, at.left.max(area.left), "{case}"),
+    }
+}
+
+/// The Card, the Search window and the strip's planned card open at the pointer with it in the middle, near and at each edge and in each corner of a monitor with a negative origin, at 100, 150 and 200 percent (see `check_at_pointer`).
+#[test]
+fn every_window_opens_at_the_pointer_near_every_edge_and_corner() {
+    for scale in [1.0, 1.5, 2.0] {
+        for at in [5.0, 960.0, 1800.0, 1915.0].into_iter().flat_map(|x| [5.0, 540.0, 1075.0].map(|y| (x, y))) {
+            check_at_pointer(Kind::Card, (300.0, 200.0), at, scale);
+            check_at_pointer(Kind::Search, (360.0, 360.0), at, scale);
+            check_at_pointer(Kind::Strip, (380.0, 360.0), at, scale);
+        }
+    }
+}
+
+/// With the pointer in the open, the Card's notch tip is on the pointer itself at every scale.
+#[test]
+fn the_cards_notch_points_at_the_pointer() {
+    for scale in [1.0, 1.5, 2.0] {
+        let (pointer, (cx, _)) = pointer_on_left(700.0, 400.0, scale);
+        let (at, work, _) = at_pointer(Some(pointer), None).expect("a monitor");
+        let lines = [at.expect("the pointer's box")];
+        let size = ((300.0 * scale).round() as i32, (200.0 * scale).round() as i32);
+        let got = place(&Request { lines: &lines, kind: Kind::Card, work, size, scale, rtl: false }).expect("placed");
+        assert_eq!(got.rect.left + got.arrow((ARROW_INSET * scale).round() as i32).expect("a notch"), cx, "{scale}");
+    }
+}
+
+/// A pointer on the taskbar of an upper monitor, just above the seam with a lower monitor whose work area starts right under it, stays on its own monitor (the one `platform::pointer_box` found under the point): its box, which only touches the lower work area, is moved onto the upper work area's bottom edge, and the window opens above it there at that monitor's scale.
+#[test]
+fn a_pointer_on_the_taskbar_at_a_monitor_seam_stays_on_its_monitor() {
+    let upper = r(0, 0, 1920, 1040);
+    let pointer = r(788, 1068, 812, 1088);
+    let (at, work, scale) = at_pointer(Some((pointer, upper, 1.0)), Some((r(0, 1080, 1920, 2120), 2.0))).expect("a monitor");
+    assert_eq!((at, work, scale), (Some(r(788, 1020, 812, 1040)), upper, 1.0));
+    for kind in [Kind::Card, Kind::Search, Kind::Strip] {
+        let got =
+            place(&Request { lines: &[r(788, 1020, 812, 1040)], kind, work, size: (360, 360), scale: 1.0, rtl: false }).expect("placed");
+        assert!(got.side == Side::Above && inside(&got.rect, &upper), "{kind:?} {got:?}");
+    }
+}
+
+/// With no pointer the window has no anchor (it is centred) on the shortcut's monitor; with no monitor at all nothing opens.
+#[test]
+fn without_the_pointer_the_window_is_centred_on_the_shortcuts_monitor() {
+    let fallback = (r(0, 0, 800, 600), 1.25);
+    assert_eq!(at_pointer(None, Some(fallback)), Some((None, fallback.0, fallback.1)));
+    assert_eq!(at_pointer(Some((r(1, 1, 20, 20), r(0, 0, 0, 0), 1.0)), Some(fallback)), Some((None, fallback.0, fallback.1)));
+    assert_eq!(at_pointer(None, None), None);
+    let got = centred(fallback.0, (360, 360), 1.25).expect("centred");
+    assert_eq!((got.side, got.rect), (Side::Centre, r(220, 120, 580, 480)));
+}
+
+/// The strip opens below the pointer when its tallest view fits there, above when it fits only there, and otherwise on the roomier side with its height cut to the room (its edge keeps the gap, never pushed over the pointer); it never goes beside the pointer, and has no notch.
+#[test]
+fn the_strip_takes_the_room_above_or_below_and_never_a_side() {
+    let strip = |top: i32, work: Rect| {
+        let at = r(500, top, 524, top + 20);
+        place(&Request { lines: &[at], kind: Kind::Strip, work, size: (380, 360), scale: 1.0, rtl: false }).expect("placed")
+    };
+    let below = strip(300, WORK);
+    assert_eq!((below.side, below.rect, below.target), (Side::Below, r(500, 324, 880, 684), None));
+    assert_eq!((strip(900, WORK).side, strip(900, WORK).rect.bottom), (Side::Above, 896));
+    let short = r(0, 0, 1920, 600);
+    let low = strip(330, short);
+    assert_eq!((low.side, low.rect), (Side::Above, r(500, 8, 880, 326)));
+    let high = strip(240, short);
+    assert_eq!((high.side, high.rect), (Side::Below, r(500, 264, 880, 592)));
 }

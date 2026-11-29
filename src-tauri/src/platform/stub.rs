@@ -159,11 +159,6 @@ pub fn machine_summary() -> String {
     String::new()
 }
 
-/// Twin of the Windows `selection_anchor`: no selection is located.
-pub fn selection_anchor(_selected: Option<super::Rect>) -> Option<(super::Rect, super::Rect, f32)> {
-    None
-}
-
 /// Twin of the Windows `extract_zip`: always fails.
 pub fn extract_zip(
     _archive: &std::path::Path,
@@ -288,23 +283,8 @@ pub fn watch_clipboard(_handler: Box<dyn Fn(String) + Send + Sync>) -> Result<()
 /// Twin of the Windows `stop_clipboard_watch`: nothing runs.
 pub fn stop_clipboard_watch() {}
 
-/// Twin of the Windows `uia_selection`: no selection is known.
-pub fn uia_selection(_limit: usize) -> Option<super::UiaSelection> {
-    None
-}
-
-/// Twin of the Windows `displays`: no monitor is known.
-pub fn displays() -> Vec<(super::Rect, f32)> {
-    Vec::new()
-}
-
-/// Twin of the Windows `caret_in`: no caret.
-pub fn caret_in(_window: isize) -> Option<super::Rect> {
-    None
-}
-
 /// Twin of the Windows `pointer_box`: no pointer.
-pub fn pointer_box() -> Option<super::Rect> {
+pub fn pointer_box() -> Option<(super::Rect, super::Rect, f32)> {
     None
 }
 

@@ -4,7 +4,7 @@
 
 use tauri::AppHandle;
 
-use super::bounds::Dip;
+use super::bounds::{Card, Frame};
 use super::{dismiss, send, state, window, LAST};
 use crate::text_log::Replace;
 use crate::{palette, preview, settings};
@@ -18,11 +18,11 @@ pub fn strip_ready(app: AppHandle) {
     }
 }
 
-/// The page measured its card for the view it now shows and asks for the window `rect` (dip, relative to the work area). The first call shows the window and gives it the keyboard; the timing of both is logged. A window that cannot take the keyboard is closed, since it could neither be used nor clicked away. Input: the session and the rectangle. Return: Err for a request that is not the open session's or not a sane rectangle, or when the window could not be shown.
+/// The page measured its card for the view it now shows (`card`, dip): Rust places the window round it at the card's place (`State::place`) and tells the page the side, the room and the window's size. The first call shows the window and gives it the keyboard; the timing of both is logged. A window that cannot take the keyboard is closed, since it could neither be used nor clicked away. Input: the session and the card. Return: the frame; Err for a request that is not the open session's or not a sane size, or when the window could not be shown.
 #[tauri::command]
-pub fn strip_place(app: AppHandle, session: u64, rect: Dip) -> Result<(), String> {
-    let found = state().place(session, rect);
-    let Some((physical, first, pressed)) = found else { return Err("This strip is closed or the size is not valid.".into()) };
+pub fn strip_place(app: AppHandle, session: u64, card: Card) -> Result<Frame, String> {
+    let found = state().place(session, card);
+    let Some((physical, frame, first, pressed)) = found else { return Err("This strip is closed or the size is not valid.".into()) };
     if first {
         crate::log::note(&format!("strip: first paint reported at {} ms", pressed.elapsed().as_millis()));
     }
@@ -33,7 +33,7 @@ pub fn strip_place(app: AppHandle, session: u64, rect: Dip) -> Result<(), String
     if first {
         crate::log::note(&format!("strip: visible at {} ms", pressed.elapsed().as_millis()));
     }
-    Ok(())
+    Ok(frame)
 }
 
 /// Runs row `id` as request `seq` of the session. A row with an exact result answers with it at once (the open event leaves results out for a long text); a text-model row runs, and a newer request, a cancel or a close makes it give up; its result is kept, checked against the current run under the state lock, so a run that finishes after a cancel or a newer run is dropped and Paste delivers exactly the run the page names. Each answer is logged ("strip: result ready") for the harnesses. Input: the session, the row id and the request number. Return: the result, or None when it changes nothing, failed (already reported) or is no longer wanted.
