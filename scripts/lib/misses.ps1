@@ -8,7 +8,7 @@ $selectionEnds = "strip: visible", "selection: press ignored", "selection: the f
 # Returns whether the log text since a press holds a line that ends the press. Input: the log text.
 function Test-PressEnded($log) { [bool]($selectionEnds | Where-Object { $log.Contains($_) }) }
 
-# Returns the outcome of one press from the log text since it: "copied", "none (no update)", "refused proof", "focus moved", "empty (field said nothing selected)", "press ignored: <reason>", "never reached on_press", "problem: <text>" or "other". Input: the log text.
+# Returns the outcome of one press from the log text since it: "copied", "none (no update)", "refused proof", "focus moved", "empty (copy held no text)", "press ignored: <reason>", "never reached on_press", "problem: <text>" or "other". Input: the log text.
 function Get-PressOutcome($log) {
   if (-not $log.Contains("selection: press")) { return "never reached on_press" }
   $ignored = [regex]::Match($log, "selection: press ignored: ([^\r\n]+)")
@@ -17,7 +17,7 @@ function Get-PressOutcome($log) {
   if ($log.Contains("not provably")) { return "refused proof" }
   if ($log.Contains("selection: no clipboard update")) { return "none (no update)" }
   if ($log.Contains("selection: copied") -and $log.Contains("strip: visible")) { return "copied" }
-  if ($log.Contains("selection: field Empty") -and $log.Contains("selection: Nothing selected")) { return "empty (field said nothing selected)" }
+  if ($log.Contains("selection: copied") -and $log.Contains("selection: Nothing selected")) { return "empty (copy held no text)" }
   $problem = [regex]::Match($log, "problem: ([^\r\n]+)")
   if ($problem.Success) { return "problem: " + $problem.Groups[1].Value }
   "other"

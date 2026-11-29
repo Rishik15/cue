@@ -17,12 +17,12 @@ pub fn read(copied: &Copied) -> (Option<&'static str>, String) {
 #[cfg(test)]
 mod tests {
     use super::{read, warning};
-    use crate::platform::{Copied, Target};
+    use crate::platform::Copied;
 
     /// A copy from a clipboard that was not put back is reported; one that was is not.
     #[test]
     fn a_copy_that_lost_the_clipboard_is_reported() {
-        let copy = |restored| Copied { text: "word".into(), html: None, restored, target: Target::default() };
+        let copy = |restored| Copied { text: "word".into(), restored };
         assert!(warning(&copy(false)).is_some());
         assert!(warning(&copy(true)).is_none());
     }
@@ -30,7 +30,7 @@ mod tests {
     /// A copy that cleans to nothing (spaces, `&nbsp;`, a hidden mark) still carries the lost-clipboard warning while the outcome is "search"; a clean word keeps both its text and its warning, and a restored one has none.
     #[test]
     fn a_copy_that_cleans_to_nothing_still_warns() {
-        let copy = |text: &str, restored| Copied { text: text.into(), html: None, restored, target: Target::default() };
+        let copy = |text: &str, restored| Copied { text: text.into(), restored };
         assert_eq!(read(&copy(" \u{A0}&nbsp;\u{200B}", false)), (warning(&copy("", false)), String::new()));
         assert!(read(&copy(" \u{A0}&nbsp;\u{200B}", false)).0.is_some());
         assert_eq!(read(&copy(" \u{A0}&nbsp;", true)), (None, String::new()));

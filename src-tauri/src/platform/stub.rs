@@ -108,12 +108,24 @@ pub fn foreground_app() -> String {
 /// Twin of the Windows `capture`: reading a selection is refused.
 pub fn capture(
     _target: super::Target,
-    _believe_empty: bool,
     _press: &crate::input::Press,
     _cancel: &dyn Fn() -> Option<crate::input::Stop>,
 ) -> (super::Capture, super::ReadTrace) {
     let why = "Reading the selection is not available on this platform yet.".into();
     (super::Capture::Refused(why), super::ReadTrace::ended(super::ReadOutcome::Error))
+}
+
+/// Twin of the Windows `Grace`: nothing waits for a late copy.
+pub struct Grace<'a>(std::marker::PhantomData<&'a ()>);
+
+/// Twin of the Windows `read`: reading a selection is refused. Return: the refusal and an empty grace.
+pub fn read<'a>(
+    _target: &'a super::Target,
+    _trigger: super::Trigger,
+    _cancel: &'a dyn Fn() -> Option<crate::input::Stop>,
+) -> (super::Read, Grace<'a>) {
+    let why = "Reading the selection is not available on this platform yet.".into();
+    (super::Read::Refused(super::Refusal::Failed(why)), Grace(std::marker::PhantomData))
 }
 
 /// Twin of the Windows `press_target`: a token for no window.

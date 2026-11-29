@@ -1,6 +1,6 @@
 //! File: delivery.rs
 //! Purpose: The platform-neutral vocabulary of text delivery, shared by the Windows backend and the stub so both have one surface: where the text is going (Target), how it is delivered, what follows it, and an honest receipt of what happened.
-//! Contents: Capture — what reading a selection found (text, empty, unknown or refused); ReadOutcome / ReadTrace — which branch of the read decided it (with the pill it shows by itself, `notice`), how long the copy took and how long the keys were held, for the per-press log line (never the text); Target — an opaque token for the window and field the text is for, with `NONE` and `same_as` (window, process and thread equal and, when the token carries a UIA runtime id, the same field: that id, or the same control type and automation id after an app rebuilt the element; a press-time placeholder token of a window with unstable ids, `has_unstable_field_ids`, compares the window level only); InsertOptions — how one delivery goes; Submit — the key pressed after the text; Receipt / Placement / Caret / ClipboardEnd — what happened, one fact each; InsertError — the receipt as the pill and status line need it.
+//! Contents: Capture — what reading a selection found (text, empty, unknown or refused); ReadOutcome / ReadTrace — which branch of the read decided it (with the pill it shows by itself, `notice`), how long the copy took, how long the keys were held and when a late copy came, for the per-press log line (never the text); Trigger / Read / Refusal — what starts a `read`, what it found and why it found nothing (with the sentence the user sees, `Refusal::sentence`); Target — an opaque token for the window and field the text is for, with `NONE` and `same_as` (window, process and thread equal and, when the token carries a UIA runtime id, the same field: that id, or the same control type and automation id after an app rebuilt the element; a press-time placeholder token of a window with unstable ids, `has_unstable_field_ids`, compares the window level only); InsertOptions — how one delivery goes; Submit — the key pressed after the text; Receipt / Placement / Caret / ClipboardEnd — what happened, one fact each; InsertError — the receipt as the pill and status line need it.
 //! A sent key is not a placed text: `Placement::Sent` means the input was injected, never that the app accepted it (only a UIA read-back could say so, and none is done), so nothing here is called confirmed.
 
 use std::fmt;
@@ -420,6 +420,8 @@ pub enum ReadOutcome {
     Reset,
     /// The shortcut's keys were held past the 5 s limit; nothing was sent.
     Held,
+    /// The copy keys could not be sent.
+    SendFailed,
 }
 
 impl ReadOutcome {
@@ -436,11 +438,72 @@ pub struct ReadTrace {
     pub copy: Option<Duration>,
     /// From the press to the release of the shortcut's keys; None when the read ended before the release.
     pub held: Option<Duration>,
+    /// From the copy keys to an update that came after the read deadline; None without one.
+    pub late: Option<Duration>,
 }
 
 impl ReadTrace {
     /// A read that ended without a clipboard update. Input: the deciding branch. Return: the trace with no copy time.
     pub fn ended(outcome: ReadOutcome) -> ReadTrace {
-        ReadTrace { outcome, copy: None, held: None }
+        ReadTrace { outcome, copy: None, held: None, late: None }
+    }
+}
+
+/// What starts a `read`: a shortcut press, whose release is waited for. shortcut: the read after a click (`AlreadyReleased`: no release wait, the modifier wait and stop still apply; `text_read::Desk::released` answers None for it) is added with its first caller in ticket 07.
+#[derive(Clone, Copy, Debug)]
+pub enum Trigger {
+    Press(crate::input::Press),
+}
+
+/// What one `read` of the selection found. `Text` is the raw copied text: the caller sanitizes it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Read {
+    /// A copy proved to be the target's answer to Cue's copy keys, with its HTML and the window-level target it came from.
+    Text { text: String, html: Option<String>, target: Target },
+    /// The copy keys went out and no clipboard update came by the deadline (or the copy held no text).
+    Nothing,
+    /// Nothing was read, for this reason.
+    Refused(Refusal),
+    /// Escape, a second press, a reset or keys held too long ended the read.
+    Cancelled(crate::input::Stop),
+}
+
+/// Why a `read` read nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The app runs as administrator; no key was sent.
+    Elevated,
+    /// The focused field is a password field; no key was sent.
+    Password,
+    /// Another Cue clipboard operation held the clipboard.
+    Busy,
+    /// The clipboard could not be borrowed, with the sentence saying why.
+    Borrow(String),
+    /// The clipboard changed before the copy keys; nothing was sent.
+    ForeignBeforeSend,
+    /// The foreground window or its focused control changed before the copy keys; nothing was sent.
+    FocusMoved,
+    /// The copy keys could not be sent.
+    SendFailed,
+    /// An update came, but not provably the target's copy.
+    Unproved,
+    /// The copied text was larger than the room for it.
+    TooLong,
+    /// A clipboard step failed, with the sentence saying why.
+    Failed(String),
+}
+
+impl Refusal {
+    /// The sentence the user is shown, None for a refusal that shows nothing (a password field, a focus that moved). Return: the sentence.
+    pub fn sentence(&self) -> Option<&str> {
+        Some(match self {
+            Refusal::Password | Refusal::FocusMoved => return None,
+            Refusal::Elevated => "This app runs as administrator, so Cue cannot read it",
+            Refusal::Busy => "Cue is busy with another clipboard operation. Try again.",
+            Refusal::Borrow(why) | Refusal::Failed(why) => why,
+            Refusal::ForeignBeforeSend | Refusal::Unproved => "Cue could not tell what was selected, so it used nothing",
+            Refusal::SendFailed => "Cue could not send the copy keys to the app.",
+            Refusal::TooLong => "Selection is too long",
+        })
     }
 }

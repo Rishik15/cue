@@ -46,6 +46,7 @@ fn every_read_outcome_has_its_word() {
         (ReadOutcome::Repress, "cancelled:repress"),
         (ReadOutcome::Reset, "cancelled:reset"),
         (ReadOutcome::Held, "cancelled:held"),
+        (ReadOutcome::SendFailed, "refused:send"),
     ];
     for (outcome, word) in cases {
         let line = read_line(outcome, None, None, None, ms(5), "x", "y");

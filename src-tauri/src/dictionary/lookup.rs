@@ -82,7 +82,7 @@ pub(super) fn pick(app: &AppHandle, target: &Target, press: &Press, cancel: &dyn
         crate::text_log::note_read(ReadTrace { held, ..ReadTrace::ended(ReadOutcome::Text) }, press.at.elapsed(), exe, &target.class);
         return Picked::Word(Selected { text: found.text, lines: found.lines });
     }
-    let (captured, trace) = platform::capture(target.clone(), true, press, cancel);
+    let (captured, trace) = platform::capture(target.clone(), press, cancel);
     crate::text_log::note_read(trace, press.at.elapsed(), exe, &target.class);
     if let Some(line) = trace.outcome.notice() {
         notice(line);

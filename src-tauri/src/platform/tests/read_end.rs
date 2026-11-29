@@ -54,7 +54,7 @@ fn an_unborrowed_clipboard_falls_back_to_ui_automation() {
     assert!(matches!(c, Capture::Unknown) && t.outcome == ReadOutcome::Focus);
     let bound = Target { window: 7, ..Target::default() };
     let (c, t) = conclude(Seen::NotBorrowed { why: "busy".into(), uia: Some(("hi".into(), Some(bound))) });
-    assert!(matches!(c, Capture::Text(ref x) if x.text == "hi" && x.html.is_none() && x.restored && x.target.window == 7));
+    assert!(matches!(c, Capture::Text(ref x) if x.text == "hi" && x.restored));
     assert_eq!((t.outcome, t.copy), (ReadOutcome::Text, None));
 }
 
@@ -78,10 +78,8 @@ fn a_copy_that_came_is_judged_with_its_time() {
         Seen::Copied(Box::new(Answer {
             accepted,
             text: text.map(str::to_string),
-            html: Some("<b>hi</b>".into()),
             too_large,
             restored: false,
-            bound: Target { window: 9, ..Target::default() },
             took: Duration::from_millis(14),
             stopped,
         }))
@@ -92,9 +90,7 @@ fn a_copy_that_came_is_judged_with_its_time() {
     let (c, t) = conclude(answer(true, None, true, None));
     assert_eq!((refused(&c), t.outcome, t.copy), ("The selection is too long.", ReadOutcome::TooLong, took));
     let (c, t) = conclude(answer(true, Some("hi"), false, None));
-    assert!(
-        matches!(c, Capture::Text(ref x) if x.text == "hi" && x.html.as_deref() == Some("<b>hi</b>") && !x.restored && x.target.window == 9)
-    );
+    assert!(matches!(c, Capture::Text(ref x) if x.text == "hi" && !x.restored));
     assert_eq!((t.outcome, t.copy), (ReadOutcome::Text, took));
     for text in [None, Some("")] {
         let (c, t) = conclude(answer(true, text, false, None));

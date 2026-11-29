@@ -47,13 +47,10 @@ pub(crate) struct Answer {
     /// Every sign ties it to the target's copy (`origin::accepted`).
     pub accepted: bool,
     pub text: Option<String>,
-    pub html: Option<String>,
     /// The text was larger than the room for it.
     pub too_large: bool,
     /// The user's clipboard was put back.
     pub restored: bool,
-    /// The field the copy is bound to.
-    pub bound: Target,
     /// From the copy keys to the clipboard update.
     pub took: Duration,
     /// Why the read had stopped by the time the copy was judged, if it had.
@@ -71,15 +68,13 @@ pub(crate) fn conclude(seen: Seen) -> (Capture, ReadTrace) {
         Seen::Failed(why) => (Capture::Refused(why), ReadOutcome::Error),
         Seen::NotBorrowed { why, uia: None } => (Capture::Refused(why), ReadOutcome::Borrow),
         Seen::NotBorrowed { uia: Some((_, None)), .. } => (Capture::Unknown, ReadOutcome::Focus),
-        Seen::NotBorrowed { uia: Some((text, Some(target))), .. } => {
-            (Capture::Text(Copied { text, html: None, restored: true, target }), ReadOutcome::Text)
-        }
+        Seen::NotBorrowed { uia: Some((text, Some(_))), .. } => (Capture::Text(Copied { text, restored: true }), ReadOutcome::Text),
         Seen::Stopped(stop) => (Capture::Cancelled, stopped(stop)),
         Seen::NoCopy { miss, said_empty } => (if said_empty { Capture::Empty } else { Capture::Unknown }, missed(miss)),
         Seen::Copied(answer) => {
             let took = answer.took;
             let (capture, outcome) = judge(*answer);
-            return (capture, ReadTrace { outcome, copy: Some(took), held: None });
+            return (capture, ReadTrace { copy: Some(took), ..ReadTrace::ended(outcome) });
         }
     };
     (capture, ReadTrace::ended(outcome))
@@ -127,7 +122,7 @@ pub(crate) fn menu_at_press(sampled: bool, sample_began: Instant, released: Opti
 }
 
 /// The outcome word for a read that stopped. Input: why. Return: the outcome.
-fn stopped(stop: Stop) -> ReadOutcome {
+pub(crate) fn stopped(stop: Stop) -> ReadOutcome {
     match stop {
         Stop::Escape => ReadOutcome::Escape,
         Stop::Repress => ReadOutcome::Repress,
@@ -157,9 +152,7 @@ fn judge(answer: Answer) -> (Capture, ReadOutcome) {
         return (refuse("The selection is too long."), ReadOutcome::TooLong);
     }
     match answer.text.filter(|t| !t.is_empty()) {
-        Some(text) => {
-            (Capture::Text(Copied { text, html: answer.html, restored: answer.restored, target: answer.bound }), ReadOutcome::Text)
-        }
+        Some(text) => (Capture::Text(Copied { text, restored: answer.restored }), ReadOutcome::Text),
         None => (Capture::Empty, ReadOutcome::Blank),
     }
 }

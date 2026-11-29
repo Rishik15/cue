@@ -20,14 +20,11 @@ pub struct Rect {
     pub bottom: i32,
 }
 
-/// What copying the selection gave: its text, and the HTML the program also put on the clipboard (a web page, a document) when there was any.
+/// What the dictionary's copy of the selection gave: its text. shortcut: kept for the dictionary until ticket 04 (`Read::Text` replaces it).
 pub struct Copied {
     pub text: String,
-    pub html: Option<String>,
     /// False when the clipboard the user had before could not be put back: the caller tells them.
     pub restored: bool,
-    /// The place the text was copied from, as it was when Ctrl+C went out: delivery checks this token, so the result goes back only to the field it was read from.
-    pub target: Target,
 }
 
 /// A picture of part of the screen: `w` by `h` pixels of BGRA, top row first.
@@ -86,6 +83,8 @@ pub mod place;
 pub(crate) mod read_end;
 mod reading;
 #[cfg(any(windows, test))]
+pub(crate) mod text_read;
+#[cfg(any(windows, test))]
 pub(crate) mod typing_keys;
 #[cfg(any(windows, test))]
 pub(crate) mod typing_policy;
@@ -93,7 +92,8 @@ pub(crate) mod typing_policy;
 pub(crate) mod watcher_state;
 
 pub use delivery::{
-    Capture, Caret, ClipboardEnd, Failure, InsertError, InsertOptions, Placement, ReadOutcome, ReadTrace, Receipt, Submit, Target,
+    Capture, Caret, ClipboardEnd, Failure, InsertError, InsertOptions, Placement, Read, ReadOutcome, ReadTrace, Receipt, Refusal, Submit,
+    Target, Trigger,
 };
 pub use os_values::{env_var, random_u64};
 pub use reading::{Reading, Stop};

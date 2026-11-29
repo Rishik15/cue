@@ -1,6 +1,6 @@
 //! File: clip_watch.rs
 //! Purpose: Reports text the user copies, for a note in AutoPaste mode (Windows): a hidden message-only window on its own thread that Windows tells when the clipboard changes (no polling), which exists only while a note is collecting.
-//! Contents: watch — start the window and thread (or swap the handler); stop — end them; start_window / run — the window and its message loop; window_proc / look / retry_after — hear an update and look again on a window timer while the clipboard is busy (5 s at most); copied — receive the clipboard change and read its markers, sequence number and text in one open; Provenance / provenance — who wrote it (Cue's own marker, a foreign exclusion marker, or the user); fresh — one delivery per sequence number. Copies Cue made itself or that other programs marked sensitive are not reported; copies that arrive faster than they are handled are folded into the newest, a limit of watching by events.
+//! Contents: watch — start the window and thread (or swap the handler); stop — end them; start_window / run — the window and its message loop; window_proc / look / retry_after — hear an update and look again on a window timer while the clipboard is busy (5 s at most); copied — receive the clipboard change and read its markers, sequence number and text in one open; Provenance / provenance — who wrote it (Cue's own marker, a foreign exclusion marker, or the user); fresh — one delivery per sequence number. Copies Cue made itself, the target's copies inside a Cue selection read (`clipboard_tx::inside_read`; accepted limit: a hand copy inside that window, normally under 100 ms, is skipped too) and copies other programs marked sensitive are not reported; copies that arrive faster than they are handled are folded into the newest, a limit of watching by events.
 
 use crate::lock::lock;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -151,7 +151,7 @@ fn fresh(last: &AtomicU32, now: u32) -> bool {
     last.swap(now, Ordering::AcqRel) != now
 }
 
-/// The clipboard changed: pass its text on when it is a user copy not handled before. The markers, the text and then the sequence number are read in one open: text that carries Cue's own marker (a paste still waiting for its reader) or a foreign exclusion marker is never read, so the watcher cannot render a pending paste or take Cue's text for a note; and the sequence number comes after the read, so a delayed renderer that changes it during the read leaves the deduplication on the final value. The return value is true when the clipboard stayed busy, so the caller looks again. Updates that arrive faster than they are handled are folded into the newest clipboard: the values copied in between are gone (the clipboard keeps only the last), a limit of event-based watching. Safety: asks about registered formats and reads the open clipboard; no handle is kept.
+/// The clipboard changed: pass its text on when it is a user copy not handled before and not made inside a Cue selection read. The markers, the text and then the sequence number are read in one open: text that carries Cue's own marker (a paste still waiting for its reader) or a foreign exclusion marker is never read, so the watcher cannot render a pending paste or take Cue's text for a note; and the sequence number comes after the read, so a delayed renderer that changes it during the read leaves the deduplication on the final value. The return value is true when the clipboard stayed busy, so the caller looks again. Updates that arrive faster than they are handled are folded into the newest clipboard: the values copied in between are gone (the clipboard keeps only the last), a limit of event-based watching. Safety: asks about registered formats and reads the open clipboard; no handle is kept.
 fn copied() -> bool {
     let marker = unsafe { RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")) };
     let seen = with_clipboard_within(None, Duration::from_millis(200), || {
@@ -162,7 +162,8 @@ fn copied() -> bool {
     });
     let Ok((now, origin, text)) = seen else { return true };
     let handler = lock(&HANDLER).clone();
-    if let (true, Provenance::User, Some(handler), Some(text)) = (fresh(&LAST, now), origin, handler, text) {
+    let inside_read = super::clipboard_tx::inside_read(now);
+    if let (true, Provenance::User, false, Some(handler), Some(text)) = (fresh(&LAST, now), origin, inside_read, handler, text) {
         handler(text);
     }
     false

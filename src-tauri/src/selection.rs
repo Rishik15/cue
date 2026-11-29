@@ -1,6 +1,6 @@
 //! File: selection.rs
 //! Purpose: The selection shortcut: copy the selected text and open the Transform Text strip beside it (`strip`), a few chips and a command list of every action that changes it; what the user pastes goes back into the field.
-//! Contents: on_press — shortcut pressed: take the window-level target at once (`platform::press_target`), run the flow on its own thread (one at a time; a press while the strip is up closes it, a press while a flow runs cancels it), logging the press and why one is ignored; gate — what a press does; cancel / stop_flow / stopped — Escape or a second press drops a flow still running, with its reason, and wakes its waits; run — build the strip window, copy the selection, build the rows, open the strip (cancellation is checked before the copy, after it and right before the strip opens); same_selection — whether two readings are one selection; anchor — where the selection is on the screen; notice — log and show a pill line; selected_text_for — the copied selection or why there is none.
+//! Contents: on_press — shortcut pressed: take the window-level target at once (`platform::press_target`), run the flow on its own thread (one at a time; a press while the strip is up closes it, a press while a flow runs cancels it), logging the press and why one is ignored; gate — what a press does; cancel / stop_flow / stopped — Escape or a second press drops a flow still running, with its reason, and wakes its waits; flow — the thread: the flow under `BUSY`, then the read's grace after it; run — build the strip window, read the selection (`platform::read`), build the rows, open the strip (cancellation is checked after the read and right before the strip opens); same_selection — whether two readings are one selection; anchor — where the selection is on the screen; notice — log and show a pill line; selected — what a read means: the text, or the sentence saying why there is none.
 //! Escape and a second press bump `CURRENT` (`WHY` says which), so a cancelled flow opens nothing; `BUSY` stays held until the cancelled flow has cleaned up.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
@@ -9,7 +9,7 @@ use tauri::AppHandle;
 
 use crate::actions::Source;
 use crate::input::{Press, Stop};
-use crate::platform::{self, overlay, Capture, Rect, Target};
+use crate::platform::{self, overlay, Grace, Read, Rect, Refusal, Target};
 use crate::prefs::Prefs;
 use crate::rules::{self, model::Trigger};
 use crate::{palette, status, strip, text};
@@ -55,13 +55,8 @@ pub fn on_press(app: &AppHandle, press: Press) {
     let id = CURRENT.fetch_add(1, Ordering::AcqRel) + 1;
     text::Cancel::ring();
     let handle = app.clone();
-    let started = crate::guard::spawn_or_report(app, "selection", 512 * 1024, "The selection flow", move || {
-        let _release = crate::guard::Release(&BUSY);
-        if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&handle, id, target, press))) {
-            strip::dismiss(&handle);
-            std::panic::resume_unwind(panic);
-        }
-    });
+    let started =
+        crate::guard::spawn_or_report(app, "selection", 512 * 1024, "The selection flow", move || flow(&handle, id, target, press));
     if !started {
         BUSY.store(false, Ordering::Release);
         ignored("the selection thread could not start");
@@ -121,38 +116,56 @@ fn notice(text: &str) {
     overlay::notice(text, prefs.overlay_top, prefs.theme());
 }
 
-/// One flow. The strip window is built first thing, hidden and unfocusable (it must never take the focus, or Ctrl+C would go to it instead of the user's app), so its page loads while the selection is copied; focus is handed back to the app as a second guard. A saved action that uses the text model loads it meanwhile.
-/// The target is the window-level token of the press; whether a menu bar had the focus is read now (`menu_open_at_press`: a sample begun after the release counts as open, so a user's menu is never left). Input: the app, the flow's number, the press target and the press.
-fn run(app: &AppHandle, id: u64, target: Target, press: Press) {
-    let pressed = press.at;
+/// The flow's thread: samples whether a menu bar had the focus (`menu_open_at_press`: a sample begun after the release counts as open, so a user's menu is never left), runs the flow with `BUSY` held, then frees `BUSY` before the read's grace runs (`platform::Grace`, at most 1 s), so a new press can start a new read meanwhile; that read ends the grace. A flow that panics closes its strip at once. Input: the app, the flow's number, the press target and the press.
+fn flow(app: &AppHandle, id: u64, target: Target, press: Press) {
     let token = Target { menu_open: platform::menu_open_at_press(&press), ..target };
+    let cancel = move || stopped(id);
+    let grace = {
+        let _release = crate::guard::Release(&BUSY);
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(app, id, &token, press, &cancel))) {
+            Ok(grace) => grace,
+            Err(panic) => {
+                strip::dismiss(app);
+                std::panic::resume_unwind(panic);
+            }
+        }
+    };
+    drop(grace);
+}
+
+/// One flow. The strip window is built first thing, hidden and unfocusable (it must never take the focus, or the copy keys would go to it instead of the user's app), so its page loads while the selection is read (`platform::read`, once the shortcut's keys are up). A saved action that uses the text model loads it meanwhile. Input: the app, the flow's number, the window-level press target, the press and the cancel. Return: the read's grace, for the caller to run after `BUSY` is freed (None when no read happened).
+fn run<'a>(app: &AppHandle, id: u64, token: &'a Target, press: Press, cancel: &'a dyn Fn() -> Option<Stop>) -> Option<Grace<'a>> {
     if !strip::warm(app) {
-        return crate::log::note("selection: stopped: the strip window could not be built");
-    }
-    if platform::foreground_window() != token.window {
-        platform::focus_window(token.window);
+        crate::log::note("selection: stopped: the strip window could not be built");
+        return None;
     }
     if let Some(task) = rules::model_task_for(Trigger::Selection) {
         text::prepare(task, text::Cancel::new(move || CURRENT.load(Ordering::Acquire) != id));
     }
     let cancelled = || CURRENT.load(Ordering::Acquire) != id;
-    let program = token.exe.clone();
-    let Some((text, html, token)) = selected_text_for(app, token, (&press, &program), &|| stopped(id)).filter(|_| !cancelled()) else {
-        return strip::dismiss(app);
+    let (found, grace) = platform::read(token, platform::Trigger::Press(press), cancel);
+    let Some((text, html)) = selected(app, found).filter(|_| !cancelled()) else {
+        strip::dismiss(app);
+        return Some(grace);
     };
+    let program = token.exe.clone();
     let items = palette::build(&text, &program, html.as_deref(), Source::Selection);
     if items.is_empty() {
         strip::dismiss(app);
-        return notice("No action changes this text");
+        notice("No action changes this text");
+        return Some(grace);
     }
     let Some(place) = anchor(&text) else {
         strip::dismiss(app);
-        return notice("Could not find the selection on the screen");
+        notice("Could not find the selection on the screen");
+        return Some(grace);
     };
     if cancelled() {
-        return strip::dismiss(app);
+        strip::dismiss(app);
+        return Some(grace);
     }
-    strip::open(app, items, (text, program), token, place, pressed);
+    strip::open(app, items, (text, program), token.clone(), place, press.at);
+    Some(grace)
 }
 
 /// Whether two readings of one selection are the same text: the first 32 characters with all whitespace removed, so a copy and a UI Automation read that differ in line breaks or length still match. Input: the two texts. Return: the answer.
@@ -167,35 +180,23 @@ fn anchor(text: &str) -> Option<(Rect, Rect, f32)> {
     platform::selection_anchor(rect)
 }
 
-/// The selected text and its HTML (when the program offered any) for the window named by `token` (taken at the press), read once the shortcut's keys are up, or None after saying why there is none; keys held past the limit say "Let go of the shortcut to use it". The third value is the token of the field the text was copied from, which delivery checks. The read's `text: read` line is logged with the time since the press and the program. Input: the app, the token, the press with the program, and the cancel (atomics only).
-fn selected_text_for(
-    app: &AppHandle,
-    token: Target,
-    (press, program): (&Press, &str),
-    cancel: &dyn Fn() -> Option<Stop>,
-) -> Option<(String, Option<String>, Target)> {
-    let class = token.class.clone();
-    let (captured, trace) = platform::capture(token, false, press, cancel);
-    crate::text_log::note_read(trace, press.at.elapsed(), program, &class);
-    if let Some(line) = trace.outcome.notice() {
-        notice(line);
-        return None;
-    }
-    match captured {
-        Capture::Text(copied) if copied.text.chars().count() > MAX_SELECTION_CHARS => notice("Selection is too long"),
-        Capture::Text(copied) => match crate::sanitize::clean_selection(&copied.text) {
-            clean if clean.is_empty() => notice("Nothing selected, or Cue cannot see it"),
-            clean => {
-                if !copied.restored {
-                    status::report(app, "Cue could not put your previous clipboard back after reading the selection.");
-                }
-                return Some((clean, copied.html, copied.target));
-            }
+/// What a read means for Transform Text: the cleaned text (for the palette) and the HTML, or None after showing why there is none. A password field and a focus that moved show nothing (both are logged), a cancel shows nothing unless the keys were held past the limit. Input: the app and the read. Return: the texts.
+fn selected(app: &AppHandle, found: Read) -> Option<(String, Option<String>)> {
+    match found {
+        Read::Text { text, .. } if text.chars().count() > MAX_SELECTION_CHARS => notice("Selection is too long"),
+        Read::Text { text, html, .. } => match crate::sanitize::clean_selection(&text) {
+            clean if clean.is_empty() => notice("Nothing selected"),
+            clean => return Some((clean, html)),
         },
-        Capture::Empty => notice("Nothing selected, or Cue cannot see it"),
-        Capture::Unknown => notice("Cue could not tell what was selected, so it used nothing"),
-        Capture::Cancelled => crate::log::note("selection: cancelled before the copy was used"),
-        Capture::Refused(why) => status::report(app, &why),
+        Read::Nothing => notice("Nothing selected"),
+        Read::Refused(Refusal::Password) => crate::log::note("selection: stopped: a password field, nothing was read"),
+        Read::Refused(Refusal::FocusMoved) => {}
+        Read::Refused(refusal @ (Refusal::Unproved | Refusal::ForeignBeforeSend | Refusal::SendFailed | Refusal::TooLong)) => {
+            notice(refusal.sentence().unwrap_or_default());
+        }
+        Read::Refused(refusal) => status::report(app, refusal.sentence().unwrap_or_default()),
+        Read::Cancelled(Stop::Held) => notice("Let go of the shortcut to use it"),
+        Read::Cancelled(_) => crate::log::note("selection: cancelled before the copy was used"),
     }
     None
 }

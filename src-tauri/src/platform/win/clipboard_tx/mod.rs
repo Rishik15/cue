@@ -1,6 +1,6 @@
 //! File: mod.rs
 //! Purpose: The clipboard transaction coordinator. One gate covers every Cue clipboard write and every injected input: a selection copy, a delivery, a rescue copy and a dictation copy each hold a `Tx`, so none can empty, restore or type over another's. Lock order: this gate first, the input lift second, never reversed.
-//! Contents: written_or_refused — an unconditional copy that was refused is an error; stage / write_once — one copy attempt with its formats prepared once; enter / enter_unless / Tx — take the gate (5 s, then Busy; a cancel ends the wait of `enter_unless`); wake_waits — a cancel wakes the gate's waiters and write plain text for the user through a real owner window, rolled back on failure and retried through `retry` only at the sequence its failed attempt left (copy_text, copy_text_unless_newer — the same only while no newer copy exists); owner — the clipboard owner window and the delayed-render offer; retry — the one paced retry; snapshot — all-or-refuse clipboard admission; staged — formats prepared before the clipboard is touched; gate — the lock with a deadline.
+//! Contents: written_or_refused — an unconditional copy that was refused is an error; stage / write_once — one copy attempt with its formats prepared once; enter / enter_unless / Tx — take the gate (5 s, then Busy; a cancel ends the wait of `enter_unless`); wake_waits — a cancel wakes the gate's waiters; read_began / read_ended / inside_read — the sequence numbers of a selection read's own copies, which Notes skips; Tx — write plain text for the user through a real owner window, rolled back on failure and retried through `retry` only at the sequence its failed attempt left (copy_text, copy_text_unless_newer — the same only while no newer copy exists); owner — the clipboard owner window and the delayed-render offer; retry — the one paced retry; snapshot — all-or-refuse clipboard admission; staged — formats prepared before the clipboard is touched; gate — the lock with a deadline.
 
 pub mod gate;
 pub mod origin;
@@ -11,6 +11,7 @@ pub mod snapshot;
 pub mod staged;
 
 use std::cell::Cell;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use windows::Win32::System::DataExchange::EmptyClipboard;
@@ -20,6 +21,8 @@ pub use owner::Owner;
 
 use super::borrow::Borrow;
 use super::clipboard::{sequence, utf16_bytes, with_clipboard_within};
+use crate::lock::lock;
+use crate::platform::text_read::Span;
 use gate::{Gate, Held};
 use retry::retry_until;
 use snapshot::Snapshot;
@@ -27,6 +30,8 @@ use staged::Staged;
 
 /// The one gate of the process.
 static GATE: Gate = Gate::new();
+/// The latest selection read's number and the clipboard sequence numbers of its own copies (`read_began` to `read_ended`).
+static READING: Mutex<Option<Span>> = Mutex::new(None);
 /// The longest a caller waits for the gate before it reports Cue busy.
 const ENTER_WITHIN: Duration = Duration::from_secs(5);
 /// The longest a plain copy waits for another program to let go of the clipboard, over all its attempts.
@@ -52,6 +57,22 @@ pub fn enter_unless(stop: &dyn Fn() -> bool) -> Result<Tx, String> {
 /// A cancel happened: the gate's waiters ask their cancel question again at once. Safe on any thread, the hook's included (one short lock). The clipboard-update wait is not woken: once the copy keys are out, a copy that comes within its deadline must still be put back.
 pub fn wake_waits() {
     GATE.wake();
+}
+
+/// Selection read `id` sends its copy keys at clipboard sequence `before`: updates after it are the read's own until `read_ended`. Input: the read's number and the sequence.
+pub fn read_began(id: u64, before: u32) {
+    *lock(&READING) = Some(Span::open(id, before));
+}
+
+/// Selection read `id` has put the clipboard back (or given up) at sequence `after`; a span a later read opened is left alone. Input: the read's number and the sequence.
+pub fn read_ended(id: u64, after: u32) {
+    let mut reading = lock(&READING);
+    *reading = reading.map(|span| span.closed(id, after));
+}
+
+/// Whether the clipboard update at sequence `seq` came from inside a Cue selection read (from its copy keys to its restore), so a note collecting copies skips it. Input: the sequence. Return: the answer.
+pub fn inside_read(seq: u32) -> bool {
+    lock(&READING).is_some_and(|span| span.covers(seq))
 }
 
 impl Tx {

@@ -1,0 +1,427 @@
+//! File: platform/tests/text_read.rs
+//! Purpose: The one selection read (`text_read::read`, `grace` and the grace `Barrier`) over a scripted desk: what it returns, which steps it took (a key is sent only on the happy path), when it returns, what a late copy does and how a second read waits for the first read's grace; and the Notes span that keeps Cue's read copies out of a collecting note.
+//! Contents: Fake — the scripted desk with its shared step log and clock; BARRIER / go / after / run — a read and its grace on it; the tests, one behaviour each (two reads racing through the grace barrier included).
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::input::Stop;
+use crate::platform::read_end::Miss;
+use crate::platform::text_read::{grace, read, Barrier, Clip, Desk, Ended, Span, Waited};
+use crate::platform::{Read, ReadOutcome, Refusal, Target};
+
+/// Milliseconds as a duration.
+fn ms(n: u64) -> Duration {
+    Duration::from_millis(n)
+}
+
+/// A desk whose every signal is scripted; it logs each step it is asked to take and keeps a fake clock.
+struct Fake {
+    start: Instant,
+    now: Duration,
+    /// Every step taken, in order, shared so it outlives a desk `grace` consumed (its drop logs `dropped`).
+    log: Log,
+    /// The release: Ok(Some(ms after the press)), Ok(None) for a read already released, or the stop.
+    release: Result<Option<u64>, Stop>,
+    elevated: bool,
+    password: bool,
+    busy: bool,
+    borrow: Result<(), Refusal>,
+    /// How many modifier waits find a key still held right at the send.
+    held_at_send: u32,
+    unchanged: Result<(), Miss>,
+    send: Result<(), String>,
+    /// The clipboard update, ms after the send.
+    update: Option<u64>,
+    /// A new read or cancel ending the grace, ms after the send.
+    ended: Option<u64>,
+    clip: Clip,
+    /// The stop that appears once this step has been taken.
+    stop_after: Option<(&'static str, Stop)>,
+    sent: Option<Duration>,
+}
+
+impl Fake {
+    /// A desk where everything works: released at 120 ms, an update 40 ms after the copy keys, the target's copy proved.
+    fn happy() -> Fake {
+        Fake {
+            start: Instant::now(),
+            now: Duration::ZERO,
+            log: Log(Arc::default(), Duration::ZERO),
+            release: Ok(Some(120)),
+            elevated: false,
+            password: false,
+            busy: false,
+            borrow: Ok(()),
+            held_at_send: 0,
+            unchanged: Ok(()),
+            send: Ok(()),
+            update: Some(40),
+            ended: None,
+            clip: Clip { proved: true, text: Some("hello".into()), html: Some("<b>hello</b>".into()), too_large: false },
+            stop_after: None,
+            sent: None,
+        }
+    }
+
+    /// Logs a step and moves the clock 1 ms.
+    fn step(&mut self, name: &'static str) {
+        self.log.0.lock().unwrap().push(name);
+        self.now += ms(1);
+    }
+
+    /// The scripted stop, once its step was taken.
+    fn stop(&self) -> Option<Stop> {
+        self.stop_after.filter(|(after, _)| self.steps().contains(after)).map(|(_, stop)| stop)
+    }
+
+    /// Whether the copy keys went out.
+    fn sent_keys(&self) -> bool {
+        self.steps().contains(&"send")
+    }
+
+    /// The steps so far.
+    fn steps(&self) -> Vec<&'static str> {
+        self.log.0.lock().unwrap().clone()
+    }
+}
+
+/// The step log of one fake desk and how long its drop takes; dropping it (with its desk) logs `dropped` at the end, where the real desk destroys its listener, borrow and owner window.
+struct Log(Arc<Mutex<Vec<&'static str>>>, Duration);
+
+impl Drop for Log {
+    /// The desk is gone, after its cleanup time.
+    fn drop(&mut self) {
+        std::thread::sleep(self.1);
+        self.0.lock().unwrap().push("dropped");
+    }
+}
+
+impl Desk for Fake {
+    fn now(&self) -> Instant {
+        self.start + self.now
+    }
+    fn released(&mut self) -> Result<Option<Instant>, Stop> {
+        self.step("release");
+        let at = self.release?;
+        if let Some(stop) = self.stop() {
+            return Err(stop);
+        }
+        Ok(at.map(|n| {
+            self.now = self.now.max(ms(n));
+            self.start + ms(n)
+        }))
+    }
+    fn elevated(&mut self) -> bool {
+        self.step("elevated");
+        self.elevated
+    }
+    fn password(&mut self) -> bool {
+        self.step("password");
+        self.password
+    }
+    fn admit(&mut self, stoppable: bool) -> Result<(), Option<Stop>> {
+        self.step("admit");
+        match (self.stop().filter(|_| stoppable), self.busy) {
+            (Some(stop), _) => Err(Some(stop)),
+            (None, true) => Err(None),
+            (None, false) => Ok(()),
+        }
+    }
+    fn leave_menu(&mut self, _released: Option<Instant>) {
+        self.step("menu");
+    }
+    fn borrow(&mut self) -> Result<(), Refusal> {
+        self.step("borrow");
+        self.borrow.clone()
+    }
+    fn keys_up(&mut self) -> Result<(), Stop> {
+        self.step("keys_up");
+        self.stop().map_or(Ok(()), Err)
+    }
+    fn keys_clear(&mut self) -> bool {
+        self.step("keys_clear");
+        let clear = self.held_at_send == 0;
+        self.held_at_send = self.held_at_send.saturating_sub(1);
+        clear
+    }
+    fn stopped(&mut self) -> Option<Stop> {
+        self.stop()
+    }
+    fn unchanged(&mut self) -> Result<(), Miss> {
+        self.step("look");
+        self.unchanged
+    }
+    fn send(&mut self) -> Result<(), String> {
+        self.step("send");
+        self.sent = Some(self.now);
+        self.send.clone()
+    }
+    fn wait(&mut self, until: Instant, grace: bool) -> Waited {
+        self.step(if grace { "grace" } else { "wait" });
+        let sent = self.sent.expect("a wait follows the send");
+        let until = until - self.start;
+        let update = self.update.map(|n| sent + ms(n)).filter(|at| *at <= until);
+        let ended = self.ended.map(|n| sent + ms(n)).filter(|at| grace && *at <= until);
+        match (update, ended) {
+            (Some(at), e) if e.is_none_or(|e| at <= e) => {
+                self.now = self.now.max(at);
+                Waited::Update(self.start + at)
+            }
+            (_, Some(at)) => {
+                self.now = self.now.max(at);
+                Waited::Ended
+            }
+            _ => {
+                self.now = until;
+                Waited::Timeout
+            }
+        }
+    }
+    fn clip(&mut self) -> Result<Clip, String> {
+        self.step("clip");
+        Ok(self.clip.clone())
+    }
+    fn restore(&mut self) {
+        self.step("restore");
+    }
+    fn free(&mut self) {
+        self.step("free");
+    }
+}
+
+/// The target every read is for.
+fn target() -> Target {
+    Target { window: 7, pid: 1, thread: 2, focus: 9, exe: "notepad".into(), ..Target::default() }
+}
+
+/// The grace barrier of the tests that do not race reads.
+static BARRIER: Barrier = Barrier::new();
+
+/// Runs a read on the fake, pressed at its start. Return: the ended read.
+fn go(fake: &mut Fake) -> Ended<'static> {
+    let start = fake.start;
+    read(fake, &target(), start, &BARRIER)
+}
+
+/// Runs the grace of a read on the fake, which it consumes. Return: the late time and the steps.
+fn after(fake: Fake, ended: Ended) -> (Option<Duration>, Vec<&'static str>) {
+    let log = fake.log.0.clone();
+    let late = grace(fake, ended).late;
+    let steps = log.lock().unwrap().clone();
+    (late, steps)
+}
+
+/// Runs a read on the fake. Return: what it found, its outcome, its total and the fake.
+fn run(mut fake: Fake) -> (Read, ReadOutcome, Duration, Fake) {
+    let ended = go(&mut fake);
+    (ended.read, ended.trace.outcome, ended.at - fake.start, fake)
+}
+
+/// The happy path, in the spec's order: release, elevated, password, gate, menu, borrow, modifier wait, look, last modifier check, send, wait, read the copy, restore; the text keeps its HTML and target.
+#[test]
+fn a_proved_copy_is_the_text_with_its_html() {
+    let (found, outcome, _, fake) = run(Fake::happy());
+    let target = target();
+    assert_eq!(found, Read::Text { text: "hello".into(), html: Some("<b>hello</b>".into()), target });
+    assert_eq!(outcome, ReadOutcome::Text);
+    let order =
+        ["release", "elevated", "password", "admit", "menu", "borrow", "keys_up", "look", "keys_clear", "send", "wait", "clip", "restore"];
+    assert_eq!(fake.steps(), order);
+}
+
+/// An update 299 ms after the copy keys is the text; none by 300 ms is nothing, returned at the deadline with the gate freed.
+#[test]
+fn the_deadline_is_300_ms_after_the_copy_keys() {
+    let (found, _, _, _) = run(Fake { update: Some(299), ..Fake::happy() });
+    assert!(matches!(found, Read::Text { .. }));
+    let mut fake = Fake { update: Some(301), ..Fake::happy() };
+    let ended = go(&mut fake);
+    assert_eq!((ended.read, ended.trace.outcome, ended.trace.copy), (Read::Nothing, ReadOutcome::Timeout, None));
+    assert_eq!(ended.at - fake.start - fake.sent.unwrap(), ms(300));
+    assert_eq!(fake.steps().last(), Some(&"free"));
+    assert!(!fake.steps().contains(&"restore"));
+}
+
+/// A late update (800 ms after the copy keys) is taken under the gate again, read and restored, and named `late 800`; the read's total stays at the deadline; the desk goes last.
+#[test]
+fn a_late_copy_is_restored_and_named() {
+    let mut fake = Fake { update: Some(800), ..Fake::happy() };
+    let ended = go(&mut fake);
+    assert_eq!(ended.at - fake.start, fake.sent.unwrap() + ms(300));
+    let (late, steps) = after(fake, ended);
+    assert_eq!(late, Some(ms(800)));
+    assert_eq!(steps[steps.len() - 5..], ["grace", "admit", "clip", "restore", "dropped"]);
+}
+
+/// A late update that is not provably the target's is never restored over; past the grace (1 s after the deadline) nothing is waited for.
+#[test]
+fn a_late_copy_is_restored_only_when_proved() {
+    let unproved = Clip { proved: false, ..Fake::happy().clip };
+    let mut fake = Fake { update: Some(800), clip: unproved, ..Fake::happy() };
+    let ended = go(&mut fake);
+    let (late, steps) = after(fake, ended);
+    assert!(late == Some(ms(800)) && !steps.contains(&"restore"));
+    let mut fake = Fake { update: Some(1301), ..Fake::happy() };
+    let ended = go(&mut fake);
+    let (late, steps) = after(fake, ended);
+    assert!(late.is_none() && steps.ends_with(&["grace", "dropped"]));
+}
+
+/// A new read (or a cancel) during the grace ends it; an update that had already come is restored first.
+#[test]
+fn a_new_read_ends_the_grace() {
+    let mut fake = Fake { update: Some(800), ended: Some(500), ..Fake::happy() };
+    let ended = go(&mut fake);
+    let (late, steps) = after(fake, ended);
+    assert!(late.is_none() && steps.ends_with(&["grace", "dropped"]));
+    let mut fake = Fake { update: Some(400), ended: Some(500), ..Fake::happy() };
+    let ended = go(&mut fake);
+    let (late, steps) = after(fake, ended);
+    assert!(late == Some(ms(400)) && steps.ends_with(&["restore", "dropped"]));
+}
+
+/// A read with text or a refusal has no grace: nothing more is waited for, and it holds no barrier (a new read starts at once).
+#[test]
+fn only_nothing_has_a_grace() {
+    let barrier = Box::leak(Box::new(Barrier::new()));
+    let mut fake = Fake::happy();
+    let start = fake.start;
+    let ended = read(&mut fake, &target(), start, barrier);
+    let before = fake.steps().len();
+    let (late, steps) = after(fake, ended);
+    assert!(late.is_none() && steps.len() == before + 1);
+    barrier.begin(|| {});
+}
+
+/// Two reads interleaved: a read that found nothing holds the barrier from the moment it returns (before its caller frees the next flow), a second read starting meanwhile wakes the grace, sees it end (`newer`) and waits until the first read's desk is gone; only then does it go on.
+#[test]
+fn a_new_read_waits_for_the_whole_grace() {
+    static RACE: Barrier = Barrier::new();
+    let first = RACE.begin(|| {});
+    let mut fake = Fake { update: None, ..Fake::happy() };
+    fake.log.1 = ms(50);
+    let log = fake.log.0.clone();
+    let start = fake.start;
+    let ended = read(&mut fake, &target(), start, &RACE);
+    let second = {
+        let log = log.clone();
+        std::thread::spawn(move || {
+            let wake = log.clone();
+            RACE.begin(move || wake.lock().unwrap().push("wake"));
+            log.lock().unwrap().push("second reads");
+        })
+    };
+    std::thread::sleep(ms(50));
+    assert!(RACE.newer(first));
+    let steps = log.lock().unwrap().clone();
+    assert!(steps.contains(&"wake") && !steps.contains(&"second reads"), "{steps:?}");
+    grace(fake, ended);
+    second.join().unwrap();
+    let steps = log.lock().unwrap().clone();
+    assert_eq!(steps[steps.len() - 3..], ["grace", "dropped", "second reads"]);
+}
+
+/// A read already released does not wait for a release (no held time) but still waits for a held modifier before the keys go out.
+#[test]
+fn an_already_released_read_still_waits_for_a_held_modifier() {
+    let (found, _, _, fake) = run(Fake { release: Ok(None), held_at_send: 1, ..Fake::happy() });
+    assert!(matches!(found, Read::Text { .. }));
+    let steps = fake.steps();
+    let send = steps.iter().position(|s| *s == "send").unwrap();
+    assert_eq!(steps[6..send], ["keys_up", "look", "keys_clear", "keys_up", "look", "keys_clear"]);
+    let mut fake = Fake { release: Ok(None), ..Fake::happy() };
+    let ended = go(&mut fake);
+    assert_eq!(ended.trace.held, None);
+    let mut fake = Fake::happy();
+    let ended = go(&mut fake);
+    assert_eq!(ended.trace.held, Some(ms(120)));
+}
+
+/// Every refusal before the copy keys sends no key and names itself: administrator app, password field (the check answers false for an unknown field, so only true refuses), busy gate, clipboard not borrowed, a clipboard change or a focus move before the send.
+#[test]
+fn each_pre_send_refusal_sends_no_key() {
+    let borrow = Refusal::Borrow("Your clipboard holds data Cue cannot read.".into());
+    let cases = [
+        (Fake { elevated: true, ..Fake::happy() }, Refusal::Elevated, ReadOutcome::Elevated),
+        (Fake { password: true, ..Fake::happy() }, Refusal::Password, ReadOutcome::Password),
+        (Fake { busy: true, ..Fake::happy() }, Refusal::Busy, ReadOutcome::Busy),
+        (Fake { borrow: Err(borrow.clone()), ..Fake::happy() }, borrow, ReadOutcome::Borrow),
+        (Fake { unchanged: Err(Miss::ChangedBeforeSend), ..Fake::happy() }, Refusal::ForeignBeforeSend, ReadOutcome::Foreign),
+        (Fake { unchanged: Err(Miss::FocusLeft), ..Fake::happy() }, Refusal::FocusMoved, ReadOutcome::Focus),
+    ];
+    for (fake, refusal, outcome) in cases {
+        let (found, word, _, fake) = run(fake);
+        assert_eq!((found, word), (Read::Refused(refusal), outcome));
+        assert!(!fake.sent_keys(), "{:?}", fake.steps());
+    }
+    let (_, _, _, fake) = run(Fake { password: true, ..Fake::happy() });
+    assert_eq!(fake.steps(), ["release", "elevated", "password"]);
+}
+
+/// A failed send is its own refusal with its own sentence.
+#[test]
+fn a_failed_send_says_so() {
+    let (found, outcome, _, _) = run(Fake { send: Err("SendInput failed".into()), ..Fake::happy() });
+    assert_eq!((found, outcome), (Read::Refused(Refusal::SendFailed), ReadOutcome::SendFailed));
+    assert_eq!(Refusal::SendFailed.sentence(), Some("Cue could not send the copy keys to the app."));
+}
+
+/// An update whose proof fails is unproved, never nothing, and is not restored over; a too-long copy is refused; a copy with no text is nothing.
+#[test]
+fn a_failed_proof_is_unproved_never_nothing() {
+    let (found, outcome, _, fake) = run(Fake { clip: Clip { proved: false, ..Fake::happy().clip }, ..Fake::happy() });
+    assert_eq!((found, outcome), (Read::Refused(Refusal::Unproved), ReadOutcome::Unproved));
+    assert!(!fake.steps().contains(&"restore"));
+    let (found, outcome, _, _) = run(Fake { clip: Clip { too_large: true, text: None, ..Fake::happy().clip }, ..Fake::happy() });
+    assert_eq!((found, outcome), (Read::Refused(Refusal::TooLong), ReadOutcome::TooLong));
+    let (found, outcome, _, _) = run(Fake { clip: Clip { text: Some(String::new()), ..Fake::happy().clip }, ..Fake::happy() });
+    assert_eq!((found, outcome), (Read::Nothing, ReadOutcome::Blank));
+}
+
+/// A stop at each stage before the send is `Cancelled` with its reason and no key after it; after the send the copy is still waited for and restored, and the stop decides.
+#[test]
+fn a_cancel_at_each_stage_sends_nothing_after_it() {
+    for after in ["release", "elevated", "password", "admit", "menu", "borrow", "keys_up", "look"] {
+        let (found, outcome, _, fake) = run(Fake { stop_after: Some((after, Stop::Escape)), ..Fake::happy() });
+        assert_eq!((found, outcome), (Read::Cancelled(Stop::Escape), ReadOutcome::Escape), "{after}");
+        assert!(!fake.sent_keys(), "{after}: {:?}", fake.steps());
+    }
+    let (found, _, _, fake) = run(Fake { release: Err(Stop::Held), ..Fake::happy() });
+    assert_eq!(found, Read::Cancelled(Stop::Held));
+    assert_eq!(fake.steps(), ["release"]);
+    let (found, outcome, _, fake) = run(Fake { stop_after: Some(("send", Stop::Repress)), ..Fake::happy() });
+    assert_eq!((found, outcome), (Read::Cancelled(Stop::Repress), ReadOutcome::Repress));
+    assert!(fake.steps().ends_with(&["clip", "restore"]));
+    let (found, _, _, fake) = run(Fake { stop_after: Some(("send", Stop::Escape)), update: None, ..Fake::happy() });
+    assert_eq!(found, Read::Cancelled(Stop::Escape));
+    assert_eq!(fake.steps().last(), Some(&"free"));
+}
+
+/// The sentences each refusal shows: a password field and a focus that moved show nothing.
+#[test]
+fn each_refusal_has_its_sentence() {
+    assert_eq!(Refusal::Elevated.sentence(), Some("This app runs as administrator, so Cue cannot read it"));
+    assert_eq!(Refusal::Unproved.sentence(), Some("Cue could not tell what was selected, so it used nothing"));
+    assert_eq!(Refusal::ForeignBeforeSend.sentence(), Refusal::Unproved.sentence());
+    assert_eq!(Refusal::Password.sentence(), None);
+    assert_eq!(Refusal::FocusMoved.sentence(), None);
+}
+
+/// Notes: a clipboard update inside a read (after the sequence at the copy keys, up to the one the restore left) is Cue's and skipped; one before it, or after the read ended, is the user's and collected. A read still running covers every later update.
+#[test]
+fn notes_skip_only_updates_inside_a_read() {
+    let open = Span::open(1, 10);
+    assert!(!open.covers(10));
+    assert!(open.covers(11) && open.covers(500));
+    let closed = open.closed(1, 12);
+    assert!(closed.covers(11) && closed.covers(12));
+    assert!(!closed.covers(10) && !closed.covers(13));
+}
+
+/// An earlier read's cleanup that ends after a later read opened its span leaves that span open, so the later read's copy is still kept out of Notes.
+#[test]
+fn an_earlier_read_never_closes_a_later_span() {
+    let later = Span::open(2, 20).closed(1, 15);
+    assert!(later.covers(21) && later.covers(400));
+}
