@@ -82,6 +82,8 @@ pub(crate) mod cleanup_job;
 mod delivery;
 mod os_values;
 pub mod place;
+#[cfg(any(windows, test))]
+pub(crate) mod read_end;
 mod reading;
 #[cfg(any(windows, test))]
 pub(crate) mod typing_keys;
@@ -90,7 +92,9 @@ pub(crate) mod typing_policy;
 #[cfg(any(windows, test))]
 pub(crate) mod watcher_state;
 
-pub use delivery::{Capture, Caret, ClipboardEnd, Failure, InsertError, InsertOptions, Placement, Receipt, Submit, Target};
+pub use delivery::{
+    Capture, Caret, ClipboardEnd, Failure, InsertError, InsertOptions, Placement, ReadOutcome, ReadTrace, Receipt, Submit, Target,
+};
 pub use os_values::{env_var, random_u64};
 pub use reading::{Reading, Stop};
 

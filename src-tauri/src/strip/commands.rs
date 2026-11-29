@@ -6,6 +6,7 @@ use tauri::AppHandle;
 
 use super::bounds::Dip;
 use super::{dismiss, send, state, window, LAST};
+use crate::text_log::Replace;
 use crate::{palette, preview, settings};
 
 /// The page has registered for the open event: it is sent now if the text is already copied, else as soon as it is.
@@ -67,7 +68,7 @@ pub fn strip_cancel(session: u64) {
     }
 }
 
-/// Pastes row `id`'s result from run `seq` into the field the text came from (copied instead when the field changed or the saved action says Copy) and remembers the row as the last action used. The text is the one Rust holds for that row and run, never text from the page; an empty or missing result (another run's included) pastes nothing and the strip stays. Input: the session, the row id and the run number the page accepted. Return: Err when there is nothing to paste.
+/// Pastes row `id`'s result from run `seq` into the field the text came from (copied instead when the field changed or the saved action says Copy) and remembers the row as the last action used; its `text: replace` line is timed from here. The text is the one Rust holds for that row and run, never text from the page; an empty or missing result (another run's included) pastes nothing and the strip stays. Input: the session, the row id and the run number the page accepted. Return: Err when there is nothing to paste.
 #[tauri::command]
 pub fn strip_paste(app: AppHandle, session: u64, id: String, seq: u64) -> Result<(), String> {
     let mut s = state();
@@ -75,9 +76,10 @@ pub fn strip_paste(app: AppHandle, session: u64, id: String, seq: u64) -> Result
     let Some(text) = found.filter(|t| !t.trim().is_empty()) else { return Err("There is no result to paste.".into()) };
     let Some(session) = s.session.take() else { return Err("This strip is closed.".into()) };
     drop(s);
+    let replace = Replace::new(&session.program);
     dismiss(&app);
     settings::remember(LAST, id.clone().into());
-    preview::deliver(&app, &id, &session.program, session.target, text);
+    preview::deliver(&app, &id, &session.program, session.target, text, replace);
     Ok(())
 }
 

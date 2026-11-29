@@ -2,11 +2,11 @@
 //! Purpose: What the dictionary shortcut finds at the press: the selected text and the line rectangles it occupies on the screen, or the knowledge that nothing is selected (the search window opens then).
 //! Contents: Selected — a selection and its lines; Picked — a selection, nothing selected, or a flow that ended; pick — read it, bound to the window the shortcut was pressed in; notice — a short message pill; place_after_copy — the lines of a copied selection once an app's accessibility tree is ready; kind — a capture's outcome named for the log.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::AppHandle;
 
-use crate::platform::{self, overlay, Capture, Rect, Target};
+use crate::platform::{self, overlay, Capture, ReadOutcome, ReadTrace, Rect, Target};
 use crate::prefs::Prefs;
 use crate::status;
 
@@ -69,14 +69,17 @@ fn kind(captured: &Capture) -> &'static str {
     }
 }
 
-/// Reads the selection of the window the shortcut was pressed in: UI Automation first (text and lines at once, without touching the clipboard), only an app that does not expose its text is copied from, still bound to the field captured at the press. Input: the app, the token taken at the press and whether the lookup is still wanted. Return: what was found; a refusal (password field, administrator app) is reported to the user and ends the flow.
-pub(super) fn pick(app: &AppHandle, target: &Target, wanted: &dyn Fn() -> bool) -> Picked {
+/// Reads the selection of the window the shortcut was pressed in: UI Automation first (text and lines at once, without touching the clipboard), only an app that does not expose its text is copied from, still bound to the field captured at the press. Input: the app, the token taken at the press, whether the lookup is still wanted and when the lookup began. Return: what was found; a refusal (password field, administrator app) is reported to the user and ends the flow. Either read logs its `text: read` line (a UI Automation answer is `text` with no copy time).
+pub(super) fn pick(app: &AppHandle, target: &Target, wanted: &dyn Fn() -> bool, began: Instant) -> Picked {
+    let exe = platform::foreground_app();
     if let Some(found) = platform::uia_selection_for(target, MAX_SELECTION) {
         let blank = crate::sanitize::clean_selection(&found.text).is_empty();
         crate::log::note(&format!("dictionary: picked UI Automation selection, blank {blank}"));
+        crate::text_log::note_read(ReadTrace::ended(ReadOutcome::Text), began.elapsed(), &exe, &target.class);
         return Picked::Word(Selected { text: found.text, lines: found.lines });
     }
-    let captured = platform::capture(target.clone(), true, &|| !wanted());
+    let (captured, trace) = platform::capture(target.clone(), true, &|| !wanted());
+    crate::text_log::note_read(trace, began.elapsed(), &exe, &target.class);
     crate::log::note(&format!("dictionary: picked no UI Automation selection, copy {}", kind(&captured)));
     match captured {
         Capture::Text(copied) => {

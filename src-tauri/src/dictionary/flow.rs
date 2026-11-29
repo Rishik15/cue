@@ -2,6 +2,8 @@
 //! Purpose: One lookup from the press to the window: build the hidden window, read the selection, decide what the selection opens and open it, unless the user moved on.
 //! Contents: Settle — ends a lookup that shows nothing; run — the lookup's thread; note_front — logs a foreground check that dropped it; show — opens what `decide` chose; say — a Notice for a lookup still wanted; proceed — whether a read selection still opens a window.
 
+use std::time::Instant;
+
 use tauri::AppHandle;
 
 use super::decide::{decide, Decision};
@@ -22,15 +24,15 @@ impl Drop for Settle {
     }
 }
 
-/// One lookup: builds the hidden window, reads the selection and opens the card for a word or the search window for nothing. A lookup nobody cancelled in the meantime, whose window the shortcut was pressed in is still in front, is the only one that opens anything. Input: the app and the lookup's number.
-pub(super) fn run(app: &AppHandle, id: u64) {
+/// One lookup: builds the hidden window, reads the selection and opens the card for a word or the search window for nothing. A lookup nobody cancelled in the meantime, whose window the shortcut was pressed in is still in front, is the only one that opens anything. Input: the app, the lookup's number and when it began (the start of the read line's total).
+pub(super) fn run(app: &AppHandle, id: u64, began: Instant) {
     let target = crate::platform::capture_target();
     let source = target.window;
     if !window::warm(app, id) {
         return crate::log::note("dictionary: stopped, the window could not be built");
     }
     let wanted = || state().wanted(id);
-    let picked = pick(app, &target, &wanted);
+    let picked = pick(app, &target, &wanted, began);
     if matches!(picked, Picked::Stop) {
         return crate::log::note("dictionary: stopped, the selection read was cancelled or refused");
     }

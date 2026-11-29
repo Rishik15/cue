@@ -112,8 +112,10 @@ fn run(app: &AppHandle, id: u64) {
         text::prepare(task, text::Cancel::new(move || CURRENT.load(Ordering::Acquire) != id));
     }
     let cancelled = || CURRENT.load(Ordering::Acquire) != id;
-    let Some((text, html, token)) = selected_text_for(app, token, &cancelled).filter(|_| !cancelled()) else { return strip::dismiss(app) };
     let program = platform::foreground_app();
+    let Some((text, html, token)) = selected_text_for(app, token, (pressed, &program), &cancelled).filter(|_| !cancelled()) else {
+        return strip::dismiss(app);
+    };
     let items = palette::build(&text, &program, html.as_deref(), Source::Selection);
     if items.is_empty() {
         strip::dismiss(app);
@@ -141,9 +143,17 @@ fn anchor(text: &str) -> Option<(Rect, Rect, f32)> {
     platform::selection_anchor(rect)
 }
 
-/// The selected text and its HTML (when the program offered any) for the place named by `token`, or None after saying why there is none; the token is taken before anything slow happened; the third value is the token of the field the text was copied from, which delivery checks.
-fn selected_text_for(app: &AppHandle, token: Target, cancelled: &dyn Fn() -> bool) -> Option<(String, Option<String>, Target)> {
-    match platform::capture(Target { runtime_id: None, key: String::new(), ..token }, false, cancelled) {
+/// The selected text and its HTML (when the program offered any) for the place named by `token`, or None after saying why there is none; the token is taken before anything slow happened; the third value is the token of the field the text was copied from, which delivery checks. The read's `text: read` line is logged with the time since `pressed` and the program.
+fn selected_text_for(
+    app: &AppHandle,
+    token: Target,
+    (pressed, program): (Instant, &str),
+    cancelled: &dyn Fn() -> bool,
+) -> Option<(String, Option<String>, Target)> {
+    let class = token.class.clone();
+    let (captured, trace) = platform::capture(Target { runtime_id: None, key: String::new(), ..token }, false, cancelled);
+    crate::text_log::note_read(trace, pressed.elapsed(), program, &class);
+    match captured {
         Capture::Text(copied) if copied.text.chars().count() > MAX_SELECTION_CHARS => notice("Selection is too long"),
         Capture::Text(copied) => match crate::sanitize::clean_selection(&copied.text) {
             clean if clean.is_empty() => notice("Nothing selected, or Cue cannot see it"),

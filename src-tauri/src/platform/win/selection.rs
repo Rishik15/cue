@@ -3,7 +3,7 @@
 //! The shortcut's Alt can leave the app's menu bar active; `menu::leave_for` ends that before the read (see `menu`).
 //! Contents: capture — one transaction (judge — what the copy means): refuse a password field or an administrator app, check the focus is still the target, return at once when the field says nothing is selected, listen for clipboard changes, then admit and borrow the clipboard (in that order, so no foreign copy can fall between), lift the held modifiers, send Ctrl+C, wait for the change message or one deadline, read the copy and its owner in one open, accept it only if every sign agrees (`origin`), put the old clipboard back against that copy's own sequence number.
 //! uia_selection_for — the selection and its lines, read through UI Automation and kept only when it belongs to the shortcut's target.
-//! copy_and_look — the final focus check, the copy and the read, logging the lift, the keys, the place and the clipboard sequence at the send and at a timeout; moved / place — log lines for a focus change and a place, with control types and no automation ids (`place` is shared with `insert`); bind — the field the result belongs to; settle — what a read means; uia_fallback — the selection as UI Automation knows it when the clipboard cannot be borrowed.
+//! copy_and_look — the final focus check, the copy and the read, logging the lift, the keys, the place and the clipboard sequence at the send and at a timeout; moved / place — log lines for a focus change and a place, with control types and no automation ids (`place` is shared with `insert`); bind — the field the result belongs to; read / Tried / check_field / settle — the read reports the fact it stopped at (`read_end::Seen`), and `read_end::conclude` decides what it means; uia_fallback — the selection as UI Automation knows it when the clipboard cannot be borrowed.
 
 use std::time::{Duration, Instant};
 
@@ -19,88 +19,74 @@ use super::elevation;
 use super::focus::{foreground, target_now};
 use super::input::Lift;
 use super::insert::{ctrl_shift_chord, key_chord, send};
-use crate::platform::{Capture, Copied, Target, UiaSelection};
+use crate::platform::read_end::{conclude, Answer, Miss, Seen};
+use crate::platform::{Capture, ReadTrace, Target, UiaSelection};
 
 /// How long the target gets to answer Ctrl+C: apps answer within milliseconds, a few (spreadsheets, remote desktops) render lazily and a busy machine is slower. Only an app that never answers waits the full time, and that is reported as unknown, not as nothing selected.
 const COPY_TIMEOUT: Duration = Duration::from_millis(2000);
 /// The longest selection read through UI Automation when the clipboard cannot be borrowed.
 const MAX_UIA_CHARS: usize = 200_000;
 
-/// Copies the selection of `target` and returns it. The token's field is kept: a copy from another field of the same window is not the target's and reads as `Unknown` (a window with unstable ids, `Target::has_unstable_field_ids`, is compared at the window level only). The one difference between the callers is the token: the dictionary passes the press token whole, the text transform clears its runtime id and key first, because it warms its strip window and refocuses the app before the copy and only the window level is believable then. The field that has the keyboard when Ctrl+C goes out is bound into the returned `Copied.target`, and delivery checks that token with the same `Target::same_as`. `cancelled` is asked before the copy is sent and before its result is used. `believe_empty` makes a field's "nothing is selected" stand in every window (the dictionary: its Search window is the fallback, and a 2 s wait for a copy that never comes is what made it slow); without it browsers and Cue webviews are still copied (see `trusts_empty`). `Empty` at once when the field says nothing is selected and that answer stands, `Unknown` when the target did not answer or the change is not provably its copy (nothing is used, nothing is restored over it), `Refused` with a line for the user when the field is a password, the app is elevated, the selection is too long, or the clipboard cannot be borrowed and UI Automation does not know the text.
-pub fn capture(target: Target, believe_empty: bool, cancelled: &dyn Fn() -> bool) -> Capture {
-    let Ok(tx) = clipboard_tx::enter() else { return Capture::Refused("Cue is busy with another clipboard operation. Try again.".into()) };
+/// Copies the selection of `target` and returns it. The token's field is kept: a copy from another field of the same window is not the target's and reads as `Unknown` (a window with unstable ids, `Target::has_unstable_field_ids`, is compared at the window level only). The one difference between the callers is the token: the dictionary passes the press token whole, the text transform clears its runtime id and key first, because it warms its strip window and refocuses the app before the copy and only the window level is believable then. The field that has the keyboard when Ctrl+C goes out is bound into the returned `Copied.target`, and delivery checks that token with the same `Target::same_as`. `cancelled` is asked before the copy is sent and before its result is used. `believe_empty` makes a field's "nothing is selected" stand in every window (the dictionary: its Search window is the fallback, and a 2 s wait for a copy that never comes is what made it slow); without it browsers and Cue webviews are still copied (see `trusts_empty`). `Empty` at once when the field says nothing is selected and that answer stands, `Unknown` when the target did not answer or the change is not provably its copy (nothing is used, nothing is restored over it), `Refused` with a line for the user when the field is a password, the app is elevated, the selection is too long, or the clipboard cannot be borrowed and UI Automation does not know the text. Beside the capture goes its `ReadTrace`: the branch that decided it and the time from Ctrl+C to the clipboard update, for the per-press log line (`read_end::conclude` decides both).
+pub fn capture(target: Target, believe_empty: bool, cancelled: &dyn Fn() -> bool) -> (Capture, ReadTrace) {
+    conclude(read(target, believe_empty, cancelled))
+}
+
+/// The read itself, as `capture` describes it, holding the clipboard transaction throughout. Input: as `capture`. Return: the fact it stopped at, which `conclude` turns into the capture and its outcome.
+fn read(target: Target, believe_empty: bool, cancelled: &dyn Fn() -> bool) -> Seen {
+    let Ok(tx) = clipboard_tx::enter() else { return Seen::ClipboardBusy };
     if elevation::target_blocks_input() {
-        return Capture::Refused("This app runs as administrator, so Cue cannot read its selection.".into());
+        return Seen::Elevated;
     }
     super::menu::leave_held(&target, &tx, Some(super::menu::RECENT));
     let begun = Instant::now();
     let session = Session::open();
     if !on_target(&target, &target_now) {
         crate::log::note(&moved(&target, &target_now(names_field(&target))));
-        return Capture::Unknown;
+        return Seen::OffTarget;
     }
-    let said_empty = match check_field(session.as_ref(), &target, believe_empty) {
-        Ok(said_empty) => said_empty,
-        Err(done) => return *done,
+    let said_empty = match check_field(session.as_ref(), &target) {
+        FieldState::Password => return Seen::Password,
+        FieldState::Empty if trusts_empty(&target, &foreground_app(), believe_empty) => return Seen::EmptyBelieved,
+        FieldState::Empty => true,
+        FieldState::Other => false,
     };
     let owner = match Owner::new() {
         Ok(owner) => owner,
-        Err(e) => return Capture::Refused(e),
+        Err(e) => return Seen::Failed(e),
     };
     let listening = match owner.listen() {
         Ok(listening) => listening,
-        Err(e) => return Capture::Refused(e),
+        Err(e) => return Seen::Failed(e),
     };
     let borrow = match Borrow::begin() {
         Ok(borrow) => borrow,
         Err(refused) => return uia_fallback(session.as_ref(), refused.reason(), &target),
     };
     if cancelled() {
-        return Capture::Cancelled;
+        return Seen::CancelledBeforeSend;
     }
     let found = copy_and_look(&owner, &target, borrow.sequence());
     drop(listening);
     crate::log::note(&format!(
         "selection: {} in {} ms",
-        if matches!(found, Ok(Some(_))) { "copied" } else { "none" },
+        if matches!(found, Ok(Tried::Copied(_))) { "copied" } else { "none" },
         begun.elapsed().as_millis()
     ));
-    judge(found, said_empty, borrow, &owner, cancelled)
+    settle(found, said_empty, borrow, &owner, cancelled)
 }
 
-/// What the copy means once it was tried. Input: the copy's result, whether the field said nothing is selected, the borrowed clipboard, its owner and the cancel question. Return: the capture; a result is dropped as cancelled when `cancelled` is true by now.
-fn judge(
-    found: Result<Option<(Looked, Signs, Target)>, String>,
-    said_empty: bool,
-    borrow: Borrow,
-    owner: &Owner,
-    cancelled: &dyn Fn() -> bool,
-) -> Capture {
-    match found {
-        Err(why) => Capture::Refused(why),
-        Ok(None) if said_empty => Capture::Empty,
-        Ok(None) => Capture::Unknown,
-        Ok(Some((looked, signs, bound))) => {
-            let settled = settle(borrow, owner, looked, &signs, bound);
-            if cancelled() {
-                Capture::Cancelled
-            } else {
-                settled
-            }
-        }
-    }
+/// What Ctrl+C got: the copy with the signs that tie it to the target, the field it is bound to and the time from the send to the clipboard update, or why none came.
+enum Tried {
+    Copied(Box<(Looked, Signs, Target, Duration)>),
+    Missed(Miss),
 }
 
-/// Looks at the focused field before anything is sent. Input: the UI Automation session, the target and whether the caller believes an empty answer everywhere. Err with the final answer when the field is a password or says nothing is selected and that answer stands; Ok(true) when it says nothing is selected but the copy is tried anyway (`trusts_empty`); Ok(false) otherwise.
-fn check_field(session: Option<&Session>, target: &Target, believe_empty: bool) -> Result<bool, Box<Capture>> {
+/// Looks at the focused field before anything is sent and logs what it says. Input: the UI Automation session and the target. Return: the field's state.
+fn check_field(session: Option<&Session>, target: &Target) -> FieldState {
     let state = field_state(session);
     crate::log::note(&format!("selection: field {state:?} in {} ({})", foreground_app(), target.class));
-    match state {
-        FieldState::Password => Err(Box::new(Capture::Refused("Cue does not read from password fields.".into()))),
-        FieldState::Empty if trusts_empty(target, &foreground_app(), believe_empty) => Err(Box::new(Capture::Empty)),
-        FieldState::Empty => Ok(true),
-        FieldState::Other => Ok(false),
-    }
+    state
 }
 
 /// Whether the window is a terminal. Input: the window class and the program name (lower case, no `.exe`). Return: whether it is a terminal.
@@ -141,29 +127,30 @@ fn trusts_empty(target: &Target, exe: &str, believe: bool) -> bool {
             || matches!(target.class.as_str(), "Chrome_WidgetWin_1" | "MozillaWindowClass") && BROWSERS.contains(&exe))
 }
 
-/// Sends Ctrl+C with the shortcut's held keys lifted, waits for the clipboard-change message or one deadline, and reads the copy with its owner and the facts that tie it to the target. The clipboard was admitted at sequence `before` with the change listener already registered, so a foreign copy after the admission is heard as an update: one heard before Ctrl+C goes out ends the capture unknown, one heard after makes two updates and the copy is not accepted. Ok(None) when nothing changed in time or the clipboard changed first. Err with a line for the user when the key could not be sent or the clipboard stayed busy.
-fn copy_and_look(owner: &Owner, target: &Target, before: u32) -> Result<Option<(Looked, Signs, Target)>, String> {
+/// Sends Ctrl+C with the shortcut's held keys lifted, waits for the clipboard-change message or one deadline, and reads the copy with its owner and the facts that tie it to the target. The clipboard was admitted at sequence `before` with the change listener already registered, so a foreign copy after the admission is heard as an update: one heard before Ctrl+C goes out ends the capture unknown, one heard after makes two updates and the copy is not accepted. Missed with why when the clipboard changed first, the focus left or nothing changed in time; the copy time runs from the moment the keys went out to the moment the update was heard, and the send's log line is written after the wait so its disk write is never charged to the app. Err with a line for the user when the key could not be sent or the clipboard stayed busy.
+fn copy_and_look(owner: &Owner, target: &Target, before: u32) -> Result<Tried, String> {
     owner.drain();
     if owner.updates() > 0 || sequence() != before {
-        return Ok(None);
+        return Ok(Tried::Missed(Miss::ChangedBeforeSend));
     }
     let Some(bound) = bind(target, &target_now(true)) else {
         crate::log::note("selection: the focus left the window before Ctrl+C, nothing was sent");
-        return Ok(None);
+        return Ok(Tried::Missed(Miss::FocusLeft));
     };
-    let (sent, lifted) = {
+    let (sent, lifted, sent_at) = {
         let lift = Lift::new()?;
         let keys = copy_keys(&target.class, &foreground_app());
         send(&keys)?;
-        (keys.len(), lift.lifted())
+        let sent_at = Instant::now();
+        (keys.len(), lift.lifted(), sent_at)
     };
-    let deadline = Instant::now() + COPY_TIMEOUT;
+    owner.pump_until(Instant::now() + COPY_TIMEOUT, || owner.updates() > 0);
+    let took = sent_at.elapsed();
     crate::log::note(&format!(
         "selection: copy keys sent: lifted [{}], {sent} keys, to {}, clipboard {before}",
         lifted.to_text(),
         place(&bound)
     ));
-    owner.pump_until(deadline, || owner.updates() > 0);
     if owner.updates() == 0 {
         crate::log::note(&format!(
             "selection: no clipboard update in {} ms, now {}, clipboard {} (was {before})",
@@ -171,7 +158,7 @@ fn copy_and_look(owner: &Owner, target: &Target, before: u32) -> Result<Option<(
             place(&target_now(true)),
             sequence()
         ));
-        return Ok(None);
+        return Ok(Tried::Missed(Miss::NoUpdate));
     }
     let looked = look_within(TEXT_BYTES, HTML_BYTES).ok_or("The clipboard is busy, so Cue could not read the selection.")?;
     owner.drain();
@@ -185,7 +172,7 @@ fn copy_and_look(owner: &Owner, target: &Target, before: u32) -> Result<Option<(
         target_pid: target.pid,
         owner_in_tree: looked.owner_pid != 0 && looked.owner_pid != target.pid && descends_from(looked.owner_pid, target.pid),
     };
-    Ok(Some((looked, signs, bound)))
+    Ok(Tried::Copied(Box::new((looked, signs, bound, took))))
 }
 
 /// A place for a log line, with no user text: the window, its class, the focused field's runtime id and the control types of its key. The automation ids in the key are left out, since apps fill them with names and page text; a piece whose prefix is not a number is skipped. Input: the token. Return: the text.
@@ -212,32 +199,31 @@ fn bind_read(target: &Target, field: Field, window: Target) -> Option<Target> {
     bind(target, &Target { runtime_id: Some(field.runtime_id), key: field.key, ..window })
 }
 
-/// What the read means. A change that is not provably the target's copy is unknown and the clipboard is left as it is now; the target's own copy is used, and the old clipboard goes back only against that copy's own sequence number.
-fn settle(borrow: Borrow, owner: &Owner, looked: Looked, signs: &Signs, bound: Target) -> Capture {
-    if !accepted(signs) {
+/// What the copy's result is, as facts: a failure, why no copy came, or the copy with whether every sign ties it to the target. Only the target's own copy is restored over, and only against that copy's own sequence number; a change that is not provably the target's leaves the clipboard as it is now. Input: the copy's result, whether the field said nothing is selected, the borrowed clipboard, its owner and the cancel question (asked last). Return: the fact.
+fn settle(found: Result<Tried, String>, said_empty: bool, borrow: Borrow, owner: &Owner, cancelled: &dyn Fn() -> bool) -> Seen {
+    let (looked, signs, bound, took) = match found {
+        Err(why) => return Seen::Failed(why),
+        Ok(Tried::Missed(miss)) => return Seen::NoCopy { miss, said_empty },
+        Ok(Tried::Copied(copy)) => *copy,
+    };
+    let accepted = accepted(&signs);
+    if !accepted {
         crate::log::note(&format!("selection: the clipboard changed but not provably by the target, nothing used ({signs:?})"));
-        return Capture::Unknown;
     }
-    let restored = borrow
-        .finish(Ours::Sequence(looked.sequence), owner, None)
-        .inspect_err(|why| crate::log::note(&format!("selection: could not put the clipboard back: {why}")))
-        .is_ok();
-    if looked.too_large {
-        return Capture::Refused("The selection is too long.".into());
-    }
-    match looked.text.filter(|t| !t.is_empty()) {
-        Some(text) => Capture::Text(Copied { text, html: looked.html, restored, target: bound }),
-        None => Capture::Empty,
-    }
+    let restored = accepted
+        && borrow
+            .finish(Ours::Sequence(looked.sequence), owner, None)
+            .inspect_err(|why| crate::log::note(&format!("selection: could not put the clipboard back: {why}")))
+            .is_ok();
+    let Looked { text, html, too_large, .. } = looked;
+    Seen::Copied(Box::new(Answer { accepted, text, html, too_large, restored, bound, took, cancelled: cancelled() }))
 }
 
-/// The selection as UI Automation knows it (without its formatting) when the clipboard cannot be borrowed, bound to the element the text was actually read from; otherwise `why` it cannot be read. Unknown when the focus left the window of `target` or moved to another field during the read.
-fn uia_fallback(session: Option<&Session>, why: String, target: &Target) -> Capture {
-    let Some((found, field)) = session.and_then(|s| selection_in(s, MAX_UIA_CHARS)) else { return Capture::Refused(why) };
-    match bind_read(target, field, foreground()) {
-        Some(bound) => Capture::Text(Copied { text: found.text, html: None, restored: true, target: bound }),
-        None => Capture::Unknown,
-    }
+/// The selection as UI Automation knows it (without its formatting) when the clipboard cannot be borrowed (`why`), with the field it is bound to: None when the focus left the window of `target` or moved to another field during the read. Return: the fact.
+fn uia_fallback(session: Option<&Session>, why: String, target: &Target) -> Seen {
+    let uia =
+        session.and_then(|s| selection_in(s, MAX_UIA_CHARS)).map(|(found, field)| (found.text, bind_read(target, field, foreground())));
+    Seen::NotBorrowed { why, uia }
 }
 
 /// The selection of the field `target` names as UI Automation reads it, with each line's rectangle: None unless the element the text was read from is in the window the shortcut was pressed in, so the text, the rectangles and the source can never belong to different selections. Input: the token taken at the press (window level) and the longest text wanted. Return: the selection, or None.

@@ -119,11 +119,12 @@ fn start(app: &AppHandle) {
         return crate::log::note("dictionary: press ignored, another feature is busy");
     }
     let _ = APP.set(app.clone());
-    let Some(id) = state().begin(Instant::now()) else { return crate::log::note("dictionary: press ignored, a lookup is already up") };
+    let began = Instant::now();
+    let Some(id) = state().begin(began) else { return crate::log::note("dictionary: press ignored, a lookup is already up") };
     let app_for_run = app.clone();
     let spawned = crate::guard::spawn("define", 512 * 1024, move || {
         let _settle = flow::Settle(id, app_for_run.clone());
-        flow::run(&app_for_run, id);
+        flow::run(&app_for_run, id, began);
     });
     if let Err(e) = spawned {
         state().close_if(id, |_| true);

@@ -106,8 +106,9 @@ pub fn foreground_app() -> String {
 }
 
 /// Twin of the Windows `capture`: reading a selection is refused.
-pub fn capture(_target: super::Target, _believe_empty: bool, _cancelled: &dyn Fn() -> bool) -> super::Capture {
-    super::Capture::Refused("Reading the selection is not available on this platform yet.".into())
+pub fn capture(_target: super::Target, _believe_empty: bool, _cancelled: &dyn Fn() -> bool) -> (super::Capture, super::ReadTrace) {
+    let why = "Reading the selection is not available on this platform yet.".into();
+    (super::Capture::Refused(why), super::ReadTrace::ended(super::ReadOutcome::Error))
 }
 
 /// Twin of the Windows `capture_target`: a token for no window.

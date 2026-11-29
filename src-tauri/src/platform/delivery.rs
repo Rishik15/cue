@@ -1,10 +1,10 @@
 //! File: delivery.rs
 //! Purpose: The platform-neutral vocabulary of text delivery, shared by the Windows backend and the stub so both have one surface: where the text is going (Target), how it is delivered, what follows it, and an honest receipt of what happened.
-//! Contents: Capture — what reading a selection found (text, empty, unknown or refused); Target — an opaque token for the window and field the text is for, with `NONE` and `same_as` (window, process and thread equal and, when the token carries a UIA runtime id, the same field: that id, or the same control type and automation id after an app rebuilt the element; a press-time placeholder token of a window with unstable ids, `has_unstable_field_ids`, compares the window level only); InsertOptions — how one delivery goes; Submit — the key pressed after the text; Receipt / Placement / Caret / ClipboardEnd — what happened, one fact each; InsertError — the receipt as the pill and status line need it.
+//! Contents: Capture — what reading a selection found (text, empty, unknown or refused); ReadOutcome / ReadTrace — which branch of the read decided it and how long the copy took, for the per-press log line (never the text); Target — an opaque token for the window and field the text is for, with `NONE` and `same_as` (window, process and thread equal and, when the token carries a UIA runtime id, the same field: that id, or the same control type and automation id after an app rebuilt the element; a press-time placeholder token of a window with unstable ids, `has_unstable_field_ids`, compares the window level only); InsertOptions — how one delivery goes; Submit — the key pressed after the text; Receipt / Placement / Caret / ClipboardEnd — what happened, one fact each; InsertError — the receipt as the pill and status line need it.
 //! A sent key is not a placed text: `Placement::Sent` means the input was injected, never that the app accepted it (only a UIA read-back could say so, and none is done), so nothing here is called confirmed.
 
 use std::fmt;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The window and field a text is for, taken before anything slow happens. Without a UIA runtime id only the window level is enforced; that limit is deliberate (many apps expose no runtime id).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -375,4 +375,51 @@ pub enum Capture {
     Cancelled,
     /// Nothing was read, for this user-readable reason (password field, administrator app, busy, too long).
     Refused(String),
+}
+
+/// Which branch of a selection read decided its end, named in the `text: read` log line. It carries no text, so it can never put the selection in the log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadOutcome {
+    /// The selection was read.
+    Text,
+    /// The field said nothing is selected and that answer was believed (no copy sent).
+    Empty,
+    /// The target's own copy was accepted but held no text.
+    Blank,
+    /// No clipboard update came by the copy deadline.
+    Timeout,
+    /// The clipboard changed, but not provably by the target's copy.
+    Unproved,
+    /// The clipboard changed before the copy keys went out.
+    Foreign,
+    /// The focus left the target's window or field.
+    Focus,
+    /// The app runs as administrator.
+    Elevated,
+    /// The field is a password field.
+    Password,
+    /// Another Cue clipboard operation held the clipboard.
+    Busy,
+    /// The clipboard could not be borrowed and UI Automation did not know the text.
+    Borrow,
+    /// The copied text was larger than the room for it.
+    TooLong,
+    /// A clipboard or key-sending step failed.
+    Error,
+    /// The read was cancelled (Escape, a newer press).
+    Escape,
+}
+
+/// How one selection read ended, returned beside its `Capture`: the deciding branch and, when the copy keys got a clipboard update, the time from sending them to that update.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadTrace {
+    pub outcome: ReadOutcome,
+    pub copy: Option<Duration>,
+}
+
+impl ReadTrace {
+    /// A read that ended without a clipboard update. Input: the deciding branch. Return: the trace with no copy time.
+    pub fn ended(outcome: ReadOutcome) -> ReadTrace {
+        ReadTrace { outcome, copy: None }
+    }
 }

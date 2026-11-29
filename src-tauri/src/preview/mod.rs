@@ -15,9 +15,10 @@ use crate::palette::{self, Item};
 use crate::platform::Target;
 use crate::rules::{self, model::Output};
 use crate::status;
+use crate::text_log::{End, Reason, Replace};
 use crate::window_guard;
 
-use deliver::{copy, copy_dictated, copy_with_notice, notice, paste};
+use deliver::{copy, copy_dictated, copy_with_notice, ended, notice, paste};
 use window::{take_focus, FOCUS, OWNER, WINDOW};
 
 mod deliver;
@@ -276,32 +277,34 @@ pub fn preview_apply(app: AppHandle, text: Option<String>, id: Option<String>, s
     if p.copy {
         return copy_with_notice(&app, &result);
     }
-    deliver_as(&app, id.as_deref(), &p.app, p.target, result, p.keep);
+    deliver_as(&app, id.as_deref(), &p.app, p.target, result, p.keep, None);
 }
 
-/// A result the user chose from the selection strip: delivered like the palette's (`deliver_as`). Input: the app, the row id, the program the text came from, the field token and the text.
-pub fn deliver(app: &AppHandle, id: &str, program: &str, target: Target, text: String) {
-    deliver_as(app, Some(id), program, target, text, false);
+/// A result the user chose from the selection strip: delivered like the palette's (`deliver_as`), and its `text: replace` line logged. Input: the app, the row id, the program the text came from, the field token, the text and the Paste being timed.
+pub fn deliver(app: &AppHandle, id: &str, program: &str, target: Target, text: String, replace: Replace) {
+    deliver_as(app, Some(id), program, target, text, false, Some(replace));
 }
 
-/// Delivers a chosen result: a saved action's run is recorded, its result copied when its output is Copy, otherwise pasted into `target` (copied when the field changed, see `paste`). `keep` marks dictated text, which is never lost. Input: the app, the row id, the program, the field token, the text and `keep`.
-fn deliver_as(app: &AppHandle, id: Option<&str>, program: &str, target: Target, result: String, keep: bool) {
+/// Delivers a chosen result: a saved action's run is recorded, its result copied when its output is Copy, otherwise pasted into `target` (copied when the field changed, see `paste`). `keep` marks dictated text, which is never lost. Input: the app, the row id, the program, the field token, the text, `keep` and, for a strip Paste, its timer (`replace`), which logs how it ended.
+fn deliver_as(app: &AppHandle, id: Option<&str>, program: &str, target: Target, result: String, keep: bool, replace: Option<Replace>) {
     let tail = id.and_then(|i| i.strip_prefix("rule:"));
     let chosen = tail.and_then(rules::choose);
     if tail.is_some() && chosen.is_none() {
-        return copy(app, &result, "Your saved actions changed while this was open, so the result was copied instead of pasted.");
+        copy(app, &result, "Your saved actions changed while this was open, so the result was copied instead of pasted.");
+        return ended(replace.as_ref(), (End::NotDone, Reason::ActionsChanged), None);
     }
     if let Some(c) = &chosen {
         c.record(program);
     }
     if chosen.is_some_and(|c| c.output() == Output::Copy) {
-        return if keep {
-            copy_dictated(app, &result, "The result was copied to the clipboard.")
+        if keep {
+            copy_dictated(app, &result, "The result was copied to the clipboard.");
         } else {
-            copy(app, &result, "The result was copied to the clipboard.")
-        };
+            copy(app, &result, "The result was copied to the clipboard.");
+        }
+        return ended(replace.as_ref(), (End::NotDone, Reason::CopyOutput), None);
     }
-    paste(app, target, result, keep);
+    paste(app, target, result, keep, replace);
 }
 
 /// An empty result of `session` is never pasted: the window closes with a notice, and dictated text is copied so it is not lost; another session's empty request does nothing.

@@ -41,6 +41,7 @@ mod stats;
 mod status;
 mod strip;
 mod text;
+mod text_log;
 mod tray;
 mod update;
 mod weblinks;
