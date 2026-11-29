@@ -59,14 +59,18 @@ fn lap(what: &str) {
     crate::log::note(&format!("notes: {what} after {} ms", since.unwrap_or(0)));
 }
 
-/// The shortcut: closed opens the newest note, open but behind comes to the front, in front closes (the page saves first). Input: the app.
+/// The shortcut: closed opens the newest note, open but behind comes to the front with the caret back in the editor, in front closes (the page saves first). Input: the app.
 pub fn on_press(app: &AppHandle) {
     if window::exists(app) {
         if window::is_focused(app) {
             let _ = app.emit_to(window::WINDOW, "notes-close", ());
         } else {
             let handle = app.clone();
-            let _ = guard::spawn("notes-show", 128 * 1024, move || window::show(&handle));
+            let _ = guard::spawn("notes-show", 128 * 1024, move || {
+                window::show(&handle);
+                window::focus(&handle);
+                let _ = handle.emit_to(window::WINDOW, "notes-focus", ());
+            });
         }
         return;
     }

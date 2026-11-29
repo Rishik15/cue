@@ -49,9 +49,11 @@ export function Notes(p: { start: Start }) {
   const [collecting, toggleCollect] = useCollect(addCopy, () => !listing());
   const timer = useTimer(() => note.open().note.id, (text) => toast.show(text));
   const dropping = useImageDrop(() => note.open().note.id, append, note.report, note.hold);
-  const keys = useNoteKeys(note, () => setListing(true), () => setGuide("help"), toggleCollect, { running: () => timer.clock() !== null, stop: () => timer.ctl("stop") });
+  /** Gives the editor the keyboard. */
+  const focus = () => editor?.focus();
+  const keys = useNoteKeys(note, () => setListing(true), () => setGuide("help"), toggleCollect, { running: () => timer.clock() !== null, stop: () => timer.ctl("stop") }, focus);
   /** Closes the list and returns the keyboard to the editor. */
-  const back = () => { setListing(false); editor?.focus(); };
+  const back = () => { setListing(false); focus(); };
   /** The status line text for a running timer or collecting. Return: the text, or empty. */
   const timerText = () => timer.clock()?.state || (collecting() ? "Collecting copies (Ctrl+Shift+V stops)" : "");
 
@@ -73,10 +75,10 @@ export function Notes(p: { start: Start }) {
           />
         </Suspense>
       </Show>
-      <Show when={timer.clock()}>{(c) => <TimerGutter clock={c()} onPause={() => timer.ctl("pause")} onStop={() => timer.ctl("stop")} />}</Show>
+      <Show when={timer.clock()}>{(c) => <TimerGutter clock={c()} onPause={() => timer.ctl("pause")} onKeyPause={focus} onStop={() => timer.ctl("stop")} />}</Show>
       <Toast toast={toast.toast()} />
       <DropHint drop={dropping()} />
-      <Show when={guide()}>{(kind) => <Guide kind={kind()} options={options()} welcome={p.start.welcome} onClose={() => { setGuide(null); editor?.focus(); }} />}</Show>
+      <Show when={guide()}>{(kind) => <Guide kind={kind()} options={options()} welcome={p.start.welcome} onClose={() => { setGuide(null); focus(); }} />}</Show>
       <Status info={info()} timer={timerText()} problem={note.problem()} />
     </div>
   );
