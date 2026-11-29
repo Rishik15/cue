@@ -154,13 +154,8 @@ fn come_back(app: &AppHandle, window: isize) -> Result<(), &'static str> {
 /// Inserts `result` into `target`, which is in front, and reports a failure (a dictated text, `keep`, through the recovery slot; a panic copies the text). Input: the app, the field token, the text and `keep`. Return: how it ended, for the replace line.
 fn insert(app: &AppHandle, target: Target, result: &str, keep: bool) -> (End, Reason) {
     let prefs = Prefs::load();
-    let options = InsertOptions {
-        always_paste: prefs.always_paste,
-        restore_clipboard: prefs.restore_clipboard,
-        target: target.window,
-        token: Some(target),
-        ..Default::default()
-    };
+    let options =
+        InsertOptions { restore_clipboard: prefs.restore_clipboard, target: target.window, token: Some(target), ..Default::default() };
     let inserted = crate::guard::contain(|| platform::insert(result, &options));
     let end = delivered(inserted.as_ref());
     match inserted {

@@ -19,7 +19,6 @@ import { Rules } from "./Rules";
 const LINGER: Record<string, number> = { Off: 0, "5 Seconds": 5, "30 Seconds": 30 };
 const MAX_LENGTH: Record<string, number> = { "1 Minute": 60, "5 Minutes": 300, "20 Minutes": 1200, "60 Minutes": 3600 };
 const ACTIONS: Record<string, string> = { "Insert in Active App": "Insert", "Insert and Copy to Clipboard": "Insert and Copy", "Copy to Clipboard": "Copy" };
-const METHODS: Record<string, string> = { "Type, Paste Long Text": "Auto", "Always Paste": "Always Paste" };
 const SUBMIT: Record<string, string> = { Off: "Disabled", "Press Enter": "Enter", "Press Ctrl+Enter": "Ctrl+Enter" };
 /** Stored values are the Rust names (`dictation::mode`). */
 const BEHAVIOR: Record<string, string> = { Hold: "Hold", Toggle: "Toggle", Auto: "Hold or Toggle" };
@@ -111,18 +110,16 @@ function OverlaySection() {
 
 function OutputSection() {
   const action = useChoice("output_action", ACTIONS, "Insert");
-  const method = useChoice("insert_method", METHODS, "Auto");
   const [restore, setRestore] = useSetting("restore_clipboard", true);
   const [context, setContext] = useSetting("context_paste", false);
   const submit = useChoice("auto_submit", SUBMIT, "Disabled");
   return (
     <Section title="Output">
       <Card>
-        <Row id="output-action" label="Send Text To" hint="Type it at your cursor, copy it, or both"><Select label="Send Text To" value={action.label()} onChange={action.choose} options={action.labels} /></Row>
-        <Row id="insert-method" label="Insert By" hint="Long or multi-line text is always pasted"><Select label="Insert By" value={method.label()} onChange={method.choose} options={method.labels} /></Row>
+        <Row id="output-action" label="Send Text To" hint="Paste it at your cursor, copy it, or both"><Select label="Send Text To" value={action.label()} onChange={action.choose} options={action.labels} /></Row>
         <Row id="restore-clipboard" label="Restore Clipboard" hint="Put your clipboard back after pasting"><Toggle label="Restore Clipboard" checked={restore()} onChange={setRestore} /></Row>
         <Row id="context-paste" label="Match Surrounding Text" hint="Adjust spacing and capital letters to fit what is already there"><Toggle label="Match Surrounding Text" checked={context()} onChange={setContext} /></Row>
-        <Row id="auto-submit" label="Submit After Inserting" hint="Press Enter after the text is typed"><Select label="Submit After Inserting" value={submit.label()} onChange={submit.choose} options={submit.labels} /></Row>
+        <Row id="auto-submit" label="Submit After Inserting" hint="Press Enter after the text is pasted"><Select label="Submit After Inserting" value={submit.label()} onChange={submit.choose} options={submit.labels} /></Row>
       </Card>
     </Section>
   );

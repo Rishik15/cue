@@ -1,8 +1,8 @@
-//! File: platform/tests/typing_policy.rs
-//! Purpose: Protect the choice between typing a burst and pasting: virtual machines are found by whole-word BIOS names, physical PCs and lookalike names are not, and any fragile signal sends the text through the paste path.
-//! Contents: tests of `is_virtual_machine` and `burst_is_safe`.
+//! File: platform/tests/machine.rs
+//! Purpose: Protect the virtual machine line of the log: virtual machines are found by whole-word BIOS names, physical PCs and lookalike names are not.
+//! Contents: tests of `is_virtual_machine`.
 
-use crate::platform::typing_policy::{burst_is_safe, is_virtual_machine, Env};
+use crate::platform::machine::is_virtual_machine;
 
 /// Every identifier in the policy is recognised, as a manufacturer or a product name as the real guests report it.
 #[test]
@@ -50,13 +50,4 @@ fn physical_pcs_are_not_virtual_machines() {
     for (maker, model) in machines {
         assert!(!is_virtual_machine(maker, model), "{maker} / {model}");
     }
-}
-
-/// A burst needs a machine that is none of weak, remote or virtual.
-#[test]
-fn a_burst_needs_a_machine_with_no_fragile_signal() {
-    assert!(burst_is_safe(Env::default()));
-    assert!(!burst_is_safe(Env { weak: true, ..Env::default() }));
-    assert!(!burst_is_safe(Env { remote: true, ..Env::default() }));
-    assert!(!burst_is_safe(Env { virtual_machine: true, ..Env::default() }));
 }

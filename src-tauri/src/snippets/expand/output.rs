@@ -76,7 +76,6 @@ pub fn put(
 /// The delivery options of one expansion. Input: the target the trigger was typed in, the paste settle time and the hooks. Returns the options with both hooks carried over.
 pub fn options(token: &Target, settle: Duration, hooks: Hooks) -> InsertOptions {
     InsertOptions {
-        always_paste: true,
         target: token.window,
         token: Some(token.clone()),
         settle,

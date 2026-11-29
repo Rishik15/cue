@@ -47,11 +47,11 @@ fn the_status_line_gives_the_reason_and_the_clipboard_state() {
     }
 }
 
-/// A delivery with no options typed pastes as fits, restores the user's clipboard and presses nothing after.
+/// A delivery with no options restores the user's clipboard and presses nothing after.
 #[test]
 fn the_default_delivery_restores_the_clipboard_and_presses_nothing() {
     let options = InsertOptions::default();
-    assert!(!options.always_paste && options.restore_clipboard && !options.keep_copy);
+    assert!(options.restore_clipboard && !options.keep_copy);
     assert_eq!((options.target, options.submit), (0, Submit::None));
     assert!(options.token.is_none() && options.fit.is_none());
 }

@@ -1,6 +1,6 @@
 //! File: deliver.rs
-//! Purpose: Delivers a finished dictation: cleaning and rules on their own thread, then typing or pasting at the cursor, or the clipboard when that cannot be done. The text is never dropped: when it can be neither inserted nor copied it waits in the session recovery slot (`recovery`).
-//! Contents: insert_off_thread — the entry from the speech thread (with the length and window of that dictation); rescue_partial — copy the words kept before an engine failure; rescue — copy when delivery itself broke down; copy_or_keep — copy, or keep the text for the session when the copy fails; insert — clean, run the rules (each timed), route (preview, copy or insert); on_target — whether focus is still in the window dictation started in; deliver — where the text goes; submit_of — the setting as a key; insert_text — one platform delivery that checks the target window, fits the text to the field it lands in, types or pastes, copies and presses the submit key.
+//! Purpose: Delivers a finished dictation: cleaning and rules on their own thread, then pasting at the cursor, or the clipboard when that cannot be done. The text is never dropped: when it can be neither inserted nor copied it waits in the session recovery slot (`recovery`).
+//! Contents: insert_off_thread — the entry from the speech thread (with the length and window of that dictation); rescue_partial — copy the words kept before an engine failure; rescue — copy when delivery itself broke down; copy_or_keep — copy, or keep the text for the session when the copy fails; insert — clean, run the rules (each timed), route (preview, copy or insert); on_target — whether focus is still in the window dictation started in; deliver — where the text goes; insert_options — the delivery options of a dictation; submit_of — the setting as a key; insert_text — one platform delivery that checks the target window, fits the text to the field it lands in, pastes, copies and presses the submit key.
 
 use tauri::AppHandle;
 
@@ -113,8 +113,12 @@ fn deliver(app: &AppHandle, text: String, copy: bool, prefs: &Prefs, target: Tar
         }
         return;
     }
-    let options = InsertOptions {
-        always_paste: prefs.always_paste,
+    insert_text(app, text, &insert_options(prefs, target));
+}
+
+/// The delivery options of a dictation: restore and Insert and Copy as set, the target window and field it started in, a trailing space, the submit key, and Match Surrounding Text. Inputs: the preferences and the target. Return: the options.
+pub(super) fn insert_options(prefs: &Prefs, target: Target) -> InsertOptions {
+    InsertOptions {
         restore_clipboard: prefs.restore_clipboard,
         target: target.window,
         token: (target.window != 0).then_some(target),
@@ -123,8 +127,7 @@ fn deliver(app: &AppHandle, text: String, copy: bool, prefs: &Prefs, target: Tar
         submit: submit_of(&prefs.auto_submit),
         fit: prefs.context_paste.then_some(context::fit as fn(&str, &str) -> String),
         ..Default::default()
-    };
-    insert_text(app, text, &options);
+    }
 }
 
 /// The Auto Submit setting as the key to press.
@@ -141,8 +144,8 @@ fn submit_of(setting: &str) -> Submit {
 fn insert_text(app: &AppHandle, text: String, options: &InsertOptions) {
     let Some(inserted) = crate::guard::contain(|| platform::insert(&text, options)) else {
         return match copy_or_keep(&text) {
-            Ok(()) => status::report(app, "Typing the text hit a problem, so it is on your clipboard. Paste it with Ctrl+V."),
-            Err(e) => status::report(app, &format!("Typing the text hit a problem and {e}")),
+            Ok(()) => status::report(app, "Inserting the text hit a problem, so it is on your clipboard. Paste it with Ctrl+V."),
+            Err(e) => status::report(app, &format!("Inserting the text hit a problem and {e}")),
         };
     };
     match inserted {

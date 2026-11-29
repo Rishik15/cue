@@ -1,7 +1,6 @@
 //! File: hardware.rs
 //! Purpose: What machine Cue runs on, for the log and for choices that depend on memory.
 //! Contents:
-//! - remote_session — inside a Remote Desktop session
 //! - weak_machine — under 4 logical processors or under 6 GB, where Cue picks lighter models and waits longer
 //! - virtual_machine — whether the BIOS names a hypervisor's virtual machine (read once)
 //! - total_ram_mb — installed memory in MB (0 when unreadable)
@@ -10,9 +9,8 @@
 use windows::core::{w, PCWSTR};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION};
 
-use crate::platform::typing_policy::is_virtual_machine;
+use crate::platform::machine::is_virtual_machine;
 
 /// Installed physical memory in MB. Return: 0 when Windows cannot say. Safety: `GlobalMemoryStatusEx` fills a correctly sized struct owned here.
 pub fn total_ram_mb() -> u64 {
@@ -23,11 +21,6 @@ pub fn total_ram_mb() -> u64 {
     status.ullTotalPhys >> 20
 }
 
-/// True inside a Remote Desktop session, where injected input is known to be dropped when it comes in one burst. Safety: Reads one system metric.
-pub fn remote_session() -> bool {
-    unsafe { GetSystemMetrics(SM_REMOTESESSION) != 0 }
-}
-
 /// Whether this is a small machine: fewer than four logical processors or under 6 GB of memory. It says nothing about virtual machines (see `virtual_machine`).
 pub fn weak_machine() -> bool {
     let ram = total_ram_mb();
@@ -35,7 +28,7 @@ pub fn weak_machine() -> bool {
 }
 
 /// Whether Windows runs in a virtual machine, by the BIOS manufacturer and product names; read once, then remembered. A physical PC with Hyper-V turned on reports its real vendor and is not counted.
-pub fn virtual_machine() -> bool {
+fn virtual_machine() -> bool {
     static VM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *VM.get_or_init(|| {
         let key = w!(r"HARDWARE\DESCRIPTION\System\BIOS");

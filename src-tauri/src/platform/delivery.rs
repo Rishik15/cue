@@ -106,17 +106,15 @@ pub enum Submit {
 
 /// How one delivery goes; the defaults are what most people want.
 pub struct InsertOptions {
-    /// Skip typing and always paste, even for short single-line text.
-    pub always_paste: bool,
     /// Put the previous clipboard back after a paste.
     pub restore_clipboard: bool,
-    /// The window the text is for (0 for any): when focus is elsewhere at the moment of delivery, nothing is typed and the text goes to the clipboard.
+    /// The window the text is for (0 for any): when focus is elsewhere at the moment of delivery, nothing is pasted and the text goes to the clipboard.
     pub target: isize,
     /// The finer token (window, process, thread, focused element) taken earlier, when the caller has one; it replaces `target`.
     pub token: Option<Target>,
     /// Fits the text to the few characters before the cursor, read under the delivery lock from the field the text lands in (dictation: capitalisation and spacing); None leaves the text as it is.
     pub fit: Option<fn(&str, &str) -> String>,
-    /// Extra time a paste waits for the target to take the text before the old clipboard goes back, and before the submit key; typed text is not affected.
+    /// Extra time a paste waits for the target to take the text before the old clipboard goes back, and before the submit key.
     pub settle: std::time::Duration,
     /// Leave the inserted text on the clipboard once the insertion (and any restore) is over.
     pub keep_copy: bool,
@@ -124,17 +122,16 @@ pub struct InsertOptions {
     pub submit: Submit,
     /// Typed or pasted after the text, and not part of what `keep_copy` leaves on the clipboard (dictation adds a space so the next words do not run into it).
     pub separator: &'static str,
-    /// Called once, at the moment the text is known to be sent (typed, or a paste the target has read), before the paste's settle wait and the clipboard restore; never for a delivery that is uncertain or did nothing. Runs on the delivery thread under the clipboard lock: keep it short.
+    /// Called once, at the moment the text is known to be sent (a paste the target has read), before the paste's settle wait and the clipboard restore; never for a delivery that is uncertain or did nothing. Runs on the delivery thread under the clipboard lock: keep it short.
     pub on_sent: Option<Box<dyn Fn() + Send + Sync>>,
-    /// Asked at the last moment before the keys go out, under the clipboard lock: false cancels the delivery (nothing is erased or typed; a paste's text is left on the clipboard). Keep it short; None never cancels.
+    /// Asked at the last moment before the keys go out, under the clipboard lock: false cancels the delivery (nothing is erased or pasted; a paste's text is left on the clipboard). Keep it short; None never cancels.
     pub proceed: Option<Box<dyn Fn() -> bool + Send + Sync>>,
 }
 
 impl Default for InsertOptions {
-    /// Typing or pasting as fits the text, the old clipboard restored, no target check, no copy, no submit key.
+    /// A paste with the old clipboard restored, no target check, no copy, no submit key.
     fn default() -> Self {
         InsertOptions {
-            always_paste: false,
             restore_clipboard: true,
             target: 0,
             token: None,
@@ -179,7 +176,7 @@ pub enum Placement {
     NotDone,
 }
 
-/// What happened to the caret move after a paste or typed text with a `{cursor}`.
+/// What happened to the caret move after a paste with a `{cursor}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Caret {
     /// No move was asked for.
@@ -311,7 +308,7 @@ impl Receipt {
 pub enum InsertError {
     /// The focused app runs as administrator; Windows blocks our input. The text was copied for a manual paste.
     Elevated,
-    /// Focus was not in the target window (or field) at the moment of delivery, so nothing was typed.
+    /// Focus was not in the target window (or field) at the moment of delivery, so nothing was pasted.
     FocusMoved { copied: bool },
     /// Inserting failed for `why`.
     Failed { why: String, copied: bool },

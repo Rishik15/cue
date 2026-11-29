@@ -336,11 +336,6 @@ pub fn focused_is_password() -> bool {
     false
 }
 
-/// Twin of the Windows `input_blocked`: false.
-pub fn input_blocked() -> bool {
-    false
-}
-
 /// Twin of the Windows `clipboard_text`: no text.
 pub fn clipboard_text() -> Option<String> {
     None

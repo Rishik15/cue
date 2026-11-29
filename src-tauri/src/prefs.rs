@@ -12,7 +12,6 @@ pub struct Prefs {
     pub mic: Option<String>,
     pub show_overlay: bool,
     pub overlay_top: bool,
-    pub always_paste: bool,
     pub restore_clipboard: bool,
     pub speech_model: String,
     /// The theme family id and the Appearance mode, both saved by the settings window. Native windows follow them.
@@ -59,7 +58,6 @@ impl Prefs {
             mic: Some(text("mic_device", "Default")).filter(|m| m != "Default"),
             show_overlay: get_bool("show_overlay", true),
             overlay_top: text("overlay_position", "Bottom") == "Top",
-            always_paste: text("insert_method", "Auto") == "Always Paste",
             restore_clipboard: get_bool("restore_clipboard", true),
             speech_model: text("speech_model", crate::speech::default_model()),
             theme_family: text("theme_family", "default"),

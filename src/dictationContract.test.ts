@@ -1,6 +1,6 @@
 /**
  * Purpose: Contract between the Dictation page and the Rust side: every setting the page writes is read by Rust under the same key, with the same default, and every value a choice stores is one Rust understands (a name it compares (the default needs none: Rust falls back to it), or a number inside the range it clamps to).
- * Contents: sources read as text (the page, `prefs.rs`, `mode.rs`, `deliver.rs`, `mute.rs`); `reader` — the one Rust consumer of each setting; `choices` and `settings` — what the page declares; the three contract tests.
+ * Contents: sources read as text (the page, `prefs.rs`, `mode.rs`, `deliver.rs`, `mute.rs`); `reader` — the one Rust consumer of each setting; `choices` and `settings` — what the page declares; the contract tests (no insert method among them).
  */
 import { describe, expect, it } from "vitest";
 import page from "./pages/Dictation.tsx?raw";
@@ -73,8 +73,13 @@ function rustRange(key: string, { defaults }: Reader): [number, number] {
 
 describe("Dictation page and prefs.rs", () => {
   it("finds what the page declares, so the other tests are not vacuous", () => {
-    expect(choices.map((c) => c.key)).toEqual(expect.arrayContaining(["mic_linger_secs", "max_record_secs", "min_record_ms", "dictation_mode", "output_action", "insert_method", "auto_submit"]));
+    expect(choices.map((c) => c.key)).toEqual(expect.arrayContaining(["mic_linger_secs", "max_record_secs", "min_record_ms", "dictation_mode", "output_action", "auto_submit"]));
     expect(settings.map((s) => s.key)).toEqual(expect.arrayContaining(["mic_device", "show_overlay", "remove_fillers", "vocabulary"]));
+  });
+
+  it("offers no insert method: dictation always pastes, and Rust reads no stored one", () => {
+    expect(page).not.toContain("insert_method");
+    expect(prefs).not.toContain("insert_method");
   });
 
   it("is read by Rust under the same key with the same default", () => {
