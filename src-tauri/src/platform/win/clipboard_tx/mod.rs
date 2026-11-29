@@ -1,6 +1,6 @@
 //! File: mod.rs
 //! Purpose: The clipboard transaction coordinator. One gate covers every Cue clipboard write and every injected input: a selection copy, a delivery, a rescue copy and a dictation copy each hold a `Tx`, so none can empty, restore or type over another's. Lock order: this gate first, the input lift second, never reversed.
-//! Contents: written_or_refused — an unconditional copy that was refused is an error; stage / write_once — one copy attempt with its formats prepared once; enter / Tx — take the gate (5 s, then Busy) and write plain text for the user through a real owner window, rolled back on failure and retried through `retry` only at the sequence its failed attempt left (copy_text, copy_text_unless_newer — the same only while no newer copy exists); owner — the clipboard owner window and the delayed-render offer; retry — the one paced retry; snapshot — all-or-refuse clipboard admission; staged — formats prepared before the clipboard is touched; gate — the lock with a deadline.
+//! Contents: written_or_refused — an unconditional copy that was refused is an error; stage / write_once — one copy attempt with its formats prepared once; enter / enter_unless / Tx — take the gate (5 s, then Busy; a cancel ends the wait of `enter_unless`); wake_waits — a cancel wakes the gate's waiters and write plain text for the user through a real owner window, rolled back on failure and retried through `retry` only at the sequence its failed attempt left (copy_text, copy_text_unless_newer — the same only while no newer copy exists); owner — the clipboard owner window and the delayed-render offer; retry — the one paced retry; snapshot — all-or-refuse clipboard admission; staged — formats prepared before the clipboard is touched; gate — the lock with a deadline.
 
 pub mod gate;
 pub mod origin;
@@ -39,9 +39,19 @@ pub struct Tx {
 
 /// Takes the coordinator, waiting at most 5 s. Err with a user-readable line when another Cue clipboard operation kept it that long.
 pub fn enter() -> Result<Tx, String> {
-    GATE.enter(ENTER_WITHIN)
+    enter_unless(&|| false)
+}
+
+/// `enter` for a read a cancel may end: the wait stops as soon as `stop` says so (a cancel calls `wake_waits`). Input: the cancel question (atomics only). Err with the busy line; the caller asks `stop` to tell a cancel apart.
+pub fn enter_unless(stop: &dyn Fn() -> bool) -> Result<Tx, String> {
+    GATE.enter_unless(ENTER_WITHIN, stop)
         .map(|held| Tx { _held: held })
         .map_err(|_| "Cue is busy with another clipboard operation. Try again.".to_string())
+}
+
+/// A cancel happened: the gate's waiters ask their cancel question again at once. Safe on any thread, the hook's included (one short lock). The clipboard-update wait is not woken: once the copy keys are out, a copy that comes within its deadline must still be put back.
+pub fn wake_waits() {
+    GATE.wake();
 }
 
 impl Tx {

@@ -1,6 +1,6 @@
 //! File: focus.rs
 //! Purpose: Which window has the keyboard, and bringing one back to the front before text is sent to it.
-//! Contents: target_now / foreground / capture_target — the window, process, thread and focused element keys would go to; window_owner — the process and thread that own a window now; foreground_window — identifies the window that has focus; raise_window — ask once for a window to be the foreground, without waiting on it; focus_window — bring a window to the front and wait until its control holds the keyboard (logged in `cue.log`).
+//! Contents: press_target — the window-level token of a shortcut press, cheap enough for the effects thread; target_now / foreground / capture_target — the window, process, thread and focused element keys would go to; window_owner — the process and thread that own a window now; foreground_window — identifies the window that has focus; raise_window — ask once for a window to be the foreground, without waiting on it; focus_window — bring a window to the front and wait until its control holds the keyboard (logged in `cue.log`).
 
 use std::mem::size_of;
 use std::time::{Duration, Instant};
@@ -116,6 +116,15 @@ pub fn window_owner(window: isize) -> Target {
     let mut pid = 0;
     let thread = unsafe { GetWindowThreadProcessId(HWND(window as _), Some(&mut pid)) };
     Target { window, pid, thread, ..Target::default() }
+}
+
+/// The window-level token of a shortcut press, taken on the input effects thread at the press with cheap window queries only (never UI Automation, so it cannot stall the next shortcut): the foreground window, its class, process and thread, the program and the window that has the keyboard in that thread, and the moment. Later changes of the foreground do not change it. Return: the token (window 0 when nothing is in front).
+pub fn press_target() -> Target {
+    let front = foreground();
+    let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    let focus =
+        if front.thread != 0 && unsafe { GetGUIThreadInfo(front.thread, &mut info) }.is_ok() { info.hwndFocus.0 as isize } else { 0 };
+    Target { exe: super::app_name::app_of_window(front.window), focus, pressed: Some(Instant::now()), ..front }
 }
 
 /// The token for the place the text is for, taken at the start of a flow, before any wait: window, class, process, thread and the focused element's runtime id when UI Automation gives one, whether that element was already a menu-bar item, and the moment (`menu::leave_for` needs both).

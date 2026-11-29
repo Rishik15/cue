@@ -1,13 +1,15 @@
 //! File: input/effects.rs
 //! Purpose: What the input thread asks others to do, and the rule that decides whether a queued action still runs. The hook thread only builds these; the effects thread (or a test) carries them out.
-//! Contents: Effect — an action edge, an observer signal, or a nudge that views changed; Sink — where effects go (false when the slot could not be reserved); Gate — drops a start whose generation went stale and always lets a started action be released, even one whose release could not be queued (`owe`, `owed_releases`); the mask-failure flag the hook sets and the effects side reports.
+//! Contents: Effect — an action edge (a start carries its `Press`), an observer signal, or a nudge that views changed; Sink — where effects go (false when the slot could not be reserved); Gate — drops a start whose generation went stale and always lets a started action be released, even one whose release could not be queued (`owe`, `owed_releases`); the mask-failure flag the hook sets and the effects side reports.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
+use super::press::Press;
+
 /// One thing for the effects side to do. `Views` is only a nudge: a changed view is already its hub's latest and the hub is on the `Dirty` list, which the effects side drains every time it wakes (on any effect, `Check` included), so a nudge lost to a full queue never leaves a stale view.
 pub enum Effect {
-    Action { idx: u8, down: bool, gen: u64 },
+    Action { idx: u8, down: bool, gen: u64, press: Option<Press> },
     Escape,
     Typing,
     Check,

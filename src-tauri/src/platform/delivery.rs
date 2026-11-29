@@ -1,6 +1,6 @@
 //! File: delivery.rs
 //! Purpose: The platform-neutral vocabulary of text delivery, shared by the Windows backend and the stub so both have one surface: where the text is going (Target), how it is delivered, what follows it, and an honest receipt of what happened.
-//! Contents: Capture — what reading a selection found (text, empty, unknown or refused); ReadOutcome / ReadTrace — which branch of the read decided it and how long the copy took, for the per-press log line (never the text); Target — an opaque token for the window and field the text is for, with `NONE` and `same_as` (window, process and thread equal and, when the token carries a UIA runtime id, the same field: that id, or the same control type and automation id after an app rebuilt the element; a press-time placeholder token of a window with unstable ids, `has_unstable_field_ids`, compares the window level only); InsertOptions — how one delivery goes; Submit — the key pressed after the text; Receipt / Placement / Caret / ClipboardEnd — what happened, one fact each; InsertError — the receipt as the pill and status line need it.
+//! Contents: Capture — what reading a selection found (text, empty, unknown or refused); ReadOutcome / ReadTrace — which branch of the read decided it (with the pill it shows by itself, `notice`), how long the copy took and how long the keys were held, for the per-press log line (never the text); Target — an opaque token for the window and field the text is for, with `NONE` and `same_as` (window, process and thread equal and, when the token carries a UIA runtime id, the same field: that id, or the same control type and automation id after an app rebuilt the element; a press-time placeholder token of a window with unstable ids, `has_unstable_field_ids`, compares the window level only); InsertOptions — how one delivery goes; Submit — the key pressed after the text; Receipt / Placement / Caret / ClipboardEnd — what happened, one fact each; InsertError — the receipt as the pill and status line need it.
 //! A sent key is not a placed text: `Placement::Sent` means the input was injected, never that the app accepted it (only a UIA read-back could say so, and none is done), so nothing here is called confirmed.
 
 use std::fmt;
@@ -17,13 +17,17 @@ pub struct Target {
     pub pid: u32,
     /// The thread id that owns the window.
     pub thread: u32,
+    /// The program's executable name (lower case, no `.exe`), when the token was taken at a shortcut press (`press_target`); empty otherwise. Not part of `same_as`.
+    pub exe: String,
+    /// The window that had the keyboard focus in the target's thread at the press (`GetGUIThreadInfo`), 0 when unknown. Not part of `same_as`.
+    pub focus: isize,
     /// UI Automation's runtime id of the focused element, when it could be read.
     pub runtime_id: Option<Vec<i32>>,
     /// What stays the same when an app rebuilds the focused element (its control type and automation id); empty when the element has no automation id.
     pub key: String,
-    /// Whether the focused element was already an item of a menu bar when the token was taken at the press (set by `capture_target` only): such a menu was the user's, not the shortcut's Alt's. Not part of `same_as`.
+    /// Whether the focused element was already an item of a menu bar at the press, before the shortcut's keys were released (set by `capture_target`, or by a reading worker through `menu_open`): such a menu was the user's, not the shortcut's Alt's. Not part of `same_as`.
     pub menu_open: bool,
-    /// When the token was taken at the press (set by `capture_target` only); None for a token that records no press. Not part of `same_as`.
+    /// When the token was taken at the press (set by `capture_target` and `press_target`); None for a token that records no press. Not part of `same_as`.
     pub pressed: Option<Instant>,
 }
 
@@ -34,6 +38,8 @@ impl Target {
         class: String::new(),
         pid: 0,
         thread: 0,
+        exe: String::new(),
+        focus: 0,
         runtime_id: None,
         key: String::new(),
         menu_open: false,
@@ -406,20 +412,35 @@ pub enum ReadOutcome {
     TooLong,
     /// A clipboard or key-sending step failed.
     Error,
-    /// The read was cancelled (Escape, a newer press).
+    /// The read was cancelled by Escape (or another feature taking over).
     Escape,
+    /// The same shortcut was pressed again while the read waited.
+    Repress,
+    /// The key state was reset (lock, resume, desktop change, a full input queue) while the read waited.
+    Reset,
+    /// The shortcut's keys were held past the 5 s limit; nothing was sent.
+    Held,
 }
 
-/// How one selection read ended, returned beside its `Capture`: the deciding branch and, when the copy keys got a clipboard update, the time from sending them to that update.
+impl ReadOutcome {
+    /// The pill a read's end shows by itself: keys held past the limit say "Let go of the shortcut to use it"; every other end shows nothing here. Return: the sentence.
+    pub fn notice(self) -> Option<&'static str> {
+        (self == ReadOutcome::Held).then_some("Let go of the shortcut to use it")
+    }
+}
+
+/// How one selection read ended, returned beside its `Capture`: the deciding branch, when the copy keys got a clipboard update the time from sending them to that update, and the time the shortcut's keys were held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReadTrace {
     pub outcome: ReadOutcome,
     pub copy: Option<Duration>,
+    /// From the press to the release of the shortcut's keys; None when the read ended before the release.
+    pub held: Option<Duration>,
 }
 
 impl ReadTrace {
     /// A read that ended without a clipboard update. Input: the deciding branch. Return: the trace with no copy time.
     pub fn ended(outcome: ReadOutcome) -> ReadTrace {
-        ReadTrace { outcome, copy: None }
+        ReadTrace { outcome, copy: None, held: None }
     }
 }

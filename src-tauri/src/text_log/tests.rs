@@ -43,6 +43,9 @@ fn every_read_outcome_has_its_word() {
         (ReadOutcome::TooLong, "refused:too-long"),
         (ReadOutcome::Error, "refused:error"),
         (ReadOutcome::Escape, "cancelled:escape"),
+        (ReadOutcome::Repress, "cancelled:repress"),
+        (ReadOutcome::Reset, "cancelled:reset"),
+        (ReadOutcome::Held, "cancelled:held"),
     ];
     for (outcome, word) in cases {
         let line = read_line(outcome, None, None, None, ms(5), "x", "y");

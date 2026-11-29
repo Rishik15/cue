@@ -61,15 +61,18 @@ impl Sink for ChannelSink {
 /// Carries out one effect on the effects thread.
 fn carry_out(app: &AppHandle, catalog: &'static Catalog, gate: &mut Gate, effect: Effect) {
     match effect {
-        Effect::Action { idx, down, gen } => {
+        Effect::Action { idx, down, gen, press } => {
             if !gate.admit(idx as usize, down, gen) {
                 return;
             }
             let spec = &catalog.specs[idx as usize];
             match spec.run {
                 Run::Hold(run) => run(app, down),
-                Run::Press(run) if down => run(app),
-                Run::Press(_) => {}
+                Run::Press(run) => {
+                    if let Some(press) = press {
+                        run(app, press);
+                    }
+                }
             }
         }
         Effect::Check => {}
@@ -130,6 +133,7 @@ pub(super) fn launch(
     let waker = thread.clone();
     let mailbox = Arc::new(Mailbox::new(move || crate::platform::wake_input(waker.load(std::sync::atomic::Ordering::Acquire))));
     let shared = Arc::new(Shared::default());
+    shared.board.set_waker(crate::platform::wake_clipboard_waits);
     install_global(shared.clone());
     let core = Core::new(catalog, store, mailbox.clone(), shared);
     let hub = core.catalog_hub();

@@ -46,11 +46,12 @@ impl Core {
         self.out.push(Effect::Views);
     }
 
-    /// Queues the action edges `changes` with each shortcut's current generation.
+    /// Queues the action edges `changes` with each shortcut's current generation; a start carries its numbered press.
     pub(super) fn emit_actions(&mut self, changes: &[Change]) {
         for &(idx, down) in changes {
             let gen = self.gens.get(idx as usize);
-            self.out.push(Effect::Action { idx, down, gen });
+            let press = down.then(|| self.begin_press(idx));
+            self.out.push(Effect::Action { idx, down, gen, press });
         }
         if !changes.is_empty() {
             self.publish_catalog();

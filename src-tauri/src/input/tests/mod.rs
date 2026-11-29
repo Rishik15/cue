@@ -16,13 +16,15 @@ mod gesture;
 mod keymap;
 mod lift;
 mod popup;
+mod press;
 mod recording;
+mod release;
 mod saves;
 mod shortcuts;
 mod stored;
 
 /// A press action that does nothing.
-fn noop(_: &AppHandle) {}
+fn noop(_: &AppHandle, _: super::press::Press) {}
 /// A hold action that does nothing.
 fn noop_hold(_: &AppHandle, _: bool) {}
 

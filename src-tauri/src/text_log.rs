@@ -28,9 +28,9 @@ pub fn read_line(
     )
 }
 
-/// Logs the read line of a read that ended. The release and late-update times are not known yet, so they are `-`. Input: the read's trace, the press-to-end time, the program and the window class.
+/// Logs the read line of a read that ended, with its press-to-release time (`-` when it ended before the release); the late-update time is not known yet, so it is `-`. Input: the read's trace, the press-to-end time, the program and the window class.
 pub fn note_read(trace: ReadTrace, total: Duration, exe: &str, class: &str) {
-    crate::log::note(&read_line(trace.outcome, None, trace.copy, None, total, exe, class));
+    crate::log::note(&read_line(trace.outcome, trace.held, trace.copy, None, total, exe, class));
 }
 
 /// How a strip Paste ended: the text went in, may have gone in, or was not sent.
@@ -135,6 +135,9 @@ fn word(outcome: ReadOutcome) -> &'static str {
         ReadOutcome::TooLong => "refused:too-long",
         ReadOutcome::Error => "refused:error",
         ReadOutcome::Escape => "cancelled:escape",
+        ReadOutcome::Repress => "cancelled:repress",
+        ReadOutcome::Reset => "cancelled:reset",
+        ReadOutcome::Held => "cancelled:held",
     }
 }
 

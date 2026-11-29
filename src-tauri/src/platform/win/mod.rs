@@ -1,6 +1,6 @@
 //! File: win/mod.rs
 //! Purpose: Windows backend for `platform`.
-//! Contents: watch_typing / stop_typing — the keyboard watcher for snippet expansion; watch_clipboard / stop_clipboard_watch — copied text, for a note collecting it; local_time; play_wav (the OS end of `sound`); float_window / place_window; foreground_app name, insert (typing and paste), selection copy, speaker mute, text before the cursor, submit key, clipboard primitives, elevation and IME checks, overlay window (made on first use, `host`), `front_watch` (what closes the dictionary window when the user clicks or switches away), tray popup menu, working-set trim, deferred directory removal, process helpers for the speech worker, zip unpacking, the pointer and monitor work area (`monitor`, the one placement path), start_input_pump / wake_input / send_keys / send_menu_mask / os_modifiers (the keyboard thread of the `input` module and its marked key sending).
+//! Contents: watch_typing / stop_typing — the keyboard watcher for snippet expansion; watch_clipboard / stop_clipboard_watch — copied text, for a note collecting it; local_time; play_wav (the OS end of `sound`); float_window / place_window; foreground_app name, insert (typing and paste), selection copy (`press_target` at the press, `menu_open_at_press` on the worker, `wake_clipboard_waits` for a cancel), speaker mute, text before the cursor, submit key, clipboard primitives, elevation and IME checks, overlay window (made on first use, `host`), `front_watch` (what closes the dictionary window when the user clicks or switches away), tray popup menu, working-set trim, deferred directory removal, process helpers for the speech worker, zip unpacking, the pointer and monitor work area (`monitor`, the one placement path), start_input_pump / wake_input / send_keys / send_menu_mask / os_modifiers (the keyboard thread of the `input` module and its marked key sending).
 
 mod app_ids;
 mod app_name;
@@ -53,10 +53,11 @@ pub use cleanup::{remove_dirs_after_exit, run_job as run_cleanup_job, wait_for_p
 pub use clip_watch::{stop as stop_clipboard_watch, watch as watch_clipboard};
 pub use clipboard::set_plain_text as copy_text;
 pub use clipboard::unicode_text as clipboard_text;
+pub use clipboard_tx::wake_waits as wake_clipboard_waits;
 pub use clock::local_time;
 pub use context::{focused_is_password, uia_selection};
 pub use disk::free_bytes;
-pub use focus::{capture_target, focus_window, foreground_window, raise_window, window_owner};
+pub use focus::{capture_target, focus_window, foreground_window, press_target, raise_window, window_owner};
 pub use front_watch::{class_and_owner, in_front, roots, watch as watch_front, FrontWatch};
 pub use grab::{
     close_selector, grab_region, ocr::languages as ocr_languages, ocr::recognize as recognize_text,
@@ -66,6 +67,7 @@ pub use hardware::{summary as machine_summary, total_ram_mb, weak_machine};
 pub use input::{lift_blocked, os_modifiers, send_keys, send_menu_mask, start_input_pump, wake_input};
 pub use insert::{insert, replace, replace_rich};
 pub use mem::trim_working_set;
+pub use menu::menu_open_at_press;
 pub use monitor::{displays, work_area_of};
 pub use open::{open_url, run_installer};
 pub use popup::show_menu;

@@ -106,10 +106,28 @@ pub fn foreground_app() -> String {
 }
 
 /// Twin of the Windows `capture`: reading a selection is refused.
-pub fn capture(_target: super::Target, _believe_empty: bool, _cancelled: &dyn Fn() -> bool) -> (super::Capture, super::ReadTrace) {
+pub fn capture(
+    _target: super::Target,
+    _believe_empty: bool,
+    _press: &crate::input::Press,
+    _cancel: &dyn Fn() -> Option<crate::input::Stop>,
+) -> (super::Capture, super::ReadTrace) {
     let why = "Reading the selection is not available on this platform yet.".into();
     (super::Capture::Refused(why), super::ReadTrace::ended(super::ReadOutcome::Error))
 }
+
+/// Twin of the Windows `press_target`: a token for no window.
+pub fn press_target() -> super::Target {
+    super::Target::default()
+}
+
+/// Twin of the Windows `menu_open_at_press`: no menu is known.
+pub fn menu_open_at_press(_press: &crate::input::Press) -> bool {
+    false
+}
+
+/// Twin of the Windows `wake_clipboard_waits`: there are no clipboard waits.
+pub fn wake_clipboard_waits() {}
 
 /// Twin of the Windows `capture_target`: a token for no window.
 pub fn capture_target() -> super::Target {
@@ -274,7 +292,11 @@ pub fn uia_selection(_limit: usize) -> Option<super::UiaSelection> {
 }
 
 /// Twin of the Windows `uia_selection_for`: no selection is known.
-pub fn uia_selection_for(_target: &super::Target, _limit: usize) -> Option<super::UiaSelection> {
+pub fn uia_selection_for(
+    _target: &super::Target,
+    _read: (Option<std::time::Instant>, &dyn Fn() -> bool),
+    _limit: usize,
+) -> Option<super::UiaSelection> {
     None
 }
 

@@ -90,11 +90,12 @@ impl State {
         self.phase
     }
 
-    /// What a press does now: starts a Lookup when none is up, else is ignored as a double tap within the debounce of the press that started the Lookup, else closes. Input: the press time. Return: the action; nothing changes until the caller acts on it.
+    /// What a press does now: starts a Lookup when none is up; drops a Lookup that is still reading at once (the input module gives one press per physical press, so a second one is the user's, and it must end a read that waits for the keys or the copy); an open window ignores a double tap within the debounce of the press that started the Lookup, else closes. Input: the press time. Return: the action; nothing changes until the caller acts on it.
     pub fn press(&self, now: Instant) -> Press {
         let since = self.started.map_or(Duration::MAX, |t| now.saturating_duration_since(t));
         match self.phase {
             Phase::Idle => Press::Start,
+            Phase::Looking => Press::Close,
             _ if since < DEBOUNCE => Press::Ignore,
             _ => Press::Close,
         }
@@ -129,6 +130,11 @@ impl State {
         self.current += 1;
         self.started = Some(now);
         Some(self.current)
+    }
+
+    /// The number of the wanted lookup (mirrored into an atomic for waits that may not take this lock). Return: the number.
+    pub fn current(&self) -> u64 {
+        self.current
     }
 
     /// Whether lookup `id` is still the wanted one. Input: the number. Return: the answer.
@@ -461,15 +467,15 @@ mod tests {
         assert!(!s.is_card() && !s.is_search());
     }
 
-    /// A press starts a Lookup when idle, is ignored as a double tap right after, and closes the Card or Search window later.
+    /// A press starts a Lookup when idle; any second press while it still reads cancels it (`cancelled:repress`), even 100 ms later; an open Card or Search window ignores a double tap right after the press and closes later.
     #[test]
-    fn a_press_starts_ignores_a_double_tap_or_closes() {
+    fn a_press_starts_cancels_a_read_ignores_a_double_tap_or_closes() {
         let t0 = Instant::now();
         let (soon, later) = (t0 + Duration::from_millis(100), t0 + Duration::from_millis(900));
         let mut s = State::CLOSED;
         assert_eq!(s.press(t0), Press::Start);
         let id = s.begin(t0).unwrap();
-        assert_eq!(s.press(soon), Press::Ignore);
+        assert_eq!(s.press(soon), Press::Close);
         assert_eq!(s.press(later), Press::Close);
         s.publish(id, session(id));
         assert_eq!(s.press(soon), Press::Ignore);

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use tauri::AppHandle;
 
+use crate::input::{Press, Stop};
 use crate::platform::{self, overlay, Capture, ReadOutcome, ReadTrace, Rect, Target};
 use crate::prefs::Prefs;
 use crate::status;
@@ -43,11 +44,12 @@ pub(super) fn notice(text: &str) {
     overlay::notice(text, prefs.overlay_top, prefs.theme());
 }
 
-/// The first UI Automation call makes a browser build its accessibility tree, and the tree is not always ready when the copy has finished: ask again for the lines only, a few times, so the first lookup in a browser sits at the word like the later ones (otherwise it falls back to the caret or pointer, a little off). Both texts are compared by the same rule, so lines of another selection are never taken. Input: the copied text and the target. Return: the lines, empty when none came.
-fn place_after_copy(text: &str, target: &Target) -> Vec<Rect> {
+/// The first UI Automation call makes a browser build its accessibility tree, and the tree is not always ready when the copy has finished: ask again for the lines only, a few times, so the first lookup in a browser sits at the word like the later ones (otherwise it falls back to the caret or pointer, a little off). Both texts are compared by the same rule, so lines of another selection are never taken. Input: the copied text, the target, and when the shortcut's keys were released with the read's stop question. Return: the lines, empty when none came.
+fn place_after_copy(text: &str, target: &Target, read: (Option<Instant>, &dyn Fn() -> bool)) -> Vec<Rect> {
     const TRIES: u32 = 5;
     for attempt in 0..TRIES {
-        let found = platform::uia_selection_for(target, MAX_SELECTION).filter(|found| crate::selection::same_selection(&found.text, text));
+        let found =
+            platform::uia_selection_for(target, read, MAX_SELECTION).filter(|found| crate::selection::same_selection(&found.text, text));
         if let Some(found) = found.filter(|f| !f.lines.is_empty()) {
             return found.lines;
         }
@@ -69,17 +71,24 @@ fn kind(captured: &Capture) -> &'static str {
     }
 }
 
-/// Reads the selection of the window the shortcut was pressed in: UI Automation first (text and lines at once, without touching the clipboard), only an app that does not expose its text is copied from, still bound to the field captured at the press. Input: the app, the token taken at the press, whether the lookup is still wanted and when the lookup began. Return: what was found; a refusal (password field, administrator app) is reported to the user and ends the flow. Either read logs its `text: read` line (a UI Automation answer is `text` with no copy time).
-pub(super) fn pick(app: &AppHandle, target: &Target, wanted: &dyn Fn() -> bool, began: Instant) -> Picked {
-    let exe = platform::foreground_app();
-    if let Some(found) = platform::uia_selection_for(target, MAX_SELECTION) {
+/// Reads the selection of the window the shortcut was pressed in: UI Automation first (text and lines at once, without touching the clipboard, and with no wait for the keys), only an app that does not expose its text is copied from, once the shortcut's keys are up. Input: the app, the window-level token taken at the press, the press and the cancel (atomics only). Return: what was found; a refusal (password field, administrator app) is reported to the user and ends the flow, keys held past the limit say "Let go of the shortcut to use it". Either read logs its `text: read` line (a UI Automation answer is `text` with no copy time and, before the release, no held time).
+pub(super) fn pick(app: &AppHandle, target: &Target, press: &Press, cancel: &dyn Fn() -> Option<Stop>) -> Picked {
+    let exe = &target.exe;
+    let stop = || press.stopped(cancel).is_some();
+    if let Some(found) = platform::uia_selection_for(target, (press.release_time(), &stop), MAX_SELECTION) {
         let blank = crate::sanitize::clean_selection(&found.text).is_empty();
         crate::log::note(&format!("dictionary: picked UI Automation selection, blank {blank}"));
-        crate::text_log::note_read(ReadTrace::ended(ReadOutcome::Text), began.elapsed(), &exe, &target.class);
+        let held = press.release_time().map(|at| at.saturating_duration_since(press.at));
+        crate::text_log::note_read(ReadTrace { held, ..ReadTrace::ended(ReadOutcome::Text) }, press.at.elapsed(), exe, &target.class);
         return Picked::Word(Selected { text: found.text, lines: found.lines });
     }
-    let (captured, trace) = platform::capture(target.clone(), true, &|| !wanted());
-    crate::text_log::note_read(trace, began.elapsed(), &exe, &target.class);
+    let (captured, trace) = platform::capture(target.clone(), true, press, cancel);
+    crate::text_log::note_read(trace, press.at.elapsed(), exe, &target.class);
+    if let Some(line) = trace.outcome.notice() {
+        notice(line);
+        return Picked::Stop;
+    }
+    let released = trace.held.map(|held| press.at + held);
     crate::log::note(&format!("dictionary: picked no UI Automation selection, copy {}", kind(&captured)));
     match captured {
         Capture::Text(copied) => {
@@ -91,7 +100,7 @@ pub(super) fn pick(app: &AppHandle, target: &Target, wanted: &dyn Fn() -> bool, 
                 crate::log::note("dictionary: the copy cleaned to nothing");
                 return Picked::Nothing;
             }
-            Picked::Word(Selected { lines: place_after_copy(&text, target), text })
+            Picked::Word(Selected { lines: place_after_copy(&text, target, (released, &stop)), text })
         }
         Capture::Empty | Capture::Unknown => Picked::Nothing,
         Capture::Cancelled => Picked::Stop,
