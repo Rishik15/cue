@@ -26,8 +26,8 @@ const COPY_TIMEOUT: Duration = Duration::from_millis(2000);
 /// The longest selection read through UI Automation when the clipboard cannot be borrowed.
 const MAX_UIA_CHARS: usize = 200_000;
 
-/// Copies the selection of `target` and returns it. The token's field is kept: a copy from another field of the same window is not the target's and reads as `Unknown` (a window with unstable ids, `Target::has_unstable_field_ids`, is compared at the window level only). The one difference between the callers is the token: the dictionary passes the press token whole, the text transform clears its runtime id and key first, because it warms its strip window and refocuses the app before the copy and only the window level is believable then. The field that has the keyboard when Ctrl+C goes out is bound into the returned `Copied.target`, and delivery checks that token with the same `Target::same_as`. `cancelled` is asked before the copy is sent and before its result is used. `Empty` at once when the field says nothing is selected, `Unknown` when the target did not answer or the change is not provably its copy (nothing is used, nothing is restored over it), `Refused` with a line for the user when the field is a password, the app is elevated, the selection is too long, or the clipboard cannot be borrowed and UI Automation does not know the text.
-pub fn capture(target: Target, cancelled: &dyn Fn() -> bool) -> Capture {
+/// Copies the selection of `target` and returns it. The token's field is kept: a copy from another field of the same window is not the target's and reads as `Unknown` (a window with unstable ids, `Target::has_unstable_field_ids`, is compared at the window level only). The one difference between the callers is the token: the dictionary passes the press token whole, the text transform clears its runtime id and key first, because it warms its strip window and refocuses the app before the copy and only the window level is believable then. The field that has the keyboard when Ctrl+C goes out is bound into the returned `Copied.target`, and delivery checks that token with the same `Target::same_as`. `cancelled` is asked before the copy is sent and before its result is used. `believe_empty` makes a field's "nothing is selected" stand in every window (the dictionary: its Search window is the fallback, and a 2 s wait for a copy that never comes is what made it slow); without it browsers and Cue webviews are still copied (see `trusts_empty`). `Empty` at once when the field says nothing is selected and that answer stands, `Unknown` when the target did not answer or the change is not provably its copy (nothing is used, nothing is restored over it), `Refused` with a line for the user when the field is a password, the app is elevated, the selection is too long, or the clipboard cannot be borrowed and UI Automation does not know the text.
+pub fn capture(target: Target, believe_empty: bool, cancelled: &dyn Fn() -> bool) -> Capture {
     let Ok(tx) = clipboard_tx::enter() else { return Capture::Refused("Cue is busy with another clipboard operation. Try again.".into()) };
     if elevation::target_blocks_input() {
         return Capture::Refused("This app runs as administrator, so Cue cannot read its selection.".into());
@@ -39,7 +39,7 @@ pub fn capture(target: Target, cancelled: &dyn Fn() -> bool) -> Capture {
         crate::log::note(&moved(&target, &target_now(names_field(&target))));
         return Capture::Unknown;
     }
-    let said_empty = match check_field(session.as_ref(), &target) {
+    let said_empty = match check_field(session.as_ref(), &target, believe_empty) {
         Ok(said_empty) => said_empty,
         Err(done) => return *done,
     };
@@ -91,13 +91,13 @@ fn judge(
     }
 }
 
-/// Looks at the focused field before anything is sent. Err with the final answer when the field is a password or says nothing is selected and the window is one whose answer stands; Ok(true) when it says nothing is selected but the copy is tried anyway (`trusts_empty`); Ok(false) otherwise.
-fn check_field(session: Option<&Session>, target: &Target) -> Result<bool, Box<Capture>> {
+/// Looks at the focused field before anything is sent. Input: the UI Automation session, the target and whether the caller believes an empty answer everywhere. Err with the final answer when the field is a password or says nothing is selected and that answer stands; Ok(true) when it says nothing is selected but the copy is tried anyway (`trusts_empty`); Ok(false) otherwise.
+fn check_field(session: Option<&Session>, target: &Target, believe_empty: bool) -> Result<bool, Box<Capture>> {
     let state = field_state(session);
     crate::log::note(&format!("selection: field {state:?} in {} ({})", foreground_app(), target.class));
     match state {
         FieldState::Password => Err(Box::new(Capture::Refused("Cue does not read from password fields.".into()))),
-        FieldState::Empty if trusts_empty(target, &foreground_app()) => Err(Box::new(Capture::Empty)),
+        FieldState::Empty if trusts_empty(target, &foreground_app(), believe_empty) => Err(Box::new(Capture::Empty)),
         FieldState::Empty => Ok(true),
         FieldState::Other => Ok(false),
     }
@@ -133,11 +133,12 @@ fn copy_keys(class: &str, exe: &str) -> Vec<INPUT> {
     key_chord(VK_CONTROL, VK_C).to_vec()
 }
 
-/// Whether a field's "nothing is selected" answer can be believed before Ctrl+C is sent. A Cue webview window (a Note) or a browser's text surface (Google Docs, Office on the web) answers with a collapsed range while text is selected, so there the copy is always tried and an unchanged clipboard is what proves nothing was selected; elsewhere the answer stands (an Electron app such as VS Code included), which also keeps Ctrl+C from reaching a terminal as an interrupt. Input: the token and the program name (lower case, no `.exe`). Return: whether the answer stands.
-fn trusts_empty(target: &Target, exe: &str) -> bool {
+/// Whether a field's "nothing is selected" answer can be believed before Ctrl+C is sent. A Cue webview window (a Note) or a browser's text surface (Google Docs, Office on the web) answers with a collapsed range while text is selected, so there the copy is always tried and an unchanged clipboard is what proves nothing was selected; elsewhere the answer stands (an Electron app such as VS Code included), which also keeps Ctrl+C from reaching a terminal as an interrupt. A caller that believes the answer everywhere (`believe`, the dictionary) skips the copy in those windows too. Input: the token, the program name (lower case, no `.exe`) and `believe`. Return: whether the answer stands.
+fn trusts_empty(target: &Target, exe: &str, believe: bool) -> bool {
     const BROWSERS: [&str; 7] = ["chrome", "msedge", "brave", "vivaldi", "opera", "firefox", "arc"];
-    !(target.class == "Tauri Window"
-        || matches!(target.class.as_str(), "Chrome_WidgetWin_1" | "MozillaWindowClass") && BROWSERS.contains(&exe))
+    believe
+        || !(target.class == "Tauri Window"
+            || matches!(target.class.as_str(), "Chrome_WidgetWin_1" | "MozillaWindowClass") && BROWSERS.contains(&exe))
 }
 
 /// Sends Ctrl+C with the shortcut's held keys lifted, waits for the clipboard-change message or one deadline, and reads the copy with its owner and the facts that tie it to the target. The clipboard was admitted at sequence `before` with the change listener already registered, so a foreign copy after the admission is heard as an update: one heard before Ctrl+C goes out ends the capture unknown, one heard after makes two updates and the copy is not accepted. Ok(None) when nothing changed in time or the clipboard changed first. Err with a line for the user when the key could not be sent or the clipboard stayed busy.
@@ -275,18 +276,20 @@ mod tests {
         assert!(!is_terminal("Notepad", "notepad"));
     }
 
-    /// A Cue webview and a browser surface (Chrome, Edge, Firefox) are copied after an empty answer; other windows (a terminal, a chat app, Notepad) keep theirs.
+    /// A Cue webview and a browser surface (Chrome, Edge, Firefox) are copied after an empty answer; other windows (a terminal, a chat app, Notepad) keep theirs, and a caller that believes the answer (the dictionary) keeps it everywhere.
     #[test]
     fn only_a_browser_surface_is_copied_after_an_empty_answer() {
         let on = |class: &str| Target { class: class.into(), ..Target::default() };
-        assert!(!trusts_empty(&on("Chrome_WidgetWin_1"), "chrome"));
-        assert!(!trusts_empty(&on("Chrome_WidgetWin_1"), "msedge"));
-        assert!(trusts_empty(&on("Chrome_WidgetWin_1"), "code"));
-        assert!(!trusts_empty(&on("MozillaWindowClass"), "firefox"));
-        assert!(!trusts_empty(&on("Tauri Window"), "cue"));
-        assert!(trusts_empty(&on("MozillaWindowClass"), "other"));
-        assert!(trusts_empty(&on("CASCADIA_HOSTING_WINDOW_CLASS"), "windowsterminal"));
-        assert!(trusts_empty(&on("Notepad"), "notepad"));
+        assert!(!trusts_empty(&on("Chrome_WidgetWin_1"), "chrome", false));
+        assert!(!trusts_empty(&on("Chrome_WidgetWin_1"), "msedge", false));
+        assert!(trusts_empty(&on("Chrome_WidgetWin_1"), "code", false));
+        assert!(!trusts_empty(&on("MozillaWindowClass"), "firefox", false));
+        assert!(!trusts_empty(&on("Tauri Window"), "cue", false));
+        assert!(trusts_empty(&on("MozillaWindowClass"), "other", false));
+        assert!(trusts_empty(&on("CASCADIA_HOSTING_WINDOW_CLASS"), "windowsterminal", false));
+        assert!(trusts_empty(&on("Notepad"), "notepad", false));
+        assert!(trusts_empty(&on("Chrome_WidgetWin_1"), "chrome", true));
+        assert!(trusts_empty(&on("Tauri Window"), "cue", true));
     }
 
     /// The copy is bound to the field that has the keyboard when Ctrl+C goes out, in the same window; another window or an unknown foreground binds nothing.
