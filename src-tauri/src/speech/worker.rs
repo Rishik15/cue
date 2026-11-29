@@ -3,6 +3,7 @@
 //! the process returns every byte of the model to Windows, and a crash in the engine cannot take the tray app down. No window, no Tauri.
 //! Contents: main — read requests from stdin, answer on stdout (every request after Load ends with a Release); Engine — recognizer plus detector for one utterance at a time:
 //! speech segments are transcribed as soon as a pause closes them, so only the last one is left when the user stops; its audio is trimmed through `keep::surplus` (40 to 45 s kept).
+//! The detector is fed one window at a time, so a segment's ends are exact to a window rather than to a 200 ms chunk.
 
 use std::io::{self, BufReader};
 use std::path::Path;
@@ -18,6 +19,8 @@ use super::online::Online;
 use super::protocol::{read_frame, write_frame, Adapter, EngineSpec, Reply, Request, Segmented, VERSION};
 use crate::audio::RATE;
 
+/// The detector's window in samples: it judges each window, but a whole `accept_waveform` call as one, so it is fed one window per call.
+const WINDOW: usize = 512;
 /// A pause this long closes a segment. Long enough that cuts land between sentences, where Parakeet's punctuation is right on its own.
 const PAUSE_SECS: f32 = 0.7;
 /// The detector buffers audio it has not finished judging. A segment is closed at the latest after `MAX_SPEECH_SECS` of speech.
@@ -61,6 +64,17 @@ fn padded(start: usize, n: usize, done_to: usize, len: usize) -> (usize, usize) 
     let from = start.saturating_sub(PAD_BEFORE).max(done_to).min(len);
     let to = (start + n + PAD_AFTER).min(len).max(from);
     (from, to)
+}
+
+/// Feeds new audio a window at a time. Inputs: the samples, the end of the audio received before them, and `step`, called with each window
+/// (the last may be shorter) and the end of the audio heard once it is fed, the bound no segment's padding may pass. Returns `step`'s first error.
+fn by_window(samples: &[f32], before: usize, mut step: impl FnMut(&[f32], usize) -> Result<(), String>) -> Result<(), String> {
+    let mut heard = before;
+    for window in samples.chunks(WINDOW) {
+        heard += window.len();
+        step(window, heard)?;
+    }
+    Ok(())
 }
 
 /// Whether the audio has enough loud samples to be speech the detector missed. Input: the samples.
@@ -122,7 +136,7 @@ fn detector(path: &str) -> Option<VoiceActivityDetector> {
         threshold: 0.4,
         min_silence_duration: PAUSE_SECS,
         min_speech_duration: 0.15,
-        window_size: 512,
+        window_size: WINDOW as i32,
         max_speech_duration: MAX_SPEECH_SECS,
     };
     let cfg = VadModelConfig { silero_vad: silero, sample_rate: RATE as i32, num_threads: 1, ..Default::default() };
@@ -166,11 +180,11 @@ impl Engine {
         Ok(())
     }
 
-    /// Transcribes every segment the detector has closed.
-    fn drain(&mut self) -> Result<(), String> {
+    /// Transcribes every segment the detector has closed. Input: the end of the audio the detector has heard, which a segment's padding may not pass.
+    fn drain(&mut self, heard: usize) -> Result<(), String> {
         while let Some(segment) = self.vad.front() {
             let floor = self.done_to.max(self.base);
-            let (from, to) = padded(segment.start().max(0) as usize, segment.n().max(0) as usize, floor, self.base + self.audio.len());
+            let (from, to) = padded(segment.start().max(0) as usize, segment.n().max(0) as usize, floor, heard);
             self.vad.pop();
             self.decode(from, to)?;
         }
@@ -185,11 +199,17 @@ impl Engine {
         replies
     }
 
-    /// More audio: kept for padding, fed to the detector, and every segment it closed is decoded. Input: the samples. Returns an error sentence if decoding failed.
+    /// More audio: kept for padding, fed to the detector a window at a time, and each segment it closes is decoded at once. Fed a whole chunk,
+    /// the detector closes a segment only on a chunk with no speech window and dates its end from the chunk's end, up to a chunk late: after
+    /// `MAX_SPEECH_SECS` it needs only 0.1 s of pause, so that end fell inside the next word, which then lay split across two decodes and was lost.
+    /// Input: the samples. Returns an error sentence if decoding failed.
     fn audio(&mut self, samples: &[f32]) -> Result<(), String> {
+        let before = self.base + self.audio.len();
         self.audio.extend_from_slice(samples);
-        self.vad.accept_waveform(samples);
-        self.drain()?;
+        by_window(samples, before, |window, heard| {
+            self.vad.accept_waveform(window);
+            self.drain(heard)
+        })?;
         let drop = keep::surplus(self.audio.len(), KEEP, SLACK);
         if drop > 0 {
             self.audio.drain(..drop);
@@ -201,7 +221,7 @@ impl Engine {
     /// The utterance is over: decodes what is left. Returns the whole text or an error sentence.
     fn end(&mut self) -> Result<String, String> {
         self.vad.flush();
-        self.drain()?;
+        self.drain(self.base + self.audio.len())?;
         // The detector found no speech but the microphone heard something loud: trust the ears over the detector.
         if self.done_to == 0 && is_loud(&self.audio) {
             self.decode(self.base, self.base + self.audio.len())?;
@@ -316,6 +336,7 @@ pub fn main() -> i32 {
 mod tests {
     use super::*;
     use crate::speech::catalog::all;
+    use proptest::prelude::*;
 
     /// A Partial reply for the tests.
     fn partial(index: usize) -> Reply {
@@ -364,6 +385,105 @@ mod tests {
             }
         }
         assert!(base > 0, "the run must have trimmed");
+    }
+
+    /// A 200 ms chunk is fed as six whole windows and its 128-sample remainder, each with the end of the audio heard so far; an error stops it.
+    #[test]
+    fn a_chunk_is_fed_as_windows_and_its_remainder() {
+        let mut steps = Vec::new();
+        by_window(&[0.0; 3_200], 1_000, |window, heard| {
+            steps.push((window.len(), heard));
+            Ok(())
+        })
+        .expect("fed");
+        let ends = [1_512, 2_024, 2_536, 3_048, 3_560, 4_072, 4_200];
+        assert_eq!(steps, ends.iter().enumerate().map(|(i, &end)| (if i < 6 { WINDOW } else { 128 }, end)).collect::<Vec<_>>());
+        let mut calls = 0;
+        assert_eq!(
+            by_window(&[0.0; 3_200], 0, |_, _| {
+                calls += 1;
+                Err("bad".into())
+            }),
+            Err("bad".into())
+        );
+        assert_eq!(calls, 1, "nothing is fed after an error");
+    }
+
+    proptest! {
+        /// For any chunking, every sample is fed once and in order in windows of at most `WINDOW`, the heard end grows by each window, a segment
+        /// padded at that moment never passes it, and after the last window it is the end of the whole recording, which `Engine::end` decodes to.
+        #[test]
+        fn audio_is_fed_once_a_window_at_a_time(
+            chunks in prop::collection::vec(0usize..5_000, 1..20),
+            back in 0usize..20_000,
+            n in 0usize..20_000,
+        ) {
+            let (mut received, mut fed, mut done_to) = (0usize, Vec::new(), 0usize);
+            for len in chunks {
+                let samples: Vec<f32> = (received..received + len).map(|i| i as f32).collect();
+                let mut last = received;
+                by_window(&samples, received, |window, heard| {
+                    assert!(!window.is_empty() && window.len() <= WINDOW, "window of {}", window.len());
+                    assert_eq!(heard, last + window.len());
+                    let (from, to) = padded(heard.saturating_sub(back), n, done_to, heard);
+                    assert!(done_to <= from && from <= to && to <= heard, "{from}..{to} after {done_to}, heard {heard}");
+                    (last, done_to) = (heard, to);
+                    fed.extend_from_slice(window);
+                    Ok(())
+                })
+                .expect("fed");
+                received += len;
+                prop_assert_eq!(last, received);
+            }
+            prop_assert_eq!(fed, (0..received).map(|i| i as f32).collect::<Vec<_>>());
+        }
+    }
+
+    /// The reference words missing from the heard text, in order (a longest common subsequence). Inputs: both texts. Returns the count.
+    fn lost_words(reference: &str, heard: &str) -> usize {
+        let words = |t: &str| -> Vec<String> {
+            t.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()).filter(|w| !w.is_empty()).collect()
+        };
+        let (want, got) = (words(reference), words(heard));
+        let mut row = vec![0usize; got.len() + 1];
+        for w in &want {
+            let mut diagonal = 0;
+            for (j, g) in got.iter().enumerate() {
+                let up = row[j + 1];
+                row[j + 1] = if w == g { diagonal + 1 } else { up.max(row[j]) };
+                diagonal = up;
+            }
+        }
+        want.len() - row[got.len()]
+    }
+
+    /// The word counter finds a dropped word and ignores case and punctuation.
+    #[test]
+    fn lost_words_counts_only_missing_words() {
+        assert_eq!(lost_words("Friday afternoon. We can talk", "friday afternoon, can talk"), 1);
+        assert_eq!(lost_words("We can talk.", "we can talk"), 0);
+    }
+
+    /// Speech run on for more than `MAX_SPEECH_SECS` is cut at a 0.1 s pause; the word after that cut must survive. `CUE_CUT_CASE` names a folder
+    /// with the default model's files, `silero_vad.onnx`, `clip.wav` (16 kHz mono, over 25 s of speech with pauses under 0.7 s) and `clip.txt`
+    /// (its words). Before the detector was fed one window at a time, such a clip lost the first word of the sentence after the cut. A segment must
+    /// close before the end, and no word may be missing or added.
+    #[test]
+    #[ignore = "needs the speech model and a recorded clip; run with CUE_CUT_CASE set"]
+    fn a_forced_cut_keeps_the_next_word() {
+        let dir = std::env::var("CUE_CUT_CASE").expect("CUE_CUT_CASE");
+        let model = crate::speech::catalog::find(crate::speech::catalog::DEFAULT).expect("default model");
+        let Adapter::Segmented(adapter) = model.engine.adapter else { panic!("the default model is segmented") };
+        let clip = sherpa_onnx::Wave::read(&format!("{dir}/clip.wav")).expect("clip.wav");
+        let reference = std::fs::read_to_string(format!("{dir}/clip.txt")).expect("clip.txt");
+        let mut engine = Engine::load(&dir, &format!("{dir}/silero_vad.onnx"), &model.engine, adapter, 4).expect("load");
+        engine.begin(1, 0);
+        for chunk in clip.samples().chunks(RATE as usize / 5) {
+            engine.audio(chunk).expect("decode");
+        }
+        assert!(!engine.text.is_empty(), "no segment closed before the end, so the clip never cut");
+        let text = engine.end().expect("end");
+        assert_eq!((lost_words(&reference, &text), lost_words(&text, &reference)), (0, 0), "{text}");
     }
 
     /// Each segmented catalog row maps to the offline config its adapter names, with the files, model type and language the row declares.
