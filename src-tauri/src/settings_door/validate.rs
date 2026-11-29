@@ -64,6 +64,7 @@ fn boolean_key(key: &str) -> bool {
             | "grab_shortcut_on"
             | "define_shortcut_on"
             | "notes_shortcut_on"
+            | "settings_shortcut_on"
             | "notes_thousands"
     )
 }

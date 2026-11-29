@@ -17,6 +17,7 @@ const HINTS: Record<string, string> = {
   grab: "Copy text from anywhere on screen",
   define: "Look up the selected word",
   notes: "Open or close the note",
+  settings: "Open Settings, or bring it to the front",
 };
 
 /** What went wrong with saving or with the keyboard hook, if anything. */

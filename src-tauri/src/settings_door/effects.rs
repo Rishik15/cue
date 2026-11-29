@@ -43,6 +43,7 @@ pub(super) const TABLE: &[(&str, &[Effect])] = &[
     ("selection_shortcut_on", &[Shortcuts]),
     ("grab_shortcut_on", &[Shortcuts]),
     ("define_shortcut_on", &[Shortcuts]),
+    ("settings_shortcut_on", &[Shortcuts]),
 ];
 
 /// The effects of saving one key: every Snippets page key re-reads the expander, any other key what `TABLE` lists. Input: the key. Returns them, empty for a key with no effect.
@@ -86,6 +87,7 @@ mod tests {
         assert_eq!(effects("theme_family"), &[Effect::NotesWindow]);
         assert_eq!(effects("notes_enabled"), &[Effect::NotesWindow, Effect::Shortcuts]);
         assert_eq!(effects("grab_shortcut_on"), &[Effect::Shortcuts]);
+        assert_eq!(effects("settings_shortcut_on"), &[Effect::Shortcuts]);
         assert_eq!(effects("unload_after_secs"), &[Effect::TextIdle]);
         assert_eq!(effects("snippets_mode"), &[Effect::Expansion]);
     }
