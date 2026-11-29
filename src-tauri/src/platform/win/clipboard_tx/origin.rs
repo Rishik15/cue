@@ -1,7 +1,7 @@
 //! File: origin.rs
 //! Purpose: Decide whether a clipboard update was the copy Cue asked the target for, or somebody else's. A clipboard sequence number says that something changed, never who wrote it, so a selection is used only when every sign agrees.
 //! Contents: Signs — the facts gathered around one copy; accepted — the pure rule over them; in_tree — whether a process descends from another; descends_from — the same question asked of the live process list.
-//! The rule (R1): the sequence moved after Ctrl+C went out, the foreground is still the target, the clipboard's owner is the target's process or one of its children, and exactly one update arrived. Otherwise the capture is Unknown: nothing is used and nothing is restored over the newer data.
+//! The rule (R1): the sequence moved after Ctrl+C went out, the foreground is still the target (or, for a late copy, Cue's own window), the clipboard's owner is the target's process or one of its children, and exactly one update arrived. Otherwise the capture is Unknown: nothing is used and nothing is restored over the newer data.
 //! shortcut: a packaged app whose clipboard owner lives in another process tree than its frame window (the Windows Store app host) reads as Unknown, add its host to `accepted` if it matters.
 
 use std::collections::HashMap;
@@ -23,7 +23,7 @@ pub struct Signs {
     pub after: u32,
     /// Clipboard updates heard since the clipboard was admitted (the change listener is registered before the admission) up to the end of the read.
     pub updates: u32,
-    /// The foreground window is still the target's.
+    /// The foreground window is still the target's (for a late copy, Cue's own window also counts: `text_read::in_place`).
     pub still_there: bool,
     /// The process that owns the clipboard (0 when it has no owner window).
     pub owner_pid: u32,

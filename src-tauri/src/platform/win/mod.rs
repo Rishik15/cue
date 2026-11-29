@@ -1,6 +1,6 @@
 //! File: win/mod.rs
 //! Purpose: Windows backend for `platform`.
-//! Contents: watch_typing / stop_typing — the keyboard watcher for snippet expansion; watch_clipboard / stop_clipboard_watch — copied text, for a note collecting it; local_time; play_wav (the OS end of `sound`); float_window / place_window; foreground_app name, insert (typing and paste), selection read (`read`, `text_read`: the one Transform Text read, with its `Grace`; `capture` for the dictionary until ticket 04; `press_target` at the press, `menu_open_at_press` on the worker, `wake_clipboard_waits` for a cancel, which also ends a grace), speaker mute, text before the cursor, submit key, clipboard primitives, elevation and IME checks, overlay window (made on first use, `host`), `front_watch` (what closes the dictionary window when the user clicks or switches away), tray popup menu, working-set trim, deferred directory removal, process helpers for the speech worker, zip unpacking, the pointer and monitor work area (`monitor`, the one placement path), start_input_pump / wake_input / send_keys / send_menu_mask / os_modifiers (the keyboard thread of the `input` module and its marked key sending).
+//! Contents: watch_typing / stop_typing — the keyboard watcher for snippet expansion; watch_clipboard / stop_clipboard_watch — copied text, for a note collecting it; local_time; play_wav (the OS end of `sound`); float_window / place_window; foreground_app name, insert (typing and paste), selection read (`read`, `text_read`: the one read for Transform Text and the dictionary, with its `Grace`; `press_target` at the press, `menu_open_at_press` on the worker, `wake_clipboard_waits` for a cancel, which also ends a grace), speaker mute, text before the cursor, submit key, clipboard primitives, elevation and IME checks, overlay window (made on first use, `host`), `front_watch` (what closes the dictionary window when the user clicks or switches away), tray popup menu, working-set trim, deferred directory removal, process helpers for the speech worker, zip unpacking, the pointer and monitor work area (`monitor`, the one placement path), start_input_pump / wake_input / send_keys / send_menu_mask / os_modifiers (the keyboard thread of the `input` module and its marked key sending).
 
 mod app_ids;
 mod app_name;
@@ -38,7 +38,6 @@ mod popup;
 mod port_owner;
 mod process;
 mod screen;
-mod selection;
 mod shape;
 mod sound;
 mod text_read;
@@ -77,7 +76,6 @@ pub use process::{
     process_killer,
 };
 pub use screen::{caret_in, pointer_box, selection_anchor};
-pub use selection::{capture, uia_selection_for};
 pub use sound::play_wav;
 pub use text_read::{read, wake as wake_clipboard_waits, Grace};
 pub use theme::system_uses_dark_theme;

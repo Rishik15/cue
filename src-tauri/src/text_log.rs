@@ -122,7 +122,6 @@ impl Replace {
 fn word(outcome: ReadOutcome) -> &'static str {
     match outcome {
         ReadOutcome::Text => "text",
-        ReadOutcome::Empty => "nothing:empty",
         ReadOutcome::Blank => "nothing:blank",
         ReadOutcome::Timeout => "nothing:timeout",
         ReadOutcome::Unproved => "refused:unproved",

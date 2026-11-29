@@ -127,7 +127,7 @@ pub fn press_target() -> Target {
     Target { exe: super::app_name::app_of_window(front.window), focus, pressed: Some(Instant::now()), ..front }
 }
 
-/// The token for the place the text is for, taken at the start of a flow, before any wait: window, class, process, thread and the focused element's runtime id when UI Automation gives one, whether that element was already a menu-bar item, and the moment (`menu::leave_for` needs both).
+/// The token for the place the text is for, taken at the start of a flow, before any wait: window, class, process, thread and the focused element's runtime id when UI Automation gives one, whether that element was already a menu-bar item, and the moment (`menu::leave_held` needs both).
 pub fn capture_target() -> Target {
     let now = target_now(true);
     Target { menu_open: super::menu::is_bar_item(&now.key), pressed: Some(Instant::now()), ..now }

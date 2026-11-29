@@ -1,7 +1,7 @@
 //! File: dictionary/decide.rs
 //! Purpose: What a Lookup shows for what was selected: the Card of a word, the Search window, or a Notice that says why there is nothing to show. One function over the Book, with no window or platform call, so every branch is tested here.
 //! Contents: Decision — the outcome; decide — the decision; tests.
-//! The rules: nothing selected (or only white space, hidden characters or `&nbsp;`, as UI Automation may report a collapsed selection) opens the Search window; so does a selection while no Pack is installed, because the Search window's no-pack state has the Download button and a Notice would be a dead end. A selection that is not a word or a short phrase (a sentence, digits, a link) and a word no Pack has are a Notice, never the Search window: the user meant that text, and a Notice leaves the keyboard in their app (the Card never takes it either), as the native card did. A Pack that cannot be read is a failure the caller reports.
+//! The rules: nothing selected (or only white space, hidden characters or `&nbsp;`, as a copy may hold) opens the Search window; so does a selection while no Pack is installed, because the Search window's no-pack state has the Download button and a Notice would be a dead end. A selection that is not a word or a short phrase (a sentence, digits, a link) and a word no Pack has are a Notice, never the Search window: the user meant that text, and a Notice leaves the keyboard in their app (the Card never takes it either), as the native card did. A Pack that cannot be read is a failure the caller reports.
 
 use super::book::{Book, Entry};
 use super::pack;
@@ -19,7 +19,7 @@ pub(super) enum Decision<S> {
     Failed(String),
 }
 
-/// Decides what a Lookup shows. Input: the selection, whose text is as UI Automation or the copy gave it (None, or blank once hidden characters and non-breaking spaces are cleaned, when nothing is selected), and the installed Packs. Return: the Decision, which hands a Card its selection back.
+/// Decides what a Lookup shows. Input: the selection, whose text is as the copy gave it (None, or blank once hidden characters and non-breaking spaces are cleaned, when nothing is selected), and the installed Packs. Return: the Decision, which hands a Card its selection back.
 pub(super) fn decide<S: AsRef<str>>(selection: Option<S>, book: &Book) -> Decision<S> {
     let Some((selection, text)) = selection
         .map(|s| {

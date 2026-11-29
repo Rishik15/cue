@@ -7,7 +7,6 @@ pub mod book;
 pub mod catalog;
 mod close;
 pub mod commands;
-mod copied;
 mod decide;
 mod flow;
 mod label;
@@ -123,7 +122,7 @@ pub fn on_press(app: &AppHandle, press: Press) {
     }
 }
 
-/// Starts a lookup on its own thread, unless one is up or still cleaning up, or dictation or a palette has the keyboard (dictation owns the overlay and the keyboard while it records; an open palette has the focus, so copying would read from it). The thread is its own because copying waits for the app and for the shortcut's keys to be released, which must not hold up the hotkey thread. Input: the app, the press target and the press. Return: none.
+/// Starts a lookup on its own thread, unless one is up or still cleaning up, or dictation or a palette has the keyboard (dictation owns the overlay and the keyboard while it records; an open palette has the focus, so copying would read from it). The thread is its own because copying waits for the app and for the shortcut's keys to be released, which must not hold up the hotkey thread. The thread first samples whether a menu bar had the focus (`menu_open_at_press`: a sample begun after the release counts as open, so a user's menu is never left), runs the lookup, settles it and frees `RUNNING`, and only then drops the read's grace (at most 1 s), so another shortcut is not held back by it; a new read ends that grace. Input: the app, the press target and the press. Return: none.
 fn start(app: &AppHandle, target: crate::platform::Target, press: Press) {
     if crate::busy::busy(app) {
         return crate::log::note("dictionary: press ignored, another feature is busy");
@@ -133,9 +132,14 @@ fn start(app: &AppHandle, target: crate::platform::Target, press: Press) {
     RUNNING.store(true, Ordering::Release);
     let app_for_run = app.clone();
     let spawned = crate::guard::spawn("define", 512 * 1024, move || {
-        let _running = crate::guard::Release(&RUNNING);
-        let _settle = flow::Settle(id, app_for_run.clone());
-        flow::run(&app_for_run, id, target, press);
+        let running = crate::guard::Release(&RUNNING);
+        let settle = flow::Settle(id, app_for_run.clone());
+        let target = crate::platform::Target { menu_open: crate::platform::menu_open_at_press(&press), ..target };
+        let cancel = move || stopped(id);
+        let grace = flow::run(&app_for_run, id, &target, press, &cancel);
+        drop(settle);
+        drop(running);
+        drop(grace);
     });
     if let Err(e) = spawned {
         RUNNING.store(false, Ordering::Release);

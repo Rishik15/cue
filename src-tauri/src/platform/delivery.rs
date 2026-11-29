@@ -1,6 +1,6 @@
 //! File: delivery.rs
 //! Purpose: The platform-neutral vocabulary of text delivery, shared by the Windows backend and the stub so both have one surface: where the text is going (Target), how it is delivered, what follows it, and an honest receipt of what happened.
-//! Contents: Capture — what reading a selection found (text, empty, unknown or refused); ReadOutcome / ReadTrace — which branch of the read decided it (with the pill it shows by itself, `notice`), how long the copy took, how long the keys were held and when a late copy came, for the per-press log line (never the text); Trigger / Read / Refusal — what starts a `read`, what it found and why it found nothing (with the sentence the user sees, `Refusal::sentence`); Target — an opaque token for the window and field the text is for, with `NONE` and `same_as` (window, process and thread equal and, when the token carries a UIA runtime id, the same field: that id, or the same control type and automation id after an app rebuilt the element; a press-time placeholder token of a window with unstable ids, `has_unstable_field_ids`, compares the window level only); InsertOptions — how one delivery goes; Submit — the key pressed after the text; Receipt / Placement / Caret / ClipboardEnd — what happened, one fact each; InsertError — the receipt as the pill and status line need it.
+//! Contents: ReadOutcome / ReadTrace — which branch of the read decided it, how long the copy took, how long the keys were held and when a late copy came, for the per-press log line (never the text); Trigger / Read / Refusal — what starts a `read`, what it found and why it found nothing (with the sentence the user sees, `Refusal::sentence`); Target — an opaque token for the window and field the text is for, with `NONE` and `same_as` (window, process and thread equal and, when the token carries a UIA runtime id, the same field: that id, or the same control type and automation id after an app rebuilt the element; a press-time placeholder token of a window with unstable ids, `has_unstable_field_ids`, compares the window level only); InsertOptions — how one delivery goes; Submit — the key pressed after the text; Receipt / Placement / Caret / ClipboardEnd — what happened, one fact each; InsertError — the receipt as the pill and status line need it.
 //! A sent key is not a placed text: `Placement::Sent` means the input was injected, never that the app accepted it (only a UIA read-back could say so, and none is done), so nothing here is called confirmed.
 
 use std::fmt;
@@ -51,7 +51,7 @@ impl Target {
         Target { window, ..Target::default() }
     }
 
-    /// Whether `now` is still the place this token was taken at: the same window, process and thread, and the same field when this token has a runtime id (see `same_field`). A token with a runtime id never matches a `now` without one. A token for window 0 matches anything. Capture and delivery both use this one rule.
+    /// Whether `now` is still the place this token was taken at: the same window, process and thread, and the same field when this token has a runtime id (see `same_field`). A token with a runtime id never matches a `now` without one. A token for window 0 matches anything. The read and delivery both use this one rule.
     pub fn same_as(&self, now: &Target) -> bool {
         if self.window == 0 {
             return true;
@@ -61,7 +61,7 @@ impl Target {
         window_level && self.same_field(now)
     }
 
-    /// Whether the window's UI Automation runtime ids and keys cannot name a field: a Chromium host (`Chrome_WidgetWin_*`: Chrome, Edge, Electron apps) and a Cue webview (`Tauri Window`) hand out placeholder ids until their accessibility tree is built, which the first UI Automation read triggers, so the same field has other ids a moment later. Only the window level (window, process, thread) can be compared there, and the freshly observed selection text is what ties a read to the field. Capture, delivery and the dictionary all decide this here, nowhere else. It matters only for a token that names no field yet (empty key: the press-time placeholder); a token bound later, with a key, is checked normally so a changed field or tab is refused. Firefox is not included: it is untested.
+    /// Whether the window's UI Automation runtime ids and keys cannot name a field: a Chromium host (`Chrome_WidgetWin_*`: Chrome, Edge, Electron apps) and a Cue webview (`Tauri Window`) hand out placeholder ids until their accessibility tree is built, which the first UI Automation read triggers, so the same field has other ids a moment later. Only the window level (window, process, thread) can be compared there, and the freshly observed selection text is what ties a read to the field. Delivery decides this here, nowhere else. It matters only for a token that names no field yet (empty key: the press-time placeholder); a token bound later, with a key, is checked normally so a changed field or tab is refused. Firefox is not included: it is untested.
     pub fn has_unstable_field_ids(&self) -> bool {
         self.class == "Tauri Window" || self.class.starts_with("Chrome_WidgetWin_")
     }
@@ -369,27 +369,11 @@ impl From<String> for InsertError {
     }
 }
 
-/// What reading the selection of the target found. Nothing is guessed: a copy that cannot be tied to the target is `Unknown`, and what is `Unknown` is neither used nor restored over.
-pub enum Capture {
-    /// The selected text (and its HTML), with whether the clipboard the user had was put back.
-    Text(super::Copied),
-    /// The field says nothing is selected, or the copy held no text.
-    Empty,
-    /// The target did not answer in time, or the clipboard changed in a way that is not provably its copy.
-    Unknown,
-    /// The flow was cancelled (Escape) before the copy was used: nothing is shown.
-    Cancelled,
-    /// Nothing was read, for this user-readable reason (password field, administrator app, busy, too long).
-    Refused(String),
-}
-
 /// Which branch of a selection read decided its end, named in the `text: read` log line. It carries no text, so it can never put the selection in the log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadOutcome {
     /// The selection was read.
     Text,
-    /// The field said nothing is selected and that answer was believed (no copy sent).
-    Empty,
     /// The target's own copy was accepted but held no text.
     Blank,
     /// No clipboard update came by the copy deadline.
@@ -406,7 +390,7 @@ pub enum ReadOutcome {
     Password,
     /// Another Cue clipboard operation held the clipboard.
     Busy,
-    /// The clipboard could not be borrowed and UI Automation did not know the text.
+    /// The clipboard could not be borrowed.
     Borrow,
     /// The copied text was larger than the room for it.
     TooLong,
@@ -424,14 +408,7 @@ pub enum ReadOutcome {
     SendFailed,
 }
 
-impl ReadOutcome {
-    /// The pill a read's end shows by itself: keys held past the limit say "Let go of the shortcut to use it"; every other end shows nothing here. Return: the sentence.
-    pub fn notice(self) -> Option<&'static str> {
-        (self == ReadOutcome::Held).then_some("Let go of the shortcut to use it")
-    }
-}
-
-/// How one selection read ended, returned beside its `Capture`: the deciding branch, when the copy keys got a clipboard update the time from sending them to that update, and the time the shortcut's keys were held.
+/// How one selection read ended, written in its `text: read` line: the deciding branch, when the copy keys got a clipboard update the time from sending them to that update, and the time the shortcut's keys were held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReadTrace {
     pub outcome: ReadOutcome,

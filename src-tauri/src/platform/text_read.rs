@@ -1,6 +1,6 @@
 //! File: platform/text_read.rs
 //! Purpose: The one way Cue reads a selection, decided here over the signals a desk reports, with no operating system call: wait for the shortcut's release, refuse an administrator app or a password field before any key, take the clipboard gate, leave a menu the shortcut's Alt opened, borrow the clipboard and listen, check the keys, the clipboard and the focus right before the copy keys, wait at most `READ_DEADLINE` for the update, use it only when proved, put the user's clipboard back; and after "nothing", a short grace in which a late copy is still put back. The Windows desk (`win::text_read`) gives the signals; tests give scripted ones.
-//! Contents: READ_DEADLINE / GRACE; Desk — the signals and steps a read needs; Waited — how a wait for the update ended; Clip — what the clipboard held after the update; Ended — a read's result and trace, with the moment the copy keys went out when a late copy may still come (`waits_for_late`); read / Halt / ready / copy / judge — the read, why it ends before the copy keys, the steps before them, the copy and what it means; grace — the wait for a late copy, then the desk and the barrier go; Barrier / Hold — a new read waits for a running grace to be over; grace — the wait for a late copy; Span — the clipboard sequence numbers a read's own copies fall in (Notes skips them).
+//! Contents: READ_DEADLINE / GRACE; Desk — the signals and steps a read needs; Waited — how a wait for the update ended; Clip — what the clipboard held after the update; Ended — a read's result and trace, with the moment the copy keys went out when a late copy may still come (`waits_for_late`); read / Halt / ready / copy / judge — the read, why it ends before the copy keys, the steps before them, the copy and what it means; grace — the wait for a late copy, then the desk and the barrier go; in_place — the foreground sign of a copy's proof; Barrier / Hold — a new read waits for a running grace to be over; grace — the wait for a late copy; Span — the clipboard sequence numbers a read's own copies fall in (Notes skips them).
 
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -44,8 +44,8 @@ pub(crate) trait Desk {
     fn send(&mut self) -> Result<(), String>;
     /// Waits for a clipboard update until `until`; in the `grace` a stop or a new read ends the wait too. Return: how it ended.
     fn wait(&mut self, until: Instant, grace: bool) -> Waited;
-    /// Reads the clipboard after the update, with whether every sign proves it the target's copy. Err with why it could not be read.
-    fn clip(&mut self) -> Result<Clip, String>;
+    /// Reads the clipboard after the update, with whether every sign proves it the target's copy (the foreground sign is `in_place`; `late` for a copy that came in the grace). Err with why it could not be read.
+    fn clip(&mut self, late: bool) -> Result<Clip, String>;
     /// Puts the user's clipboard back over the copy just read, unless something newer came.
     fn restore(&mut self);
     /// Frees the clipboard gate (the borrow and the listener stay).
@@ -153,7 +153,7 @@ fn copy<'b>(desk: &mut impl Desk, target: &Target, barrier: &'b Barrier) -> Ende
         };
         return Ended { read, trace: ReadTrace::ended(outcome), at, pending };
     };
-    let (read, outcome) = match desk.clip() {
+    let (read, outcome) = match desk.clip(false) {
         Ok(clip) => judge(desk, clip, target),
         Err(why) => (Read::Refused(Refusal::Failed(why)), ReadOutcome::Error),
     };
@@ -182,13 +182,18 @@ pub(crate) fn grace<D: Desk>(mut desk: D, ended: Ended) -> ReadTrace {
     let Some((sent, hold)) = ended.pending else { return trace };
     if let Waited::Update(at) = desk.wait(sent + READ_DEADLINE + GRACE, true) {
         trace.late = Some(at - sent);
-        if desk.admit(false).is_ok() && desk.clip().is_ok_and(|clip| clip.proved) {
+        if desk.admit(false).is_ok() && desk.clip(true).is_ok_and(|clip| clip.proved) {
             desk.restore();
         }
     }
     drop(desk);
     drop(hold);
     trace
+}
+
+/// The foreground sign of a copy's proof: the target's window is still in front, or, for a late copy (`late`, in the grace), a window of Cue's own process is: the dictionary opens its Search window at the deadline and it takes the foreground, and the user cannot copy in the target meanwhile without bringing the target back. The other signs (one update, the owner in the target's process) still have to agree. Input: the target, the foreground now, Cue's process id and whether the copy is late. Return: the answer; an unknown foreground (window 0) never passes.
+pub(crate) fn in_place(target: &Target, front: &Target, cue_pid: u32, late: bool) -> bool {
+    front.window != 0 && (target.same_as(front) || (late && front.pid == cue_pid))
 }
 
 /// The one-at-a-time rule between a read's grace and the next read: a read that found nothing holds it from the moment it returns until its grace is over and its desk is gone; every read starts by counting itself (which ends a running grace, `newer`) and waiting until no grace holds it.

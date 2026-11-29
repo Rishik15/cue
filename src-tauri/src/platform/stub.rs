@@ -105,16 +105,6 @@ pub fn foreground_app() -> String {
     String::new()
 }
 
-/// Twin of the Windows `capture`: reading a selection is refused.
-pub fn capture(
-    _target: super::Target,
-    _press: &crate::input::Press,
-    _cancel: &dyn Fn() -> Option<crate::input::Stop>,
-) -> (super::Capture, super::ReadTrace) {
-    let why = "Reading the selection is not available on this platform yet.".into();
-    (super::Capture::Refused(why), super::ReadTrace::ended(super::ReadOutcome::Error))
-}
-
 /// Twin of the Windows `Grace`: nothing waits for a late copy.
 pub struct Grace<'a>(std::marker::PhantomData<&'a ()>);
 
@@ -300,15 +290,6 @@ pub fn stop_clipboard_watch() {}
 
 /// Twin of the Windows `uia_selection`: no selection is known.
 pub fn uia_selection(_limit: usize) -> Option<super::UiaSelection> {
-    None
-}
-
-/// Twin of the Windows `uia_selection_for`: no selection is known.
-pub fn uia_selection_for(
-    _target: &super::Target,
-    _read: (Option<std::time::Instant>, &dyn Fn() -> bool),
-    _limit: usize,
-) -> Option<super::UiaSelection> {
     None
 }
 

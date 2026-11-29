@@ -1,7 +1,7 @@
 //! File: insert.rs
 //! Purpose: Insert text into the focused app without taking focus (Windows), as one target-checked delivery under the clipboard coordinator that returns an honest receipt.
 //! Contents: insert / replace_rich / replace — deliver text: short single-line text (up to 100 UTF-16 units, espanso's limit) is typed as Unicode key events in one `SendInput` batch with the erase and the caret move, anything else is pasted through `paste` (also when the focused app's IME is open in a native mode or does not answer, and on a weak, virtual or remote machine where a typed burst may be dropped or repeated — `fragile_env`, decided by `platform::typing_policy`).
-//! deliver — the one path: prepare, validate the target immediately before the keys go out (an unknown foreground fails closed), place, rescue to the clipboard on failure, then keep a copy and press the submit key only for text that was sent (`conclude`). An elevated target is detected up front and the text is left on the clipboard instead.
+//! deliver — the one path: prepare, validate the target immediately before the keys go out (an unknown foreground fails closed), place, rescue to the clipboard on failure, then keep a copy and press the submit key only for text that was sent (`conclude`); named — a target named for the log, with no automation ids. An elevated target is detected up front and the text is left on the clipboard instead.
 //! key_chord / try_send / send / taps / key — SendInput helpers (in `insert/keys.rs`) shared with `paste`; every key is marked as Cue's own and the shortcut's held modifiers are lifted around it (`input::Lift`), so nothing waits for the user to let go. Call from a worker thread: it sleeps while waiting for the target app.
 //! Before the target check, `menu::leave_held` ends a menu mode the shortcut's Alt started in the target window.
 //! The `on_sent` hook of the options runs where the placement becomes known (`InsertOptions::notify`): after the typed batch, or inside `paste` once the target has read the text.
@@ -23,7 +23,7 @@ use super::clipboard_tx::{self, Tx};
 use super::focus::target_now;
 use super::ime::{self, ImeState};
 use super::input::Lift;
-use super::{elevation, paste, selection};
+use super::{elevation, paste};
 use crate::input::activity_mark;
 use crate::platform::typing_policy::{burst_is_safe, Env};
 use crate::platform::{Caret, Failure, InsertError, InsertOptions, Placement, Receipt, Submit, Target};
@@ -109,13 +109,15 @@ fn judge(want: &Target, now: &Target) -> Result<(), Failure> {
     if now.window != 0 && want.same_as(now) {
         Ok(())
     } else {
-        crate::log::note(&format!(
-            "insert: the focus is not where the text is for (wanted {}, now {})",
-            selection::place(want),
-            selection::place(now)
-        ));
+        crate::log::note(&format!("insert: the focus is not where the text is for (wanted {}, now {})", named(want), named(now)));
         Err(Failure::FocusMoved)
     }
+}
+
+/// A place for a log line, with no user text: the window, its class, the focused field's runtime id and the control types of its key. The automation ids in the key are left out, since apps fill them with names and page text; a piece whose prefix is not a number is skipped. Input: the token. Return: the text.
+fn named(t: &Target) -> String {
+    let types: Vec<i32> = t.key.split('/').filter_map(|s| s.split_once(':')?.0.parse().ok()).collect();
+    format!("window {:#x} ({}) field {:?} types {types:?}", t.window, t.class, t.runtime_id)
 }
 
 /// For a delivery whose text may not be in (and was not cancelled), leaves the text on the clipboard (once, unless the paste already did) and records what happened. It writes only while the clipboard is still as Cue last left it (`start` when Cue wrote nothing), checked while the clipboard is open: a copy the user made meanwhile stays.
@@ -238,7 +240,7 @@ fn fragile_env() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{fits_typing, judge, needs_rescue, ready, record_rescue, sent_or_short, Short};
+    use super::{fits_typing, judge, named, needs_rescue, ready, record_rescue, sent_or_short, Short};
     use crate::platform::{Caret, Failure, InsertOptions, Placement, Receipt, Target};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -309,5 +311,20 @@ mod tests {
         let mut failed = Receipt::nothing();
         record_rescue(&mut failed, Err("busy".into()));
         assert!(!failed.copied && !failed.newer_copy);
+    }
+
+    /// A target is named by its window, its class, the field's runtime id and its control types, never the automation ids of the field or its parents, which apps fill with customer names or page text.
+    #[test]
+    fn a_place_logs_no_automation_ids() {
+        let t = Target {
+            window: 0x7e09ca,
+            class: "Chrome_WidgetWin_1".into(),
+            runtime_id: Some(vec![42, 7]),
+            key: "50004:jane.doe@example.com/50033:Invoice 2291: Acme/Jane Doe:x/50030:".into(),
+            ..Target::default()
+        };
+        let line = named(&t);
+        assert_eq!(line, "window 0x7e09ca (Chrome_WidgetWin_1) field Some([42, 7]) types [50004, 50033, 50030]");
+        assert!(!line.contains("jane") && !line.contains("Jane") && !line.contains("Invoice") && !line.contains("Acme"));
     }
 }

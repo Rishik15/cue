@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::input::Stop;
 use crate::platform::read_end::Miss;
-use crate::platform::text_read::{grace, read, Barrier, Clip, Desk, Ended, Span, Waited};
+use crate::platform::text_read::{grace, in_place, read, Barrier, Clip, Desk, Ended, Span, Waited};
 use crate::platform::{Read, ReadOutcome, Refusal, Target};
 
 /// Milliseconds as a duration.
@@ -36,6 +36,8 @@ struct Fake {
     /// A new read or cancel ending the grace, ms after the send.
     ended: Option<u64>,
     clip: Clip,
+    /// The foreground window and the clipboard owner's process when the copy is read; when set, the proof is the desk's real rule (`in_place` and an owner in the target's process) instead of `clip.proved`.
+    front: Option<(Target, u32)>,
     /// The stop that appears once this step has been taken.
     stop_after: Option<(&'static str, Stop)>,
     sent: Option<Duration>,
@@ -59,6 +61,7 @@ impl Fake {
             update: Some(40),
             ended: None,
             clip: Clip { proved: true, text: Some("hello".into()), html: Some("<b>hello</b>".into()), too_large: false },
+            front: None,
             stop_after: None,
             sent: None,
         }
@@ -178,9 +181,11 @@ impl Desk for Fake {
             }
         }
     }
-    fn clip(&mut self) -> Result<Clip, String> {
+    fn clip(&mut self, late: bool) -> Result<Clip, String> {
         self.step("clip");
-        Ok(self.clip.clone())
+        let Some((front, owner)) = &self.front else { return Ok(self.clip.clone()) };
+        let proved = in_place(&target(), front, CUE, late) && *owner == target().pid;
+        Ok(Clip { proved, ..self.clip.clone() })
     }
     fn restore(&mut self) {
         self.step("restore");
@@ -189,6 +194,9 @@ impl Desk for Fake {
         self.step("free");
     }
 }
+
+/// Cue's own process in these tests.
+const CUE: u32 = 500;
 
 /// The target every read is for.
 fn target() -> Target {
@@ -424,4 +432,34 @@ fn notes_skip_only_updates_inside_a_read() {
 fn an_earlier_read_never_closes_a_later_span() {
     let later = Span::open(2, 20).closed(1, 15);
     assert!(later.covers(21) && later.covers(400));
+}
+
+/// The foreground sign: the target's window always counts; a window of Cue's own process counts only for a late copy (the Search window a lookup opened at the deadline took the foreground); another window, or none, never does.
+#[test]
+fn only_a_late_copy_may_find_cue_in_front() {
+    let cue = Target { window: 99, pid: CUE, thread: 3, ..Target::default() };
+    for late in [false, true] {
+        assert!(in_place(&target(), &target(), CUE, late));
+        assert!(!in_place(&target(), &Target { window: 50, pid: 77, thread: 4, ..Target::default() }, CUE, late));
+        assert!(!in_place(&target(), &Target::default(), CUE, late));
+    }
+    assert!(in_place(&target(), &cue, CUE, true));
+    assert!(!in_place(&target(), &cue, CUE, false));
+}
+
+/// Nothing by the deadline, then the Search window takes the foreground: the target's late copy (800 ms) is still proved and the user's clipboard is put back. A late update from any other process (the user copying in the Search window, another app) is not restored over, and neither is the target's copy once another app is in front. Cue in front proves nothing for a copy within the deadline.
+#[test]
+fn a_late_copy_behind_the_search_window_is_restored() {
+    let search = Target { window: 99, pid: CUE, thread: 3, ..Target::default() };
+    let late = |front: &Target, owner: u32| {
+        let mut fake = Fake { update: Some(800), front: Some((front.clone(), owner)), ..Fake::happy() };
+        let ended = go(&mut fake);
+        after(fake, ended).1
+    };
+    assert!(late(&search, target().pid).contains(&"restore"));
+    assert!(!late(&search, CUE).contains(&"restore"));
+    assert!(!late(&search, 77).contains(&"restore"));
+    assert!(!late(&Target { window: 50, pid: 77, thread: 4, ..Target::default() }, target().pid).contains(&"restore"));
+    let (found, outcome, _, _) = run(Fake { front: Some((search, target().pid)), ..Fake::happy() });
+    assert_eq!((found, outcome), (Read::Refused(Refusal::Unproved), ReadOutcome::Unproved));
 }

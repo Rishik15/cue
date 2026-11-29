@@ -75,7 +75,7 @@ fn post_to_grace() {
 }
 
 /// A new read starts: a grace still running ends (after putting back a late copy that came, and dropping its desk) before this read goes on. Return: this read's number.
-pub(super) fn end_grace() -> u64 {
+fn end_grace() -> u64 {
     BARRIER.begin(post_to_grace)
 }
 
@@ -214,7 +214,7 @@ impl Desk for WinDesk<'_> {
         waited
     }
 
-    fn clip(&mut self) -> Result<Clip, String> {
+    fn clip(&mut self, late: bool) -> Result<Clip, String> {
         let looked = look_within(TEXT_BYTES, HTML_BYTES).ok_or("The clipboard is busy, so Cue could not read the selection.")?;
         let owner = self.owner()?;
         owner.drain();
@@ -224,7 +224,7 @@ impl Desk for WinDesk<'_> {
             before: self.before,
             after: looked.sequence,
             updates: owner.updates(),
-            still_there: now.window != 0 && target.same_as(&now),
+            still_there: core::in_place(target, &now, std::process::id(), late),
             owner_pid: looked.owner_pid,
             target_pid: target.pid,
             owner_in_tree: looked.owner_pid != 0 && looked.owner_pid != target.pid && descends_from(looked.owner_pid, target.pid),
@@ -285,7 +285,7 @@ fn is_terminal(class: &str, exe: &str) -> bool {
 }
 
 /// The keys that copy the selection: Ctrl+C everywhere, but Ctrl+Shift+C in a terminal, where Ctrl+C interrupts the running program when nothing is selected and Ctrl+Shift+C copies the selection and does nothing otherwise. Input: the window class and the program name. Return: the key events.
-pub(super) fn copy_keys(class: &str, exe: &str) -> Vec<INPUT> {
+fn copy_keys(class: &str, exe: &str) -> Vec<INPUT> {
     if is_terminal(class, exe) {
         return ctrl_shift_chord(VK_C).to_vec();
     }

@@ -1,7 +1,7 @@
 //! File: context.rs
-//! Purpose: Ask the focused text field about itself through Windows UI Automation: the selected text and where it is on the screen, the few characters before the cursor (so a dictation can be fitted to them), whether the selection is empty and whether it is a password field.
+//! Purpose: Ask the focused text field about itself through Windows UI Automation: the selected text and where it is on the screen, the few characters before the cursor (so a dictation can be fitted to them), and whether it is a password field.
 //! Every question uses one `Session` (COM, one automation object with a short timeout, the focused element), so a flow pays for UI Automation once and a hung target cannot hold it for seconds. Only the text pattern of the focused element is asked for; the element tree is never walked.
-//! Contents: focused_field / focused_field_in / field_of — the focused element's runtime id and rebuild-proof key (own segment plus its ancestors'); stayed — the rule that a read belongs to the field still focused after it; empty_verdict — the pure rule for a known-empty selection; Session — COM plus the automation object (released in that order), opened once per flow; uia_selection / selection_in — the selected text (capped), its rectangle and each visible line's rectangle (visible_lines, lines_of, union), rejected when empty or off-screen (visible_rect); field_state — password field, empty selection or neither; focused_is_password; text_before_cursor — up to `LOOKBACK` characters before the caret or the start of the selection.
+//! Contents: focused_field / focused_field_in / field_of — the focused element's runtime id and rebuild-proof key (own segment plus its ancestors'); stayed — the rule that a read belongs to the field still focused after it; Session — COM plus the automation object (released in that order), opened once per flow; uia_selection / selection_in — the selected text (capped) and the rectangle round its visible lines (visible_lines, lines_of, union), rejected when empty or off-screen (visible_rect); focused_is_password; text_before_cursor — up to `LOOKBACK` characters before the caret or the start of the selection.
 //! All of them return None / false when the app does not expose its text (many do not), the field is a password field, or anything fails. Call from a worker thread: they talk to another process.
 
 use windows::core::Interface;
@@ -9,8 +9,7 @@ use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER, SAFEAR
 use windows::Win32::System::Ole::{SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetLBound, SafeArrayGetUBound, SafeArrayUnaccessData};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomation2, IUIAutomationElement, IUIAutomationTextPattern, IUIAutomationTextRange,
-    IUIAutomationTextRangeArray, SupportedTextSelection_None, TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start,
-    TextUnit_Character, UIA_TextPatternId,
+    TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit_Character, UIA_TextPatternId,
 };
 
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -92,48 +91,6 @@ pub fn focused_is_password() -> bool {
     }
 }
 
-/// What one look at the focused field says.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum FieldState {
-    /// It declares itself a password field: Cue never reads from it.
-    Password,
-    /// It reports an empty selection (so a copy would find nothing).
-    Empty,
-    /// Anything else, including an app that does not expose its text (most do not, and some report wrongly): this only speeds up an answer, never decides one.
-    Other,
-}
-
-/// One look at the focused field. A selection is `Empty` only when the field's text pattern supports selection and says so with at least one range, every one of them collapsed (an insertion point); no pattern, no ranges, a failing provider and anything else are `Other`. Safety: UI Automation calls on objects that live no longer than the session.
-pub fn field_state(session: Option<&Session>) -> FieldState {
-    unsafe {
-        let Some(element) = session.and_then(|s| s.focused()) else { return FieldState::Other };
-        if element.CurrentIsPassword().is_ok_and(|p| p.as_bool()) {
-            return FieldState::Password;
-        }
-        let Ok(pattern) = element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) else { return FieldState::Other };
-        let supports = pattern.SupportedTextSelection().is_ok_and(|s| s != SupportedTextSelection_None);
-        let Ok(ranges) = pattern.GetSelection() else { return FieldState::Other };
-        let collapsed: Vec<Option<bool>> = (0..ranges.Length().unwrap_or(0)).map(|i| is_collapsed(&ranges, i)).collect();
-        if empty_verdict(supports, &collapsed) {
-            FieldState::Empty
-        } else {
-            FieldState::Other
-        }
-    }
-}
-
-/// Whether range `i` of the array is collapsed to an insertion point; None when the provider fails. Safety: UI Automation calls on objects the caller owns.
-unsafe fn is_collapsed(ranges: &IUIAutomationTextRangeArray, i: i32) -> Option<bool> {
-    let range = ranges.GetElement(i).ok()?;
-    let order = range.CompareEndpoints(TextPatternRangeEndpoint_Start, &range, TextPatternRangeEndpoint_End).ok()?;
-    Some(order == 0)
-}
-
-/// Whether the answers of a field's text pattern prove that nothing is selected: selection is supported, there is at least one range and every range is collapsed (`Some(true)`). A range that failed to answer (`None`) or a missing range proves nothing.
-pub fn empty_verdict(supports_selection: bool, collapsed: &[Option<bool>]) -> bool {
-    supports_selection && !collapsed.is_empty() && collapsed.iter().all(|c| *c == Some(true))
-}
-
 /// The focused element as far as the identity of a field goes.
 pub struct Field {
     /// UI Automation's runtime id, which tells two fields of one window apart.
@@ -209,11 +166,11 @@ pub fn stayed(read: &Field, after: Option<&Field>) -> bool {
 
 /// `uia_selection` on a session the caller already has (one flow, one session), with the identity of the element the text was read from; None when the focus moved to another field during the read. A password field is never read. Safety: UI Automation calls on objects made from `session`; the rectangle array is destroyed after it is read.
 pub fn selection_in(session: &Session, limit: usize) -> Option<(UiaSelection, Field)> {
-    if field_state(Some(session)) == FieldState::Password {
-        return None;
-    }
     unsafe {
         let element = session.focused()?;
+        if element.CurrentIsPassword().is_ok_and(|p| p.as_bool()) {
+            return None;
+        }
         let field = field_of(session, &element)?;
         let range = selection_range(&element)?;
         let text = range.GetText(limit as i32 + 1).ok()?.to_string();
@@ -230,7 +187,7 @@ pub fn selection_in(session: &Session, limit: usize) -> Option<(UiaSelection, Fi
             })
             .unwrap_or_default();
         let rect = union(&lines);
-        stayed(&field, focused_field_in(session).as_ref()).then_some((UiaSelection { text, rect, lines }, field))
+        stayed(&field, focused_field_in(session).as_ref()).then_some((UiaSelection { text, rect }, field))
     }
 }
 
@@ -295,7 +252,7 @@ fn visible_rect(v: [f64; 4], screen: Rect) -> Option<Rect> {
 
 #[cfg(test)]
 mod tests {
-    use super::{empty_verdict, join_visible, stayed, Field};
+    use super::{join_visible, stayed, Field};
     use crate::platform::Rect;
 
     /// A read belongs to the field only while the same element still has the focus after it.
@@ -306,18 +263,6 @@ mod tests {
         assert!(stayed(&a, Some(&Field { runtime_id: vec![1, 2], key: "x".into() })));
         assert!(!stayed(&a, Some(&b)));
         assert!(!stayed(&a, None));
-    }
-
-    /// A selection is known empty only with support, at least one range and every range collapsed.
-    #[test]
-    fn only_collapsed_ranges_with_support_prove_an_empty_selection() {
-        assert!(empty_verdict(true, &[Some(true)]));
-        assert!(empty_verdict(true, &[Some(true), Some(true)]));
-        assert!(!empty_verdict(true, &[]));
-        assert!(!empty_verdict(false, &[Some(true)]));
-        assert!(!empty_verdict(true, &[Some(true), Some(false)]));
-        assert!(!empty_verdict(true, &[None]));
-        assert!(!empty_verdict(true, &[Some(true), None]));
     }
 
     /// A selection over several lines is one rectangle round every line and, kept apart, each line; an empty or off-screen line is left out.

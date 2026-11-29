@@ -1,6 +1,6 @@
 //! File: mod.rs
 //! Purpose: OS-specific code behind one API, so the rest of Cue never mentions Win32 or AppKit.
-//! Contents: Point / MenuEntry / show_menu — the tray popup menu (Ok(None) is a dismissed menu, Err a menu that could not open); set_reporter / report — where a native window sends a failure the user should see; InsertOptions — how text is delivered; insert / replace_rich / replace — put text, or text with its HTML, in the focused app, or replace what was just typed; mute_output / unmute_output — silence the speakers while recording; text_before_cursor — fit a dictation to its surroundings; Submit / InsertError — the key pressed after an insertion and how a delivery ended (see `delivery`); capture — read the selected text (and its HTML) as a `Capture`, for the dictionary and the text transform alike; capture_target — the token of the window and field text is for; press_target / menu_open_at_press / wake_clipboard_waits — the window-level token of a shortcut press (cheap, on the effects thread), whether a menu bar had the focus at the press, and the cancel wake-up of the clipboard waits; Receipt / Target / Capture — see `delivery`; grab_region / recognize_text / recognize_image_file / ocr_languages — let the user drag over the screen, read the text in the picture (or in a picture file), and list the languages Windows can read; foreground_window / window_owner / raise_window / focus_window / foreground_app / list_apps / copy_text — which window and program has focus (its executable), which process and thread own a window now, the programs a person could name (each with its executable), ask once for a window to come to the front, bring a window back, and put text on the clipboard; overlay — recording pill in the user's theme (init, show, hide, dismiss, caption, notice); uia_selection_for / displays / caret_in / pointer_box / in_front / watch_front — the dictionary window's selection read (bound to the shortcut's target, one rectangle per line), every monitor's work area and scale, the caret of a window, a box round the pointer, whether the word's window is still in front, and the hooks that close the window when the user clicks away; play_wav — play a finished WAV file without waiting (used by `sound`); float_window / place_window — a window above the others, and moved and sized in one step; watch_clipboard / stop_clipboard_watch — text the user copies, while a note collects it; start_input_pump / wake_input / send_keys / send_menu_mask / os_modifiers / lift_blocked — the keyboard thread of the `input` module and its marked key sending;
+//! Contents: Point / MenuEntry / show_menu — the tray popup menu (Ok(None) is a dismissed menu, Err a menu that could not open); set_reporter / report — where a native window sends a failure the user should see; InsertOptions — how text is delivered; insert / replace_rich / replace — put text, or text with its HTML, in the focused app, or replace what was just typed; mute_output / unmute_output — silence the speakers while recording; text_before_cursor — fit a dictation to its surroundings; Submit / InsertError — the key pressed after an insertion and how a delivery ended (see `delivery`); read / Grace — read the selected text (and its HTML) through the one copy path, for the dictionary and the text transform alike, and wait for a late copy; capture_target — the token of the window and field text is for; press_target / menu_open_at_press / wake_clipboard_waits — the window-level token of a shortcut press (cheap, on the effects thread), whether a menu bar had the focus at the press, and the cancel wake-up of the clipboard waits; Receipt / Target / Read — see `delivery`; grab_region / recognize_text / recognize_image_file / ocr_languages — let the user drag over the screen, read the text in the picture (or in a picture file), and list the languages Windows can read; foreground_window / window_owner / raise_window / focus_window / foreground_app / list_apps / copy_text — which window and program has focus (its executable), which process and thread own a window now, the programs a person could name (each with its executable), ask once for a window to come to the front, bring a window back, and put text on the clipboard; overlay — recording pill in the user's theme (init, show, hide, dismiss, caption, notice); uia_selection / displays / caret_in / pointer_box / in_front / watch_front — the selection's rectangle for the strip (until ticket 05), every monitor's work area and scale, the caret of a window, a box round the pointer, whether the word's window is still in front, and the hooks that close the window when the user clicks away; play_wav — play a finished WAV file without waiting (used by `sound`); float_window / place_window — a window above the others, and moved and sized in one step; watch_clipboard / stop_clipboard_watch — text the user copies, while a note collects it; start_input_pump / wake_input / send_keys / send_menu_mask / os_modifiers / lift_blocked — the keyboard thread of the `input` module and its marked key sending;
 //! open_url — open a web page in the default browser; run_installer — start the verified per-user installer silently (`CreateProcessW`, no shell prompt); work_area_of — the work area and scale of the monitor a window or the pointer is on; trim_working_set — give freed memory back to the OS; total_ram_mb / weak_machine / machine_summary — installed memory, whether the PC is small (lighter models, longer waits) and a one-line description for the log; performance_cores / disable_power_throttling / background_thread / hide_console / process_killer / background_engine / end_with_parent / harden_process — process helpers (speech worker, text model server); port_owner — which process listens on a local port; remove_dirs_after_exit / run_cleanup_job / wait_for_pending_cleanup — delete locked directories once the app's process has exited (the app runs itself as the helper, see `cleanup_job`), run that helper, and make a new start wait for it; selection_anchor — where the selected text is and the work area and scale of its monitor; extract_zip — unpack a zip file; free_bytes — room left for the user on the drive holding a folder. `win` is the real backend; `stub` keeps other targets compiling
 //! until the macOS twins exist.
 
@@ -18,13 +18,6 @@ pub struct Rect {
     pub top: i32,
     pub right: i32,
     pub bottom: i32,
-}
-
-/// What the dictionary's copy of the selection gave: its text. shortcut: kept for the dictionary until ticket 04 (`Read::Text` replaces it).
-pub struct Copied {
-    pub text: String,
-    /// False when the clipboard the user had before could not be put back: the caller tells them.
-    pub restored: bool,
 }
 
 /// A picture of part of the screen: `w` by `h` pixels of BGRA, top row first.
@@ -92,8 +85,8 @@ pub(crate) mod typing_policy;
 pub(crate) mod watcher_state;
 
 pub use delivery::{
-    Capture, Caret, ClipboardEnd, Failure, InsertError, InsertOptions, Placement, Read, ReadOutcome, ReadTrace, Receipt, Refusal, Submit,
-    Target, Trigger,
+    Caret, ClipboardEnd, Failure, InsertError, InsertOptions, Placement, Read, ReadOutcome, ReadTrace, Receipt, Refusal, Submit, Target,
+    Trigger,
 };
 pub use os_values::{env_var, random_u64};
 pub use reading::{Reading, Stop};
@@ -116,11 +109,10 @@ pub(crate) fn report(text: &str) {
     }
 }
 
-/// What UI Automation says is selected: the text (when short enough), the rectangle that holds every visible line of it, and each visible line's own rectangle (a card is placed by the lines, never by their union).
+/// What UI Automation says is selected: the text (when short enough) and the rectangle that holds every visible line of it (the strip's anchor until ticket 05).
 pub struct UiaSelection {
     pub text: String,
     pub rect: Option<Rect>,
-    pub lines: Vec<Rect>,
 }
 
 #[cfg(windows)]

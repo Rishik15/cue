@@ -2,13 +2,13 @@
 //! Purpose: Leave the menu mode an app's menu bar enters when the Alt of Cue's shortcut is released. Windows 11 Notepad (and classic menu bars) activate the menu on every Alt release, even after a chord with another key, and no injected mask key stops it; UI Automation then reports the menu item (File) as the focused element, so the selection cannot be read and a result cannot be delivered. One Escape ends the mode and the document has the focus again.
 //! Only a menu the shortcut's Alt started is left: the token says whether a menu bar already had the focus before the shortcut's keys were released (`Target::menu_open`, `menu_open_at_press`) and when the press was (`Target::pressed`). A read recovers only within `RECENT` of the release of the shortcut's keys (the Alt release is what opens the menu, so a slow release still recovers), after which the user may have opened a menu themselves; a delivery has no time limit, because while the strip holds the keyboard the user cannot open an app menu without ending the flow. The decision is the pure `should_escape`.
 //! Accepted limit: a menu the user opens by hand within `RECENT` of the release is closed too.
-//! Contents: is_bar_item — whether a field key names a top-level menu-bar item; menu_open_at_press — whether a menu bar had the focus at the press; should_escape — the decision; escapable — the decision on the live state; leave_held — leave the menu mode with the transaction gate already held; leave_for — the same for a caller that does not hold it.
+//! Contents: is_bar_item — whether a field key names a top-level menu-bar item; menu_open_at_press — whether a menu bar had the focus at the press; should_escape — the decision; escapable — the decision on the live state; leave_held — leave the menu mode with the transaction gate already held.
 
 use std::time::{Duration, Instant};
 
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 
-use super::clipboard_tx::{self, Tx};
+use super::clipboard_tx::Tx;
 use super::context::focused_field;
 use super::focus::foreground;
 use super::input::Lift;
@@ -82,16 +82,6 @@ pub fn leave_held(press: &Target, _tx: &Tx, (from, within): (Option<Instant>, Op
     let start = Instant::now();
     while start.elapsed() < LEAVE_WAIT && focused_field().is_some_and(|field| is_bar_item(&field.key)) {
         std::thread::sleep(Duration::from_millis(10));
-    }
-}
-
-/// `leave_held` for a read outside the transaction gate (limited to `RECENT` after the release): the gate is entered only when recovery looks needed, and a busy gate or a stop of the read (which also ends the wait for the gate) skips it. Input: the press token, when the shortcut's keys were released (None: not yet, nothing to leave) and the read's stop question (atomics and the press board only).
-pub fn leave_for(press: &Target, released: Option<Instant>, stop: &dyn Fn() -> bool) {
-    if stop() || !escapable(press, released, Some(RECENT)) {
-        return;
-    }
-    if let Ok(tx) = clipboard_tx::enter_unless(stop) {
-        leave_held(press, &tx, (released, Some(RECENT)), stop);
     }
 }
 

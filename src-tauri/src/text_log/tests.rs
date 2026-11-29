@@ -30,7 +30,6 @@ fn a_read_line_names_its_times_or_a_dash() {
 fn every_read_outcome_has_its_word() {
     let cases = [
         (ReadOutcome::Text, "text"),
-        (ReadOutcome::Empty, "nothing:empty"),
         (ReadOutcome::Blank, "nothing:blank"),
         (ReadOutcome::Timeout, "nothing:timeout"),
         (ReadOutcome::Unproved, "refused:unproved"),

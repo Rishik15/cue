@@ -110,8 +110,8 @@ fn the_lookup_list_keeps_only_the_newest_five_hundred() {
 #[test]
 fn a_lookup_whose_window_left_the_front_opens_nothing() {
     use super::flow::proceed;
-    use super::lookup::{Picked, Selected};
-    let word = || Picked::Word(Selected { text: "serene".into(), lines: Vec::new() });
+    use super::lookup::Picked;
+    let word = || Picked::Word("serene".into());
     assert!(proceed(Picked::Nothing, true, false).is_none());
     assert!(proceed(word(), true, false).is_none());
     assert!(proceed(Picked::Nothing, false, true).is_none());

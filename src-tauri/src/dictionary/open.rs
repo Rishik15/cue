@@ -7,7 +7,6 @@ use tauri::AppHandle;
 
 use super::book::Entry;
 use super::flow::say;
-use super::lookup::Selected;
 use super::state::{Anchor, Mode, Session, State};
 use super::{installed_book, label, placement, saved, state};
 
@@ -24,14 +23,14 @@ fn on_display(lines: &[crate::platform::Rect]) -> Option<(Vec<crate::platform::R
     Some((placement::clip_lines(lines, work), work, scale))
 }
 
-/// Opens the Card for a selected word: its Entry, the place of the selection, one session; the Entry is recorded in Looked Up once the Card is published. Says why when the selection cannot be found on the screen. Input: the app, the lookup's number, the word's window, the selection and its Entry.
-pub(super) fn open_card(app: &AppHandle, id: u64, source: isize, selected: &Selected, entry: Entry) {
+/// Opens the Card for a selected word: its Entry, the place of the selection (the caret of the word's window, else the pointer), one session; the Entry is recorded in Looked Up once the Card is published. Says why when no place can be found on the screen. Input: the app, the lookup's number, the word's window, the selected text and its Entry.
+pub(super) fn open_card(app: &AppHandle, id: u64, source: isize, text: &str, entry: Entry) {
     let caret = crate::platform::caret_in(source);
-    let Some((lines, kind)) = placement::anchor(&selected.lines, caret, crate::platform::pointer_box()) else {
+    let Some((lines, kind)) = placement::anchor(&[], caret, crate::platform::pointer_box()) else {
         return say(id, "Could not find the selection on the screen");
     };
     let Some((lines, work, scale)) = on_display(&lines) else { return say(id, "Could not find the selection on the screen") };
-    let anchor = Anchor { lines, kind, rtl: placement::is_rtl(&selected.text) };
+    let anchor = Anchor { lines, kind, rtl: placement::is_rtl(text) };
     let open = json!({ "session": id, "mode": "card", "theme": crate::settings::get_theme(), "entry": entry });
     let session = Session { id, mode: Mode::Card, anchor: Some(anchor), work, scale, source, placed: None, open: Some(open) };
     if publish(app, id, session) {
