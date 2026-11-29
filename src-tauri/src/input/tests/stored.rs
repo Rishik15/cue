@@ -72,7 +72,7 @@ fn key_names_match_the_old_variants() {
     }
 }
 
-/// The five default shortcuts as 0.3.5 wrote them load as valid rows, equal to the defaults, and write back to the same JSON.
+/// The five default shortcuts as 0.3.5 wrote them load as valid rows, equal to the defaults, and write back to the same JSON; a row added since (Settings) has no stored value and loads as its default.
 #[test]
 fn a_0_3_5_settings_file_loads_unchanged() {
     let fixture = [
@@ -88,7 +88,7 @@ fn a_0_3_5_settings_file_loads_unchanged() {
     }
     let f = Fake::with_store(&CATALOG, store);
     let view = f.input.catalog();
-    assert_eq!(view.shortcuts.len(), 5);
+    assert_eq!(view.shortcuts.len(), CATALOG.specs.len());
     assert!(view.shortcuts.iter().all(|s| s.error.is_none()), "no stored row may be refused");
     for ((id, value), spec) in fixture.iter().zip(CATALOG.specs) {
         assert_eq!(spec.id, *id);
