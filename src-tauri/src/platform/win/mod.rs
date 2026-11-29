@@ -56,6 +56,7 @@ pub use clipboard::unicode_text as clipboard_text;
 pub use clock::local_time;
 pub use context::focused_is_password;
 pub use disk::free_bytes;
+pub use elevation::target_blocks_input;
 pub use focus::{capture_target, focus_window, foreground_window, press_target, raise_and_confirm, raise_window, window_owner};
 pub use front_watch::{class_and_owner, in_front, roots, watch as watch_front, FrontWatch};
 pub use grab::{
@@ -64,7 +65,7 @@ pub use grab::{
 };
 pub use hardware::{summary as machine_summary, total_ram_mb, weak_machine};
 pub use input::{lift_blocked, os_modifiers, send_keys, send_menu_mask, start_input_pump, wake_input};
-pub use insert::{insert, replace, replace_rich};
+pub use insert::{insert, paste_over, replace, replace_rich};
 pub use mem::trim_working_set;
 pub use menu::menu_open_at_press;
 pub use monitor::work_area_of;
@@ -77,7 +78,7 @@ pub use process::{
 };
 pub use screen::pointer_box;
 pub use sound::play_wav;
-pub use text_read::{read, wake as wake_clipboard_waits, Grace};
+pub use text_read::{copy_over_read, read, wake as wake_clipboard_waits, Grace};
 pub use theme::system_uses_dark_theme;
 pub use topmost::{float_window, hide_window, place_window};
 pub use typing::{stop as stop_typing, watch as watch_typing};

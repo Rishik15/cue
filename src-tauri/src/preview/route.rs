@@ -1,19 +1,17 @@
 //! File: preview/route.rs
-//! Purpose: Where a chosen preview or strip result goes and what delivery does with it, with no app handle, so every route is tested without the OS: the grab palette copies, a saved Copy action or a changed action copies, everything else pastes; a strip Paste pastes only when its app came back at Paste and always ends once.
-//! Contents: NOT_BACK — the strip Paste's sentence when the app did not come back; Handed — a strip Paste being delivered; Action / Route / route — where a chosen result goes; Outlet — what delivery asks of the world; send — deliver along a route and end a strip Paste once; ended — the strip Paste's replace line and its end (window destroyed, session dropped).
+//! Purpose: Where a chosen preview or strip result goes and what delivery does with it, with no app handle, so every route is tested without the OS: the grab palette copies, a saved Copy action or a changed action copies, everything else pastes; a strip Paste replaces the selection (`replace`) and always ends once.
+//! Contents: Handed — a strip Paste being delivered; Action / Route / route — where a chosen result goes; Outlet — what delivery asks of the world; send — deliver along a route and end a strip Paste once; ended — the strip Paste's replace line and its end (window destroyed, session dropped).
 
 use std::time::Duration;
 
 use crate::rules::model::Output;
 use crate::text_log::{End, Reason, Replace};
 
-/// What a strip Paste shows when its app did not take the foreground back.
-const NOT_BACK: &str = "Cue could not return to the app, so the result was copied. Press Ctrl+V to paste.";
-
-/// A strip Paste on its way: its timer, how long the app took to be in front again (None when it did not come back), and its end, which holds the retired session and the hidden strip window until delivery ends and then drops and destroys them.
+/// A strip Paste on its way: its timer, how long the app took to be in front again (None when it did not come back), the text exactly as copied at the press (the re-read must find it again), and its end, which holds the retired session and the hidden strip window until delivery ends and then drops and destroys them.
 pub struct Handed {
     pub replace: Replace,
     pub handback: Option<Duration>,
+    pub raw: String,
     pub end: Box<dyn FnOnce() + Send>,
 }
 
@@ -38,7 +36,7 @@ pub(super) enum Route {
     Paste,
 }
 
-/// What delivery asks of the world: a copy with a note, a grab's copy, the preview's way back to the app, and the insert. Production uses `App`; tests record the calls.
+/// What delivery asks of the world: a copy with a note, a grab's copy, the preview's way back to the app, the insert, and a strip Paste's replace of the selection. Production uses `App`; tests record the calls.
 pub(super) trait Outlet {
     /// Copies the result and shows `note` (a dictated text that cannot be copied is kept in the recovery slot). Input: the note.
     fn copy(&self, note: &'static str);
@@ -48,6 +46,8 @@ pub(super) trait Outlet {
     fn come_back(&self) -> Result<(), &'static str>;
     /// Inserts the result into the app, which is in front. Return: how it ended, for the replace line.
     fn insert(&self) -> (End, Reason);
+    /// Replaces the selection with the result (`replace::replace`), the app back in front when `back`. Input: the press-time raw text and `back`. Return: how it ended, for the replace line.
+    fn replace(&self, raw: &str, back: bool) -> (End, Reason);
 }
 
 /// Where a chosen result goes: Grab Text's palette (`grab`) copies with the pill; a saved action that changed meanwhile, or whose output is Copy, copies with a note; everything else pastes. Input: whether it is the grab palette and the row's saved action. Return: the route.
@@ -63,7 +63,7 @@ pub(super) fn route(grab: bool, action: Action) -> Route {
     }
 }
 
-/// Delivers a result along `route` through `out` on the calling thread, then ends a strip Paste (`ended`) once, whatever the route. A paste of a strip Paste goes in only when its app took the foreground back at Paste (no wait for a window and no refocus) and is copied with `NOT_BACK` otherwise; a preview paste first comes back (`Outlet::come_back`). Input: the outlet, the route and the strip Paste.
+/// Delivers a result along `route` through `out` on the calling thread, then ends a strip Paste (`ended`) once, whatever the route. A paste of a strip Paste replaces the selection (`Outlet::replace`, which copies when its app did not take the foreground back at Paste; no wait for a window and no refocus); a preview paste first comes back (`Outlet::come_back`). Input: the outlet, the route and the strip Paste.
 pub(super) fn send(out: &impl Outlet, route: Route, strip: Option<Handed>) {
     let end = match route {
         Route::CopyNotice => {
@@ -74,12 +74,15 @@ pub(super) fn send(out: &impl Outlet, route: Route, strip: Option<Handed>) {
             out.copy(note);
             (End::NotDone, reason)
         }
-        Route::Paste => match strip.as_ref().map_or_else(|| out.come_back(), |s| s.handback.map(|_| ()).ok_or(NOT_BACK)) {
-            Err(note) => {
-                out.copy(note);
-                (End::NotDone, Reason::Focus)
-            }
-            Ok(()) => out.insert(),
+        Route::Paste => match &strip {
+            Some(s) => out.replace(&s.raw, s.handback.is_some()),
+            None => out.come_back().map_or_else(
+                |note| {
+                    out.copy(note);
+                    (End::NotDone, Reason::Focus)
+                },
+                |()| out.insert(),
+            ),
         },
     };
     ended(strip, end);

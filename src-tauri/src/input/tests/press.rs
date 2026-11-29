@@ -1,5 +1,5 @@
 //! File: input/tests/press.rs
-//! Purpose: The worker side of a press, as pure decisions on the board: a release latched before the wait, a release that wakes it, a reset that is never a release, the 5 s hold limit, a cancel that wakes it promptly with its reason, and the final modifier check for every modifier key.
+//! Purpose: The worker side of a press, as pure decisions on the board: a release latched before the wait, a release that wakes it, a reset that is never a release, the 5 s hold limit, a cancel that wakes it promptly with its reason, the final modifier check for every modifier key, and a click's press (no release) that still waits out a held modifier.
 //! Contents: board tests; `later` — does something on another thread after a pause.
 
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -163,4 +163,25 @@ fn only_the_lagging_modifier_is_forgiven() {
     assert!(board.keys_clear(&|| Mods::NONE, &|| Mods::NONE));
     let press = board.press(1, Instant::now() - HOLD_LIMIT + Duration::from_millis(40));
     assert_eq!(board.wait_keys_up(&press, &|| Mods::CTRL_R, &|| Mods::NONE, &none), Err(Stop::Held));
+}
+
+/// A click's press (`Press::now`: number 0, which no release names) never sees a release, but its modifier wait holds the re-read's copy keys while the user holds Shift through the Paste click, and lets them go at the all-up edge, long before the hold limit.
+#[test]
+fn a_click_press_waits_out_a_held_shift() {
+    let board = Arc::new(Board::default());
+    let click = board.press(0, Instant::now());
+    board.released(1, Instant::now());
+    assert_eq!(board.release_time(&click), None);
+    let shift = Arc::new(AtomicU8::new(1));
+    let (b, s) = (board.clone(), shift.clone());
+    let t = later(40, move || {
+        s.store(0, Ordering::SeqCst);
+        b.all_up(Mods::SHIFT_L);
+    });
+    let os = move || if shift.load(Ordering::SeqCst) == 1 { Mods::SHIFT_L } else { Mods::NONE };
+    let start = Instant::now();
+    assert_eq!(board.wait_keys_up(&click, &os, &|| Mods::NONE, &none), Ok(()));
+    assert!(start.elapsed() >= Duration::from_millis(35), "the copy keys waited for Shift");
+    assert!(start.elapsed() < Duration::from_secs(1));
+    t.join().unwrap();
 }

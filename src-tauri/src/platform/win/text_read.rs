@@ -1,15 +1,15 @@
 //! File: win/text_read.rs
 //! Purpose: The Windows desk of the one selection read (`platform::text_read`): the release and modifier waits of the press board, the elevation and password checks, the clipboard gate, Notepad's menu, the borrow and change listener, the copy keys (Ctrl+Shift+C in a terminal), the update wait on the clipboard owner window, the origin proofs and the conditional restore. Writes the read's `text: read` line and the harness lines `selection: copied in`, `selection: no clipboard update`, `not provably` and `selection: the focus`.
-//! Contents: read — the read, returning its result and its `Grace`; Grace — the wait for a late copy, run when dropped; wake — a cancel wakes the gate waiters and a grace; WinDesk — the desk; end_grace — a new read ends a grace still running and waits for it (`BARRIER`); wait_on — the update wait, queued updates first; is_terminal / copy_keys — the copy chord for a window.
+//! Contents: read — the read (after a press, or after a click with no release wait), returning its result and its `Grace`; Grace — the wait for a late copy, run when dropped; wake — a cancel wakes the gate waiters and a grace; WinDesk — the desk; end_grace — a new read ends a grace still running and waits for it (`BARRIER`); wait_on — the update wait, queued updates first; copy_keys — the copy chord for a window; baseline / copy_over_read — the clipboard the last read's restore left, and copy a result only over it.
 
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, VK_C, VK_CONTROL};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_NULL};
 
-use super::borrow::{Borrow, Ours};
+use super::borrow::{Borrow, Ours, Restored};
 use super::clipboard::{look_within, sequence, HTML_BYTES, TEXT_BYTES};
 use super::clipboard_tx::origin::{accepted, descends_from, Signs};
 use super::clipboard_tx::owner::Listening;
@@ -25,14 +25,36 @@ use crate::platform::{Read, Refusal, Target, Trigger};
 static BARRIER: Barrier = Barrier::new();
 /// The clipboard owner window of the grace that is running, 0 for none, so a cancel or a new read can wake its wait.
 static GRACE_WINDOW: AtomicIsize = AtomicIsize::new(0);
+/// The clipboard sequence the last read's restore left when it put the user's clipboard back (`Ended::left`: Cue's own value), `NO_READ` before any: a result may be copied over it (`copy_over_read`, `paste_over`'s rescue), never over a newer or foreign copy. A read that restored nothing (no copy, an unproved one, a newer copy kept) leaves it as it was.
+static LEFT: AtomicU64 = AtomicU64::new(NO_READ);
+/// `LEFT` before any read restored the clipboard (no clipboard sequence is this large).
+const NO_READ: u64 = u64::MAX;
 
 /// Reads the selection of `target` once the shortcut's keys are up (`platform::text_read::read` gives the order and the rules). Logs its `text: read` line, at once or, after "nothing", when the grace ends. Input: the window-level target taken at the press (with `menu_open` set), what started the read and the cancel (atomics only). Return: the result and its `Grace`, which the caller drops once it has shown the result: dropping it waits up to 1 s more for a late copy and puts the user's clipboard back over it. After "nothing" the barrier is already held when this returns, so a flow the caller admits next waits in its own read until the grace is over; never start another read on this thread before dropping the grace.
 pub fn read<'a>(target: &'a Target, trigger: Trigger, cancel: &'a dyn Fn() -> Option<Stop>) -> (Read, Grace<'a>) {
     let id = end_grace();
-    let Trigger::Press(press) = trigger;
-    let mut desk =
-        WinDesk { target, press, cancel, id, listening: None, borrow: None, owner: None, tx: None, before: 0, looked: 0, sent: false };
+    let (press, wait) = match trigger {
+        Trigger::Press(press) => (press, true),
+        Trigger::AlreadyReleased => (Press::now(), false),
+    };
+    let mut desk = WinDesk {
+        target,
+        press,
+        wait,
+        cancel,
+        id,
+        listening: None,
+        borrow: None,
+        owner: None,
+        tx: None,
+        before: 0,
+        looked: 0,
+        sent: false,
+    };
     let mut ended = core::read(&mut desk, target, press.at, &BARRIER);
+    if let Some(left) = ended.left {
+        LEFT.store(u64::from(left), Ordering::SeqCst);
+    }
     let read = std::mem::replace(&mut ended.read, Read::Nothing);
     let total = ended.at.saturating_duration_since(press.at);
     if !ended.waits_for_late() {
@@ -83,6 +105,8 @@ fn end_grace() -> u64 {
 struct WinDesk<'a> {
     target: &'a Target,
     press: Press,
+    /// Whether to wait for the press's release (false for a click: its keys are already up).
+    wait: bool,
     cancel: &'a dyn Fn() -> Option<Stop>,
     id: u64,
     listening: Option<Listening>,
@@ -123,6 +147,9 @@ impl Desk for WinDesk<'_> {
     }
 
     fn released(&mut self) -> Result<Option<Instant>, Stop> {
+        if !self.wait {
+            return Ok(None);
+        }
         self.press.released(self.cancel).map(Some)
     }
 
@@ -194,7 +221,7 @@ impl Desk for WinDesk<'_> {
     fn send(&mut self) -> Result<(), String> {
         clipboard_tx::read_began(self.id, self.before);
         self.sent = true;
-        send(&copy_keys(&self.target.class, &self.target.exe))
+        send(&copy_keys(self.target))
     }
 
     fn wait(&mut self, until: Instant, grace: bool) -> Waited {
@@ -237,11 +264,16 @@ impl Desk for WinDesk<'_> {
         Ok(Clip { proved, text: looked.text, html: looked.html, too_large: looked.too_large })
     }
 
-    fn restore(&mut self) {
-        let (Some(borrow), Ok(owner)) = (self.borrow.take(), self.owner()) else { return };
-        if let Err(why) = borrow.finish(Ours::Sequence(self.looked), owner, None) {
-            crate::log::note(&format!("selection: could not put the clipboard back: {why}"));
-            crate::platform::report("Cue could not put your previous clipboard back after reading the selection.");
+    fn restore(&mut self) -> Option<u32> {
+        let (Some(borrow), Ok(owner)) = (self.borrow.take(), self.owner()) else { return None };
+        match borrow.finish(Ours::Sequence(self.looked), owner, None) {
+            Ok(Restored::Back(left)) => Some(left),
+            Ok(Restored::NewerCopy) => None,
+            Err(why) => {
+                crate::log::note(&format!("selection: could not put the clipboard back: {why}"));
+                crate::platform::report("Cue could not put your previous clipboard back after reading the selection.");
+                None
+            }
         }
     }
 
@@ -262,39 +294,29 @@ fn wait_on(owner: &Owner, until: Instant, over: &dyn Fn() -> bool) -> Waited {
     }
 }
 
-/// Whether the window is a terminal. Input: the window class and the program name (lower case, no `.exe`). Return: whether it is a terminal.
-fn is_terminal(class: &str, exe: &str) -> bool {
-    const CLASSES: [&str; 4] = ["CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass", "mintty", "VirtualConsoleClass"];
-    const EXES: [&str; 14] = [
-        "windowsterminal",
-        "windowsterminalpreview",
-        "wt",
-        "cmd",
-        "conhost",
-        "openconsole",
-        "powershell",
-        "pwsh",
-        "wezterm-gui",
-        "alacritty",
-        "mintty",
-        "kitty",
-        "putty",
-        "ghostty",
-    ];
-    CLASSES.contains(&class) || EXES.contains(&exe)
-}
-
-/// The keys that copy the selection: Ctrl+C everywhere, but Ctrl+Shift+C in a terminal, where Ctrl+C interrupts the running program when nothing is selected and Ctrl+Shift+C copies the selection and does nothing otherwise. Input: the window class and the program name. Return: the key events.
-fn copy_keys(class: &str, exe: &str) -> Vec<INPUT> {
-    if is_terminal(class, exe) {
+/// The keys that copy the selection: Ctrl+C everywhere, but Ctrl+Shift+C in a terminal (`Target::is_terminal`), where Ctrl+C interrupts the running program when nothing is selected and Ctrl+Shift+C copies the selection and does nothing otherwise. Input: the target. Return: the key events.
+fn copy_keys(target: &Target) -> Vec<INPUT> {
+    if target.is_terminal() {
         return ctrl_shift_chord(VK_C).to_vec();
     }
     key_chord(VK_CONTROL, VK_C).to_vec()
 }
 
+/// The clipboard sequence the last read's restore left (`LEFT`), None before any. Return: the baseline a result may be copied over.
+pub(super) fn baseline() -> Option<u32> {
+    u32::try_from(LEFT.load(Ordering::SeqCst)).ok()
+}
+
+/// Puts `text` on the clipboard as a Cue-marked entry (history and Notes skip it), under the clipboard gate, only while the clipboard is still at the sequence the last read's restore left (`baseline`): a copy the user or another app made since is never overwritten. Input: the text. Return: Ok(true) written, Ok(false) a newer copy is there (or no read restored the clipboard yet), Err when the gate or the clipboard stayed busy.
+pub fn copy_over_read(text: &str) -> Result<bool, String> {
+    let Some(left) = baseline() else { return Ok(false) };
+    clipboard_tx::enter()?.copy_text_unless_newer(text, Some(left))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{copy_keys, is_terminal, wait_on, Owner, Waited};
+    use super::{copy_keys, wait_on, Owner, Waited};
+    use crate::platform::Target;
     use std::time::{Duration, Instant};
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLIPBOARDUPDATE};
@@ -313,17 +335,12 @@ mod tests {
         assert!(start.elapsed() >= Duration::from_millis(30));
     }
 
-    /// Terminals are told by window class or program and copy with Ctrl+Shift+C (one more key pair than Ctrl+C); editors, browsers and chat apps copy with Ctrl+C.
+    /// A terminal copies with Ctrl+Shift+C (one more key pair than Ctrl+C); an editor copies with Ctrl+C.
     #[test]
     fn terminals_copy_with_ctrl_shift_c() {
-        assert!(is_terminal("CASCADIA_HOSTING_WINDOW_CLASS", "windowsterminal"));
-        assert!(is_terminal("ConsoleWindowClass", "cmd"));
-        assert!(is_terminal("Window Class", "alacritty"));
-        assert!(is_terminal("mintty", "bash"));
-        assert!(!is_terminal("Chrome_WidgetWin_1", "code"));
-        assert!(!is_terminal("Chrome_WidgetWin_1", "chrome"));
-        assert!(!is_terminal("Notepad", "notepad"));
-        assert_eq!(copy_keys("CASCADIA_HOSTING_WINDOW_CLASS", "windowsterminal").len(), 6);
-        assert_eq!(copy_keys("Notepad", "notepad").len(), 4);
+        let term = Target { class: "CASCADIA_HOSTING_WINDOW_CLASS".into(), exe: "windowsterminal".into(), ..Target::default() };
+        let notepad = Target { class: "Notepad".into(), exe: "notepad".into(), ..Target::default() };
+        assert_eq!(copy_keys(&term).len(), 6);
+        assert_eq!(copy_keys(&notepad).len(), 4);
     }
 }

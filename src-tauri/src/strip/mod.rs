@@ -70,11 +70,11 @@ pub fn is_open(app: &AppHandle) -> bool {
     window::exists(app)
 }
 
-/// The copied selection is ready: picks the chips, stores the session and sends it to the page once the page is ready. A window closed meanwhile (the watchdog, a click away) gets nothing and keeps no text. Input: the app, the rows (never empty), the text and its program, the field token, the pointer's box (None when unknown: the card is centred) and its monitor's work area and scale (`placement::at_pointer`), and when the shortcut was pressed.
+/// The copied selection is ready: picks the chips, stores the session and sends it to the page once the page is ready. A window closed meanwhile (the watchdog, a click away) gets nothing and keeps no text. Input: the app, the rows (never empty), the cleaned text, the raw text as copied and its program, the field token, the pointer's box (None when unknown: the card is centred) and its monitor's work area and scale (`placement::at_pointer`), and when the shortcut was pressed.
 pub fn open(
     app: &AppHandle,
     items: Vec<Item>,
-    (text, program): (String, String),
+    (text, raw, program): (String, String, String),
     target: Target,
     (pointer, work, scale): (Option<Rect>, Rect, f32),
     pressed: Instant,
@@ -93,6 +93,7 @@ pub fn open(
         items,
         chips,
         text,
+        raw,
         program,
         target,
         work,
@@ -208,8 +209,8 @@ fn paste(app: &AppHandle, parcel: Parcel, asked: Instant) {
     }
 }
 
-/// Hands the app the foreground and confirms it (only when `back`), hides the strip without activating anything, then delivers; the `handback` time runs from the command. Input: the app, the Paste, when the command came and whether to hand back.
-fn hand_over(app: &AppHandle, (retired, window, text): Parcel, asked: Instant, back: bool) {
+/// Hands the app the foreground and confirms it (only when `back`), hides the strip without activating anything, then delivers with the press-time raw text for the re-read (`preview::Handed`); the `handback` time runs from the command. Input: the app, the Paste, when the command came and whether to hand back.
+fn hand_over(app: &AppHandle, (mut retired, window, text): Parcel, asked: Instant, back: bool) {
     let replace = Replace::new(&retired.session.program, asked);
     let strip = window.as_ref().and_then(window_guard::handle).unwrap_or(0);
     let handback = (back && hand_back(strip, &retired.session.target)).then(|| replace.since());
@@ -217,7 +218,9 @@ fn hand_over(app: &AppHandle, (retired, window, text): Parcel, asked: Instant, b
         platform::hide_window(strip);
     }
     let (program, target, row) = (retired.session.program.clone(), retired.session.target.clone(), retired.row.clone());
-    preview::deliver(app, &row, &program, target, text, Handed { replace, handback, end: Box::new(move || retired.end(window)) });
+    let raw = std::mem::take(&mut retired.session.raw);
+    let end = Box::new(move || retired.end(window));
+    preview::deliver(app, &row, &program, target, text, Handed { replace, handback, raw, end });
 }
 
 /// A strip that goes while it is in front leaves Windows to pick the next window, and over Edge it picked another of Edge's top-level windows, so the app never came back. While the strip is in front Cue owns the foreground, so handing it to the app first is honoured. The test is on the strip's own handle, never the label again, so an older strip cannot raise its app over a newer strip; the app is raised only while its handle still names the same process and thread (`state::hands_back`). Asked once, then confirmed by the foreground-change event within `HAND_BACK_WAIT` (`platform::raise_and_confirm`). Input: the strip's handle (0 when unknown) and the app window kept at the press. Return: whether the app is in front now.

@@ -1,6 +1,6 @@
 //! File: input/press.rs
 //! Purpose: The end of a shortcut press as a feature's worker sees it: the reducer marks, at the hook edge, when the last key of a press's chord went up (latched per press, so a worker that starts waiting later sees it at once), when every modifier is up, and when the key state was reset. A worker waits on that board, woken by those edges, by a cancel and by the 5 s hold limit; nothing polls and nothing runs at idle.
-//! Contents: HOLD_LIMIT; Press — one shortcut press (number, moment, reset count); Stop — why a wait ended without the release; Board — the marks and the condition variable, written by the reducer and waited on by workers (`down_now` decides which modifiers count as down); Press::released / keys_up / keys_clear / stopped / release_time — the waits and checks a feature uses (through the installed `Shared`); wake_waiters — a cancel wakes every wait.
+//! Contents: HOLD_LIMIT; Press — one shortcut press (number, moment, reset count); Stop — why a wait ended without the release; Board — the marks and the condition variable, written by the reducer and waited on by workers (`down_now` decides which modifiers count as down); Press::now — a press for a click; Press::released / keys_up / keys_clear / stopped / release_time — the waits and checks a feature uses (through the installed `Shared`); wake_waiters — a cancel wakes every wait.
 
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, OnceLock};
@@ -170,6 +170,12 @@ impl Board {
 }
 
 impl Press {
+    /// A press for work started by a click, not a shortcut (the strip's Paste re-read): number 0, which no release ever names (press numbers start at 1), taken now on the installed board, so its modifier wait, its stop on a reset and its 5 s limit work as a press's. Return: the press.
+    pub fn now() -> Press {
+        let at = Instant::now();
+        global().map_or(Press { id: 0, at, resets: 0 }, |s| s.board.press(0, at))
+    }
+
     /// Waits for this press's release on the installed board. Input: the cancel question (atomics only). Return: the release moment or why it stopped; `Reset` when input never started.
     pub fn released(&self, cancel: &dyn Fn() -> Option<Stop>) -> Result<Instant, Stop> {
         global().map_or(Err(Stop::Reset), |s| s.board.wait_release(self, cancel))

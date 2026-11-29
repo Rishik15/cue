@@ -46,8 +46,8 @@ pub(crate) trait Desk {
     fn wait(&mut self, until: Instant, grace: bool) -> Waited;
     /// Reads the clipboard after the update, with whether every sign proves it the target's copy (the foreground sign is `in_place`; `late` for a copy that came in the grace). Err with why it could not be read.
     fn clip(&mut self, late: bool) -> Result<Clip, String>;
-    /// Puts the user's clipboard back over the copy just read, unless something newer came.
-    fn restore(&mut self);
+    /// Puts the user's clipboard back over the copy just read, unless something newer came. Return: the clipboard sequence it left when it put the clipboard back, None when it kept a newer copy or failed.
+    fn restore(&mut self) -> Option<u32>;
     /// Frees the clipboard gate (the borrow and the listener stay).
     fn free(&mut self);
 }
@@ -79,6 +79,8 @@ pub(crate) struct Ended<'b> {
     pub read: Read,
     pub trace: ReadTrace,
     pub at: Instant,
+    /// The clipboard sequence this read's restore left when it put the user's clipboard back: Cue's own value, the only one a result may later be copied over. None when nothing was restored (no copy, an unproved one, a newer copy kept, a failed restore).
+    pub left: Option<u32>,
     pending: Option<(Instant, Hold<'b>)>,
 }
 
@@ -151,39 +153,39 @@ fn copy<'b>(desk: &mut impl Desk, target: &Target, barrier: &'b Barrier) -> Ende
             Some(stop) => (Read::Cancelled(stop), outcome_of_stop(stop), None),
             None => (Read::Nothing, ReadOutcome::Timeout, Some((sent, barrier.hold()))),
         };
-        return Ended { read, trace: ReadTrace::ended(outcome), at, pending };
+        return Ended { read, trace: ReadTrace::ended(outcome), at, left: None, pending };
     };
-    let (read, outcome) = match desk.clip(false) {
+    let (read, outcome, left) = match desk.clip(false) {
         Ok(clip) => judge(desk, clip, target),
-        Err(why) => (Read::Refused(Refusal::Failed(why)), ReadOutcome::Error),
+        Err(why) => (Read::Refused(Refusal::Failed(why)), ReadOutcome::Error, None),
     };
     let (read, outcome) = desk.stopped().map_or((read, outcome), |stop| (Read::Cancelled(stop), outcome_of_stop(stop)));
-    Ended { read, trace: ReadTrace { copy: Some(at - sent), ..ReadTrace::ended(outcome) }, at: desk.now(), pending: None }
+    Ended { read, trace: ReadTrace { copy: Some(at - sent), ..ReadTrace::ended(outcome) }, at: desk.now(), left, pending: None }
 }
 
-/// What a copy that came means, restoring the user's clipboard over it only when it is proved the target's. Input: the desk, the copy and the target. Return: the result and its outcome.
-fn judge(desk: &mut impl Desk, clip: Clip, target: &Target) -> (Read, ReadOutcome) {
+/// What a copy that came means, restoring the user's clipboard over it only when it is proved the target's. Input: the desk, the copy and the target. Return: the result, its outcome and the sequence the restore left (`Ended::left`).
+fn judge(desk: &mut impl Desk, clip: Clip, target: &Target) -> (Read, ReadOutcome, Option<u32>) {
     if !clip.proved {
-        return (Read::Refused(Refusal::Unproved), ReadOutcome::Unproved);
+        return (Read::Refused(Refusal::Unproved), ReadOutcome::Unproved, None);
     }
-    desk.restore();
+    let left = desk.restore();
     if clip.too_large {
-        return (Read::Refused(Refusal::TooLong), ReadOutcome::TooLong);
+        return (Read::Refused(Refusal::TooLong), ReadOutcome::TooLong, left);
     }
     match clip.text.filter(|t| !t.is_empty()) {
-        Some(text) => (Read::Text { text, html: clip.html, target: target.clone() }, ReadOutcome::Text),
-        None => (Read::Nothing, ReadOutcome::Blank),
+        Some(text) => (Read::Text { text, html: clip.html, target: target.clone() }, ReadOutcome::Text, left),
+        None => (Read::Nothing, ReadOutcome::Blank, left),
     }
 }
 
-/// After a read that found nothing because no update came in time: waits up to `GRACE` past the deadline for a late update, which is put back (gate taken again, only when proved, unless something newer came); a stop or a new read ends the wait, after restoring an update that had already come. Then the desk is dropped (its listener, borrow and owner window go) and only then the barrier is let go, so a new read never overlaps any of it. Any other read only drops its desk. Input: the desk (consumed) and the read. Return: its trace with the late time (from the copy keys).
+/// After a read that found nothing because no update came in time: waits up to `GRACE` past the deadline for a late update, which is put back (gate taken again, only when proved, unless something newer came); a stop or a new read ends the wait, after restoring an update that had already come. Then the desk is dropped (its listener, borrow and owner window go) and only then the barrier is let go, so a new read never overlaps any of it. Any other read only drops its desk. A late restore leaves no baseline (`Ended::left` stays None), so a later fallback keeps its result rather than overwrite. Input: the desk (consumed) and the read. Return: its trace with the late time (from the copy keys).
 pub(crate) fn grace<D: Desk>(mut desk: D, ended: Ended) -> ReadTrace {
     let mut trace = ended.trace;
     let Some((sent, hold)) = ended.pending else { return trace };
     if let Waited::Update(at) = desk.wait(sent + READ_DEADLINE + GRACE, true) {
         trace.late = Some(at - sent);
         if desk.admit(false).is_ok() && desk.clip(true).is_ok_and(|clip| clip.proved) {
-            desk.restore();
+            let _ = desk.restore();
         }
     }
     drop(desk);
@@ -254,7 +256,7 @@ impl Drop for Hold<'_> {
 
 /// A result decided now, with no copy time. Input: the desk, the result and its outcome. Return: the ended read.
 fn end<'b>(desk: &impl Desk, read: Read, outcome: ReadOutcome) -> Ended<'b> {
-    Ended { read, trace: ReadTrace::ended(outcome), at: desk.now(), pending: None }
+    Ended { read, trace: ReadTrace::ended(outcome), at: desk.now(), left: None, pending: None }
 }
 
 /// The outcome word of a refusal before the copy keys. Input: the refusal. Return: the outcome.

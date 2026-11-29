@@ -1,6 +1,6 @@
 //! File: delivery.rs
 //! Purpose: The platform-neutral vocabulary of text delivery, shared by the Windows backend and the stub so both have one surface: where the text is going (Target), how it is delivered, what follows it, and an honest receipt of what happened.
-//! Contents: ReadOutcome / ReadTrace — which branch of the read decided it, how long the copy took, how long the keys were held and when a late copy came, for the per-press log line (never the text); Trigger / Read / Refusal — what starts a `read`, what it found and why it found nothing (with the sentence the user sees, `Refusal::sentence`); Target — an opaque token for the window and field the text is for, with `NONE` and `same_as` (window, process and thread equal and, when the token carries a UIA runtime id, the same field: that id, or the same control type and automation id after an app rebuilt the element; a press-time placeholder token of a window with unstable ids, `has_unstable_field_ids`, compares the window level only); InsertOptions — how one delivery goes; Submit — the key pressed after the text; Receipt / Placement / Caret / ClipboardEnd — what happened, one fact each; InsertError — the receipt as the pill and status line need it.
+//! Contents: ReadOutcome / ReadTrace — which branch of the read decided it, how long the copy took, how long the keys were held and when a late copy came, for the per-press log line (never the text); Trigger / Read / Refusal — what starts a `read` (a press, or a click whose keys are already up), what it found and why it found nothing (with the sentence the user sees, `Refusal::sentence`); Target — an opaque token for the window and field the text is for, with `NONE`, `is_terminal` and `same_as` (window, process and thread equal and, when the token carries a UIA runtime id, the same field: that id, or the same control type and automation id after an app rebuilt the element; a press-time placeholder token of a window with unstable ids, `has_unstable_field_ids`, compares the window level only); InsertOptions — how one delivery goes; Submit — the key pressed after the text; Receipt / Placement / Caret / ClipboardEnd — what happened, one fact each (with the sequence a rescue may overwrite, `Receipt::rescue_baseline`); InsertError — the receipt as the pill and status line need it.
 //! A sent key is not a placed text: `Placement::Sent` means the input was injected, never that the app accepted it (only a UIA read-back could say so, and none is done), so nothing here is called confirmed.
 
 use std::fmt;
@@ -64,6 +64,28 @@ impl Target {
     /// Whether the window's UI Automation runtime ids and keys cannot name a field: a Chromium host (`Chrome_WidgetWin_*`: Chrome, Edge, Electron apps) and a Cue webview (`Tauri Window`) hand out placeholder ids until their accessibility tree is built, which the first UI Automation read triggers, so the same field has other ids a moment later. Only the window level (window, process, thread) can be compared there, and the freshly observed selection text is what ties a read to the field. Delivery decides this here, nowhere else. It matters only for a token that names no field yet (empty key: the press-time placeholder); a token bound later, with a key, is checked normally so a changed field or tab is refused. Firefox is not included: it is untested.
     pub fn has_unstable_field_ids(&self) -> bool {
         self.class == "Tauri Window" || self.class.starts_with("Chrome_WidgetWin_")
+    }
+
+    /// Whether the window is a terminal, by window class or program (lower case, no `.exe`): it copies with Ctrl+Shift+C, and a replace there is copied, never pasted. Return: the answer.
+    pub fn is_terminal(&self) -> bool {
+        const CLASSES: [&str; 4] = ["CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass", "mintty", "VirtualConsoleClass"];
+        const EXES: [&str; 14] = [
+            "windowsterminal",
+            "windowsterminalpreview",
+            "wt",
+            "cmd",
+            "conhost",
+            "openconsole",
+            "powershell",
+            "pwsh",
+            "wezterm-gui",
+            "alacritty",
+            "mintty",
+            "kitty",
+            "putty",
+            "ghostty",
+        ];
+        CLASSES.contains(&self.class.as_str()) || EXES.contains(&self.exe.as_str())
     }
 
     /// Whether the focused element of `now` is this token's field: the same runtime id, or, when an app rebuilt the element, the same non-empty key (control type and automation id). A token without a runtime id names no field, and neither does a placeholder one: an empty key in a window with unstable ids (`has_unstable_field_ids`).
@@ -235,6 +257,11 @@ impl Receipt {
             submit: None,
             keep_copy_failed: false,
         }
+    }
+
+    /// The clipboard sequence a rescue copy may overwrite: Cue's own publication when this delivery wrote one, else the caller's baseline (`start`: the sequence at the start of the delivery, or for a strip Paste the one its re-read's restore left); None overwrites nothing. Input: the baseline. Return: the sequence.
+    pub fn rescue_baseline(&self, start: Option<u32>) -> Option<u32> {
+        self.clipboard_seq.or(start)
     }
 
     /// The receipt as the error the pill and status line report; None when everything asked for happened, and for a delivery its caller cancelled that left the old clipboard as it was (the caller decided; only a lost clipboard is worth telling).
@@ -426,10 +453,11 @@ impl ReadTrace {
     }
 }
 
-/// What starts a `read`: a shortcut press, whose release is waited for. shortcut: the read after a click (`AlreadyReleased`: no release wait, the modifier wait and stop still apply; `text_read::Desk::released` answers None for it) is added with its first caller in ticket 07.
+/// What starts a `read`: a shortcut press, whose release is waited for, or a click (the strip's Paste re-read), whose keys are already up: no release wait, but a held modifier is still waited out under the 5 s limit and a reset still stops it.
 #[derive(Clone, Copy, Debug)]
 pub enum Trigger {
     Press(crate::input::Press),
+    AlreadyReleased,
 }
 
 /// What one `read` of the selection found. `Text` is the raw copied text: the caller sanitizes it.

@@ -1,6 +1,6 @@
 //! File: selection.rs
 //! Purpose: The selection shortcut: copy the selected text and open the Transform Text strip at the mouse pointer (`strip`), a few chips and a command list of every action that changes it; what the user pastes goes back into the field.
-//! Contents: on_press — shortcut pressed: take the window-level target at once (`platform::press_target`), run the flow on its own thread (one at a time; a press while the strip is up closes it, a press while a flow runs cancels it), logging the press and why one is ignored; gate — what a press does; cancel / stop_flow / stopped — Escape or a second press drops a flow still running, with its reason, and wakes its waits; flow — the thread: the flow under `BUSY`, then the read's grace after it; run — build the strip window, read the selection (`platform::read`), build the rows, open the strip (cancellation is checked after the read and right before the strip opens); notice — log and show a pill line; selected — what a read means: the text, or the sentence saying why there is none.
+//! Contents: on_press — shortcut pressed: take the window-level target at once (`platform::press_target`), run the flow on its own thread (one at a time; a press while the strip is up closes it, a press while a flow runs cancels it), logging the press and why one is ignored; gate — what a press does; cancel / stop_flow / stopped — Escape or a second press drops a flow still running, with its reason, and wakes its waits; flow — the thread: the flow under `BUSY`, then the read's grace after it; run — build the strip window, read the selection (`platform::read`), build the rows, open the strip (cancellation is checked after the read and right before the strip opens); notice — log and show a pill line; selected — what a read means: the cleaned and the raw text, or the sentence saying why there is none.
 //! Escape and a second press bump `CURRENT` (`WHY` says which), so a cancelled flow opens nothing; `BUSY` stays held until the cancelled flow has cleaned up.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
@@ -144,7 +144,7 @@ fn run<'a>(app: &AppHandle, id: u64, token: &'a Target, press: Press, cancel: &'
     }
     let cancelled = || CURRENT.load(Ordering::Acquire) != id;
     let (found, grace) = platform::read(token, platform::Trigger::Press(press), cancel);
-    let Some((text, html)) = selected(app, found).filter(|_| !cancelled()) else {
+    let Some((text, raw, html)) = selected(app, found).filter(|_| !cancelled()) else {
         strip::dismiss(app);
         return Some(grace);
     };
@@ -164,17 +164,17 @@ fn run<'a>(app: &AppHandle, id: u64, token: &'a Target, press: Press, cancel: &'
         strip::dismiss(app);
         return Some(grace);
     }
-    strip::open(app, items, (text, program), token.clone(), place, press.at);
+    strip::open(app, items, (text, raw, program), token.clone(), place, press.at);
     Some(grace)
 }
 
-/// What a read means for Transform Text: the cleaned text (for the palette) and the HTML, or None after showing why there is none. A password field and a focus that moved show nothing (both are logged), a cancel shows nothing unless the keys were held past the limit. Input: the app and the read. Return: the texts.
-fn selected(app: &AppHandle, found: Read) -> Option<(String, Option<String>)> {
+/// What a read means for Transform Text: the cleaned text (for the palette), the raw text exactly as copied (for the Paste re-read's comparison) and the HTML, or None after showing why there is none. A password field and a focus that moved show nothing (both are logged), a cancel shows nothing unless the keys were held past the limit. Input: the app and the read. Return: the texts.
+fn selected(app: &AppHandle, found: Read) -> Option<(String, String, Option<String>)> {
     match found {
         Read::Text { text, .. } if text.chars().count() > MAX_SELECTION_CHARS => notice("Selection is too long"),
         Read::Text { text, html, .. } => match crate::sanitize::clean_selection(&text) {
             clean if clean.is_empty() => notice("Nothing selected"),
-            clean => return Some((clean, html)),
+            clean => return Some((clean, text, html)),
         },
         Read::Nothing => notice("Nothing selected"),
         Read::Refused(Refusal::Password) => crate::log::note("selection: stopped: a password field, nothing was read"),

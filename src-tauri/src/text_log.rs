@@ -52,6 +52,14 @@ pub enum Reason {
     Field,
     /// The app runs as administrator.
     Elevated,
+    /// The app is a terminal: the result is copied, never pasted.
+    Terminal,
+    /// The re-read did not find the press-time text in the press-time control.
+    SelectionChanged,
+    /// The app never read the paste: the result is left on the clipboard, never retried.
+    Unread,
+    /// The result could not be pasted or copied: it is in the recovery slot.
+    CopyFailed,
     /// The saved action's output is Copy.
     CopyOutput,
     /// The saved actions changed while the strip was open.
@@ -72,6 +80,10 @@ pub fn replace_line(sent: End, reason: Reason, handback: Option<Duration>, total
         Reason::Focus => "focus",
         Reason::Field => "field",
         Reason::Elevated => "elevated",
+        Reason::Terminal => "terminal",
+        Reason::SelectionChanged => "selection-changed",
+        Reason::Unread => "unread",
+        Reason::CopyFailed => "copy-failed",
         Reason::CopyOutput => "copy-output",
         Reason::ActionsChanged => "actions-changed",
         Reason::Failed => "failed",

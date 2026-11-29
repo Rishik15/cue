@@ -206,7 +206,7 @@ fn restore_clipboard(receipt: &mut Receipt, borrow: Option<Borrow>, owner: &Owne
 /// Puts the old clipboard back while it still holds Cue's offer (a newer copy is kept). Input: the borrow, the owner window and the text to leave when the restore never completes (none for a cancelled delivery). Returns what became of the clipboard.
 fn give_back(borrow: Borrow, owner: &Owner, payload: Option<&[u8]>) -> ClipboardEnd {
     match borrow.finish(Ours::Owner(owner.hwnd()), owner, payload) {
-        Ok(super::borrow::Restored::Back) => ClipboardEnd::Restored,
+        Ok(super::borrow::Restored::Back(_)) => ClipboardEnd::Restored,
         Ok(super::borrow::Restored::NewerCopy) => ClipboardEnd::Kept,
         Err(why) => ClipboardEnd::LeftBehind(why),
     }

@@ -1,5 +1,5 @@
 //! File: recovery.rs
-//! Purpose: The one place a dictated text waits when it could not be inserted and could not be copied either, so a failed copy never drops what the user said. It holds the last such text for this session until that text is copied; an unrelated later success never removes it, and replacing an unrecovered text is reported, never silent.
+//! Purpose: The one place a dictated text (or a strip result) waits when it could not be inserted and could not be copied either, so a failed copy never drops what the user said or chose. It holds the last such text for this session until that text is copied; an unrelated later success never removes it, and replacing an unrecovered text is reported, never silent.
 //! Contents: report_failure — the message for a delivery that did not end well, keeping the text when it went nowhere; hold_note — keep a text and say when it replaced another; hold — keep a text (returns whether it replaced an unrecovered one); copied — that text was copied, so it is no longer needed.
 //! shortcut: nothing offers the held text to the user yet (a tray "Copy last dictation" item belongs to the tray layer), add a reader here and call it from there.
 
@@ -27,7 +27,7 @@ pub fn hold(text: &str) -> bool {
 /// Keeps `text` for the session and returns the sentence to add to the user's message when that pushed out an earlier unrecovered text (empty otherwise): a replacement is never silent.
 pub fn hold_note(text: &str) -> &'static str {
     if hold(text) {
-        " An earlier dictated text that was not copied has been replaced."
+        " An earlier text that was not copied has been replaced."
     } else {
         ""
     }
@@ -72,7 +72,7 @@ mod tests {
         assert_eq!(slot().as_deref(), Some("first"), "an unrelated success leaves the older text");
         assert!(hold("second"));
         assert!(!copied("first"), "a stale copy of the replaced text cannot clear the replacement");
-        assert_eq!(hold_note("third"), " An earlier dictated text that was not copied has been replaced.");
+        assert_eq!(hold_note("third"), " An earlier text that was not copied has been replaced.");
         assert_eq!(hold_note("third"), "");
         assert!(copied("third"));
         assert!(slot().is_none());

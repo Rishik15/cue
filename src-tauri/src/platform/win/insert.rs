@@ -1,6 +1,6 @@
 //! File: insert.rs
 //! Purpose: Insert text into the focused app without taking focus (Windows), as one target-checked delivery under the clipboard coordinator that returns an honest receipt.
-//! Contents: insert / replace_rich / replace — deliver text: short single-line text (up to 100 UTF-16 units, espanso's limit) is typed as Unicode key events in one `SendInput` batch with the erase and the caret move, anything else is pasted through `paste` (also when the focused app's IME is open in a native mode or does not answer, and on a weak, virtual or remote machine where a typed burst may be dropped or repeated — `fragile_env`, decided by `platform::typing_policy`).
+//! Contents: insert / replace_rich / replace / paste_over — deliver text (paste_over always pastes, rescues only over the re-read's baseline and returns the receipt); sequence_now — an ordinary delivery's rescue baseline; short single-line text (up to 100 UTF-16 units, espanso's limit) is typed as Unicode key events in one `SendInput` batch with the erase and the caret move, anything else is pasted through `paste` (also when the focused app's IME is open in a native mode or does not answer, and on a weak, virtual or remote machine where a typed burst may be dropped or repeated — `fragile_env`, decided by `platform::typing_policy`).
 //! deliver — the one path: prepare, validate the target immediately before the keys go out (an unknown foreground fails closed), place, rescue to the clipboard on failure, then keep a copy and press the submit key only for text that was sent (`conclude`); named — a target named for the log, with no automation ids. An elevated target is detected up front and the text is left on the clipboard instead.
 //! key_chord / try_send / send / taps / key — SendInput helpers (in `insert/keys.rs`) shared with `paste`; every key is marked as Cue's own and the shortcut's held modifiers are lifted around it (`input::Lift`), so nothing waits for the user to let go. Call from a worker thread: it sleeps while waiting for the target app.
 //! Before the target check, `menu::leave_held` ends a menu mode the shortcut's Alt started in the target window.
@@ -42,28 +42,33 @@ struct Around {
 
 /// Delivers `text` where the cursor is, typed or pasted as fits it. See `deliver` for the guarantees.
 pub fn insert(text: &str, options: &InsertOptions) -> Result<(), InsertError> {
-    deliver(text, None, options, Around::default()).into_result()
+    deliver(text, None, options, Around::default(), sequence_now).into_result()
 }
 
 /// Replaces the last `erase` typed characters with `text` and leaves the caret `back` characters before its end (for a `{cursor}`). Typed text goes in with the erasing and the caret moves as one batch of input, so nothing the user types in the meantime can land between them; pasted text is erased for first, then pasted.
 pub fn replace(erase: usize, text: &str, back: usize, options: &InsertOptions) -> Result<(), InsertError> {
-    deliver(text, None, options, Around { erase, back }).into_result()
+    deliver(text, None, options, Around { erase, back }, sequence_now).into_result()
 }
 
 /// Replaces the last `erase` typed characters with `text` pasted with `html` (a fragment) beside it, so apps that take formatting get it and the rest get the text; then moves the caret `back`.
 pub fn replace_rich(erase: usize, text: &str, html: &str, back: usize, options: &InsertOptions) -> Result<(), InsertError> {
-    deliver(text, Some(html), options, Around { erase, back }).into_result()
+    deliver(text, Some(html), options, Around { erase, back }, sequence_now).into_result()
 }
 
-/// The one delivery every insertion passes through, under the coordinator. Typed or pasted text can reach a terminal or an editor, so control characters and hidden formatting never go through. The target is checked before the keys go out and refused when unknown; whatever goes wrong before the text is in, it waits on the clipboard, and the receipt says whether it does.
-fn deliver(text: &str, html: Option<&str>, options: &InsertOptions, around: Around) -> Receipt {
+/// Pastes `text` over the selection as one paste, never typed (a strip Paste): the delivery of `insert`, with its receipt kept for the caller. A refusal's rescue copy writes only over the clipboard the re-read's restore left (`text_read::baseline`), so a copy made after the re-read is kept. Input: the text and the options (`always_paste` is forced on). Return: the receipt.
+pub fn paste_over(text: &str, options: InsertOptions) -> Receipt {
+    deliver(text, None, &InsertOptions { always_paste: true, ..options }, Around::default(), super::text_read::baseline)
+}
+
+/// The one delivery every insertion passes through, under the coordinator. Typed or pasted text can reach a terminal or an editor, so control characters and hidden formatting never go through. The target is checked before the keys go out and refused when unknown; whatever goes wrong before the text is in, it waits on the clipboard, and the receipt says whether it does. `since` gives, once the gate is held, the clipboard sequence a rescue may overwrite when the delivery wrote nothing (`Receipt::rescue_baseline`; None: nothing).
+fn deliver(text: &str, html: Option<&str>, options: &InsertOptions, around: Around, since: fn() -> Option<u32>) -> Receipt {
     let text = crate::sanitize::strip_hidden(text);
     let html = html.map(crate::sanitize::strip_hidden);
     let tx = match clipboard_tx::enter() {
         Ok(tx) => tx,
         Err(_) => return refused(Failure::Busy),
     };
-    let start = sequence();
+    let start = since();
     let token = options.place();
     super::menu::leave_held(&token, &tx, (token.pressed, None), &|| false);
     if let Err(failure) = still_there(&options.place()) {
@@ -80,6 +85,11 @@ fn deliver(text: &str, html: Option<&str>, options: &InsertOptions, around: Arou
     rescue(&tx, &mut receipt, &typed, start);
     conclude(&tx, &mut receipt, &text, options);
     receipt
+}
+
+/// The clipboard sequence now: an ordinary delivery's rescue baseline. Return: the sequence.
+fn sequence_now() -> Option<u32> {
+    Some(sequence())
 }
 
 /// The receipt of a delivery that did nothing, with its reason.
@@ -120,13 +130,16 @@ fn named(t: &Target) -> String {
     format!("window {:#x} ({}) field {:?} types {types:?}", t.window, t.class, t.runtime_id)
 }
 
-/// For a delivery whose text may not be in (and was not cancelled), leaves the text on the clipboard (once, unless the paste already did) and records what happened. It writes only while the clipboard is still as Cue last left it (`start` when Cue wrote nothing), checked while the clipboard is open: a copy the user made meanwhile stays.
-fn rescue(tx: &Tx, receipt: &mut Receipt, text: &str, start: u32) {
+/// For a delivery whose text may not be in (and was not cancelled), leaves the text on the clipboard (once, unless the paste already did) and records what happened. It writes only while the clipboard is still as Cue last left it (`Receipt::rescue_baseline`), checked while the clipboard is open: a copy the user made meanwhile stays, and with no baseline nothing is overwritten (recorded as a newer copy).
+fn rescue(tx: &Tx, receipt: &mut Receipt, text: &str, start: Option<u32>) {
     if !needs_rescue(receipt) {
         return;
     }
-    let seen = receipt.clipboard_seq.unwrap_or(start);
-    record_rescue(receipt, tx.copy_text_unless_newer(text, Some(seen)));
+    let outcome = match receipt.rescue_baseline(start) {
+        Some(seen) => tx.copy_text_unless_newer(text, Some(seen)),
+        None => Ok(false),
+    };
+    record_rescue(receipt, outcome);
 }
 
 /// Whether a delivery's text must still be left on the clipboard: not when it was sent, is already there, would overwrite a newer copy, or the caller cancelled it (the caller does not want the text, and a paste already gave the old clipboard back).

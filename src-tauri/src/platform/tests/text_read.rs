@@ -41,6 +41,8 @@ struct Fake {
     /// The stop that appears once this step has been taken.
     stop_after: Option<(&'static str, Stop)>,
     sent: Option<Duration>,
+    /// The sequence the restore leaves when it put the user's clipboard back; None when it kept a newer copy or failed.
+    restored: Option<u32>,
 }
 
 impl Fake {
@@ -64,6 +66,7 @@ impl Fake {
             front: None,
             stop_after: None,
             sent: None,
+            restored: Some(77),
         }
     }
 
@@ -187,8 +190,9 @@ impl Desk for Fake {
         let proved = in_place(&target(), front, CUE, late) && *owner == target().pid;
         Ok(Clip { proved, ..self.clip.clone() })
     }
-    fn restore(&mut self) {
+    fn restore(&mut self) -> Option<u32> {
         self.step("restore");
+        self.restored
     }
     fn free(&mut self) {
         self.step("free");
@@ -462,4 +466,17 @@ fn a_late_copy_behind_the_search_window_is_restored() {
     assert!(!late(&Target { window: 50, pid: 77, thread: 4, ..Target::default() }, target().pid).contains(&"restore"));
     let (found, outcome, _, _) = run(Fake { front: Some((search, target().pid)), ..Fake::happy() });
     assert_eq!((found, outcome), (Read::Refused(Refusal::Unproved), ReadOutcome::Unproved));
+}
+
+/// Only a read whose restore put the user's clipboard back leaves a baseline a result may later be copied over: a proved read leaves the sequence its restore wrote; an unproved read (a foreign copy, nothing restored), a restore that kept a newer copy and a read that found no copy leave none, so a fallback never overwrites a foreign copy.
+#[test]
+fn only_a_restored_read_leaves_a_baseline() {
+    assert_eq!(go(&mut Fake::happy()).left, Some(77));
+    let unproved = Clip { proved: false, ..Fake::happy().clip };
+    assert_eq!(go(&mut Fake { clip: unproved, ..Fake::happy() }).left, None);
+    assert_eq!(go(&mut Fake { restored: None, ..Fake::happy() }).left, None);
+    let mut nothing = Fake { update: None, ..Fake::happy() };
+    let ended = go(&mut nothing);
+    assert_eq!(ended.left, None);
+    drop(after(nothing, ended));
 }

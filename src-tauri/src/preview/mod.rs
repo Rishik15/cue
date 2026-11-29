@@ -22,6 +22,9 @@ use route::{route, Action};
 use window::{take_focus, FOCUS, OWNER, WINDOW};
 
 mod deliver;
+mod replace;
+#[cfg(test)]
+mod replace_tests;
 mod route;
 #[cfg(test)]
 mod route_tests;

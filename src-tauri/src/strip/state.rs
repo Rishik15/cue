@@ -23,6 +23,8 @@ pub struct Session {
     pub items: Vec<Item>,
     pub chips: Vec<usize>,
     pub text: String,
+    /// The text exactly as copied at the press, before cleaning: the Paste re-read must find it again.
+    pub raw: String,
     pub program: String,
     pub target: Target,
     pub work: Rect,

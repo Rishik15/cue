@@ -1,5 +1,5 @@
 //! File: preview/route_tests.rs
-//! Purpose: Protect where a chosen result goes and what delivery does with it, through a recording outlet (the real `send`, with the OS effects recorded): a strip Paste inserts when its app came back and copies with its sentence when not, a saved Copy action and a changed action copy, the grab palette copies, the preview comes back before inserting, and a strip Paste's end (window destroyed, retired session dropped) runs exactly once on every strip route.
+//! Purpose: Protect where a chosen result goes and what delivery does with it, through a recording outlet (the real `send`, with the OS effects recorded): a strip Paste replaces the selection with its press-time raw text, telling whether its app came back, a saved Copy action and a changed action copy, the grab palette copies, the preview comes back before inserting, and a strip Paste's end (window destroyed, retired session dropped) runs exactly once on every strip route.
 //! Contents: Seen / Recorder — the recording outlet; strip / deliver — helpers; cases.
 
 use std::cell::RefCell;
@@ -11,13 +11,14 @@ use super::route::{route, send, Action, Handed, Outlet, Route};
 use crate::rules::model::Output;
 use crate::text_log::{End, Reason, Replace};
 
-/// What a recording outlet saw: each copy's note, a grab's "Copied" copy and each insert, in order.
+/// What a recording outlet saw: each copy's note, a grab's "Copied" copy, each insert and each replace (with its raw text and whether the app came back), in order.
 #[derive(Debug, PartialEq, Eq)]
 enum Seen {
     Copy(&'static str),
     CopyNotice,
     CameBack,
     Insert,
+    Replace(String, bool),
 }
 
 /// An outlet that records what delivery asked of it; `back` is what the preview's way back answers, `went_in` what an insert answers.
@@ -49,6 +50,12 @@ impl Outlet for Recorder {
         self.seen.borrow_mut().push(Seen::Insert);
         self.went_in
     }
+
+    /// Records the replace and answers `went_in`.
+    fn replace(&self, raw: &str, back: bool) -> (End, Reason) {
+        self.seen.borrow_mut().push(Seen::Replace(raw.to_string(), back));
+        self.went_in
+    }
 }
 
 /// A recorder whose way back works and whose insert went in.
@@ -62,6 +69,7 @@ fn strip(handback: Option<Duration>, ends: &Arc<AtomicUsize>) -> Handed {
     Handed {
         replace: Replace::new("notepad", Instant::now()),
         handback,
+        raw: "old\r\ntext".into(),
         end: Box::new(move || {
             ends.fetch_add(1, Ordering::SeqCst);
         }),
@@ -75,17 +83,17 @@ fn deliver(route: Route, handback: Option<Option<Duration>>) -> (Vec<Seen>, usiz
     (out.seen.into_inner(), ends.load(Ordering::SeqCst))
 }
 
-/// A strip Paste whose app took the foreground back pastes, never waits for a window or refocuses, and ends once.
+/// A strip Paste whose app took the foreground back replaces the selection with its press-time raw text, never waits for a window, refocuses or inserts, and ends once.
 #[test]
-fn a_handed_back_strip_paste_inserts_and_ends_once() {
-    assert_eq!(deliver(Route::Paste, Some(Some(Duration::from_millis(12)))), (vec![Seen::Insert], 1));
+fn a_handed_back_strip_paste_replaces_and_ends_once() {
+    let seen = vec![Seen::Replace("old\r\ntext".into(), true)];
+    assert_eq!(deliver(Route::Paste, Some(Some(Duration::from_millis(12)))), (seen, 1));
 }
 
-/// A strip Paste whose app did not come back copies with its sentence, inserts nothing and still ends once (window destroyed).
+/// A strip Paste whose app did not come back is still handed to the replace, which copies it (`replace` tests the sentence), and still ends once (window destroyed).
 #[test]
-fn a_strip_paste_whose_app_did_not_come_back_copies_with_its_sentence() {
-    let sentence = "Cue could not return to the app, so the result was copied. Press Ctrl+V to paste.";
-    assert_eq!(deliver(Route::Paste, Some(None)), (vec![Seen::Copy(sentence)], 1));
+fn a_strip_paste_whose_app_did_not_come_back_goes_to_the_replace_as_not_back() {
+    assert_eq!(deliver(Route::Paste, Some(None)), (vec![Seen::Replace("old\r\ntext".into(), false)], 1));
 }
 
 /// A saved action whose output is Copy copies, never pastes, and the strip still ends once; so does a row whose saved actions changed.

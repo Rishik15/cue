@@ -1,6 +1,6 @@
 //! File: stub.rs
 //! Purpose: Placeholder backend for non-Windows targets (macOS comes later); every call is a harmless no-op or error.
-//! Contents: the same surface as `win`, each call a harmless no-op or a user-readable error: insert / replace / replace_rich (the shared `InsertError`), clipboard, selection, overlay, popup menu, keyboard thread, process helpers, machine facts and the like. `unavailable` — the one insertion failure;
+//! Contents: the same surface as `win`, each call a harmless no-op or a user-readable error: insert / replace / replace_rich (the shared `InsertError`), paste_over / copy_over_read / target_blocks_input (a strip replace), clipboard, selection, overlay, popup menu, keyboard thread, process helpers, machine facts and the like. `unavailable` — the one insertion failure;
 
 use super::{InsertError, InsertOptions, MenuEntry, Point, Theme};
 
@@ -139,6 +139,21 @@ pub fn wake_clipboard_waits() {}
 /// Twin of the Windows `capture_target`: a token for no window.
 pub fn capture_target() -> super::Target {
     super::Target::default()
+}
+
+/// Twin of the Windows `paste_over`: nothing is pasted, nothing copied.
+pub fn paste_over(_text: &str, _options: InsertOptions) -> super::Receipt {
+    super::Receipt { failure: Some(super::Failure::Other(unavailable().to_string())), ..super::Receipt::nothing() }
+}
+
+/// Twin of the Windows `copy_over_read`: fails, there is no clipboard.
+pub fn copy_over_read(_text: &str) -> Result<bool, String> {
+    Err("The clipboard is not available on this platform yet.".into())
+}
+
+/// Twin of the Windows `target_blocks_input`: no app is known to run as administrator.
+pub fn target_blocks_input() -> bool {
+    false
 }
 
 /// Twin of the Windows `copy_text`: always fails, there is no clipboard.

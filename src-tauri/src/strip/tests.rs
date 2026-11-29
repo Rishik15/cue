@@ -135,6 +135,7 @@ fn session(id: u64, rows: &[(&str, Option<&str>)], text: &str) -> Session {
         items,
         chips: Vec::new(),
         text: text.to_string(),
+        raw: text.to_string(),
         program: String::new(),
         target: Target::default(),
         work: WORK,

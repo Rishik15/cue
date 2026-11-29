@@ -1,6 +1,6 @@
 //! File: preview/deliver.rs
 //! Purpose: Gets a finished preview or strip result to where it goes, through the real outlet: pasted into the app it came from, or copied to the clipboard (a grab has no app to paste into, and any failure falls back to the clipboard so nothing is lost).
-//! Contents: GONE / GONE_WAIT — the Destroyed signal a preview paste waits on and how long; window_gone — the preview window was destroyed; wait_gone — wait for the window to be gone; App — the real outlet (`route::Outlet`); deliver — deliver along a route (`route::send`), on its own thread for a preview paste; come_back / insert — the preview's way back to the app, and the insert; copy / copy_with_notice / copy_dictated — put text on the clipboard, with a note or the "Copied" pill (a dictated text whose copy fails is kept in the recovery slot); notice — show the pill with a message.
+//! Contents: GONE / GONE_WAIT — the Destroyed signal a preview paste waits on and how long; window_gone — the preview window was destroyed; wait_gone — wait for the window to be gone; App — the real outlet (`route::Outlet`); Win — the real hand of a strip replace (`replace::Hand`); replace_selection — a strip Paste's replace, what it says and the recovery slot; deliver — deliver along a route (`route::send`), on its own thread for a preview paste; come_back / insert — the preview's way back to the app, and the insert; copy / copy_with_notice / copy_dictated — put text on the clipboard, with a note or the "Copied" pill (a dictated text whose copy fails is kept in the recovery slot); notice — show the pill with a message.
 
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -8,12 +8,14 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
 use crate::dictation::recovery;
+use crate::input::Stop;
 use crate::lock::{lock, wait_timeout_while};
-use crate::platform::{self, InsertOptions, Target};
+use crate::platform::{self, InsertOptions, Read, Receipt, Target, Trigger};
 use crate::prefs::Prefs;
 use crate::status;
 use crate::text_log::{delivered, End, Reason};
 
+use super::replace::{self, Hand};
 use super::route::{send, Handed, Outlet, Route};
 
 /// When the preview window was last destroyed, under the lock `GONE_WAKE` waits with, so a paste wakes the moment its window is gone.
@@ -52,6 +54,61 @@ impl Outlet for App {
     fn insert(&self) -> (End, Reason) {
         insert(&self.app, self.target.clone(), &self.result, self.keep)
     }
+
+    /// Replaces the selection through `replace_selection`. Return: how it ended.
+    fn replace(&self, raw: &str, back: bool) -> (End, Reason) {
+        replace_selection(self, raw, back)
+    }
+}
+
+/// The real hand of a strip replace: the press-time window-level target.
+struct Win<'a> {
+    target: &'a Target,
+}
+
+impl Hand for Win<'_> {
+    /// Asks `platform::target_blocks_input`.
+    fn elevated(&mut self) -> bool {
+        platform::target_blocks_input()
+    }
+
+    /// Reads with `Trigger::AlreadyReleased` and no cancel (the strip is hidden, so Escape is the app's: the read deadline bounds it), lets its grace run out before going on (a late copy is put back before anything is pasted or copied), then takes the focused control in front (`press_target`).
+    fn reread(&mut self) -> (Read, isize) {
+        let never = || None::<Stop>;
+        let (read, grace) = platform::read(self.target, Trigger::AlreadyReleased, &never);
+        drop(grace);
+        (read, platform::press_target().focus)
+    }
+
+    /// Pastes through `platform::paste_over` into the press-time window (window level only: no field token, never typed); a refusal's rescue copy measures from the read's baseline.
+    fn paste(&mut self, text: &str, restore: bool) -> Receipt {
+        let options = InsertOptions {
+            restore_clipboard: restore,
+            target: self.target.window,
+            token: Some(self.target.clone()),
+            ..Default::default()
+        };
+        platform::paste_over(text, options)
+    }
+
+    /// Copies through `platform::copy_over_read`.
+    fn copy(&mut self, text: &str) -> Result<bool, String> {
+        platform::copy_over_read(text)
+    }
+}
+
+/// A strip Paste: replaces the selection (`replace::replace_safely`, a panic falling back through the guarded copy), shows what it says, keeps a result that is on no clipboard in the recovery slot (`recovery::hold_note`), and logs "preview: pasted" for a sent paste (the harnesses wait for it). Input: the outlet, the press-time raw text and whether the app came back. Return: how it ended, for the replace line.
+fn replace_selection(out: &App, raw: &str, back: bool) -> (End, Reason) {
+    let restore = Prefs::load().restore_clipboard;
+    let done = replace::replace_safely(&mut Win { target: &out.target }, back, restore, &out.target, raw, &out.result);
+    if done.end == End::Sent {
+        crate::log::note("preview: pasted");
+    }
+    let kept = if done.keep { recovery::hold_note(&out.result) } else { "" };
+    if let Some(say) = done.say {
+        status::report(&out.app, &format!("{say}{kept}"));
+    }
+    (done.end, done.reason)
 }
 
 /// Delivers a result: a preview paste waits on other programs, so it runs on its own thread and the command does not hold up the window's event loop (a thread that cannot start copies instead); a strip Paste already runs on its own thread, and copies need no wait, so both go at once. Focus is checked again at the moment of delivery; a delivery that went through is logged ("preview: pasted") for the harnesses. Input: the outlet, the route and the strip Paste.
