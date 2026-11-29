@@ -1,6 +1,6 @@
 //! File: preview/deliver.rs
-//! Purpose: Gets a finished preview result to where it goes: pasted into the app it came from, or copied to the clipboard (a grab has no app to paste into, and any failure falls back to the clipboard so nothing is lost).
-//! Contents: GONE / GONE_WAIT — the Destroyed signal a paste waits on and how long; window_gone — a preview or strip window was destroyed; wait_gone — wait for the windows to be gone; paste / insert — return to the target app and insert the text; ended — the strip Paste's replace line; copy / copy_with_notice / copy_dictated — put text on the clipboard, with a note or the "Copied" pill (a dictated text whose copy fails is kept in the recovery slot); notice — show the pill with a message.
+//! Purpose: Gets a finished preview or strip result to where it goes, through the real outlet: pasted into the app it came from, or copied to the clipboard (a grab has no app to paste into, and any failure falls back to the clipboard so nothing is lost).
+//! Contents: GONE / GONE_WAIT — the Destroyed signal a preview paste waits on and how long; window_gone — the preview window was destroyed; wait_gone — wait for the window to be gone; App — the real outlet (`route::Outlet`); deliver — deliver along a route (`route::send`), on its own thread for a preview paste; come_back / insert — the preview's way back to the app, and the insert; copy / copy_with_notice / copy_dictated — put text on the clipboard, with a note or the "Copied" pill (a dictated text whose copy fails is kept in the recovery slot); notice — show the pill with a message.
 
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -12,16 +12,60 @@ use crate::lock::{lock, wait_timeout_while};
 use crate::platform::{self, InsertOptions, Target};
 use crate::prefs::Prefs;
 use crate::status;
-use crate::text_log::{delivered, End, Reason, Replace};
+use crate::text_log::{delivered, End, Reason};
 
-/// When a preview or strip window was last destroyed, under the lock `GONE_WAKE` waits with, so a paste wakes the moment its window is gone.
+use super::route::{send, Handed, Outlet, Route};
+
+/// When the preview window was last destroyed, under the lock `GONE_WAKE` waits with, so a paste wakes the moment its window is gone.
 static GONE: Mutex<Option<Instant>> = Mutex::new(None);
 /// Woken by `window_gone`.
 static GONE_WAKE: Condvar = Condvar::new();
-/// How long a paste waits for the windows to be gone before it copies instead.
+/// How long a preview paste waits for its window to be gone before it copies instead.
 const GONE_WAIT: Duration = Duration::from_secs(2);
 
-/// A preview or strip window was destroyed (its Destroyed event): wakes a paste waiting for it.
+/// The real outlet: the app, the field token, the result and whether it is dictated (`keep`).
+#[derive(Clone)]
+pub(super) struct App {
+    pub app: AppHandle,
+    pub target: Target,
+    pub result: String,
+    pub keep: bool,
+}
+
+impl Outlet for App {
+    /// Copies through `fallback`. Input: the note.
+    fn copy(&self, note: &'static str) {
+        fallback(&self.app, &self.result, note, self.keep);
+    }
+
+    /// Copies through `copy_with_notice`.
+    fn copy_notice(&self) {
+        copy_with_notice(&self.app, &self.result);
+    }
+
+    /// Waits for the preview window, then focuses the app (`come_back`). Return: Err with the sentence.
+    fn come_back(&self) -> Result<(), &'static str> {
+        come_back(&self.app, self.target.window)
+    }
+
+    /// Inserts through `insert`. Return: how it ended.
+    fn insert(&self) -> (End, Reason) {
+        insert(&self.app, self.target.clone(), &self.result, self.keep)
+    }
+}
+
+/// Delivers a result: a preview paste waits on other programs, so it runs on its own thread and the command does not hold up the window's event loop (a thread that cannot start copies instead); a strip Paste already runs on its own thread, and copies need no wait, so both go at once. Focus is checked again at the moment of delivery; a delivery that went through is logged ("preview: pasted") for the harnesses. Input: the outlet, the route and the strip Paste.
+pub(super) fn deliver(out: App, route: Route, strip: Option<Handed>) {
+    if route != Route::Paste || strip.is_some() {
+        return send(&out, route, strip);
+    }
+    let spare = out.clone();
+    if let Err(e) = crate::guard::spawn("preview-apply", 512 * 1024, move || send(&out, Route::Paste, None)) {
+        fallback(&spare.app, &spare.result, &format!("Could not apply the result ({e}), so it was copied to the clipboard."), spare.keep);
+    }
+}
+
+/// The preview window was destroyed (its Destroyed event): wakes a paste waiting for it.
 pub fn window_gone() {
     *lock(&GONE) = Some(Instant::now());
     GONE_WAKE.notify_all();
@@ -38,27 +82,16 @@ pub(super) fn wait_gone(open: impl Fn() -> bool, limit: Duration) -> Option<Dura
     (!still_open).then(|| gone.filter(|t| *t >= start).map_or(Duration::ZERO, |t| t.elapsed()))
 }
 
-/// Returns focus to `target` and inserts `result` there, on its own thread; it first waits for the preview and strip windows' Destroyed events (`dismiss` only asks for a window to be destroyed, and returning focus while it still exists lets its closing take the focus back), and copies instead when one is still there after `GONE_WAIT`: returning focus and typing wait on other programs, and the command must not hold up the window's event loop. Focus is checked again at the moment of delivery; a delivery that went through is logged ("preview: pasted") for the harnesses. A strip Paste (`replace`) also logs its `text: replace` line when delivery ends.
-pub(super) fn paste(app: &AppHandle, target: Target, result: String, keep: bool, replace: Option<Replace>) {
-    let (handle, backup, timed) = (app.clone(), result.clone(), replace.clone());
-    let spawned = crate::guard::spawn("preview-apply", 512 * 1024, move || {
-        let open = || handle.get_webview_window(super::WINDOW).is_some() || crate::strip::is_open(&handle);
-        let Some(since) = wait_gone(open, GONE_WAIT) else {
-            fallback(&handle, &result, "The window did not close in time, so the result was copied to the clipboard.", keep);
-            return ended(replace.as_ref(), (End::NotDone, Reason::WindowOpen), None);
-        };
-        crate::log::note(&format!("preview: paste starts {} ms after the window was destroyed", since.as_millis()));
-        if !platform::focus_window(target.window) {
-            fallback(&handle, &result, "Cue could not return to the app, so the result was copied to the clipboard.", keep);
-            return ended(replace.as_ref(), (End::NotDone, Reason::Focus), None);
-        }
-        let handback = replace.as_ref().map(Replace::since);
-        ended(replace.as_ref(), insert(&handle, target, &result, keep), handback);
-    });
-    if let Err(e) = spawned {
-        fallback(app, &backup, &format!("Could not apply the result ({e}), so it was copied to the clipboard."), keep);
-        ended(timed.as_ref(), (End::NotDone, Reason::Failed), None);
+/// Brings `window` back for a preview paste: waits for the preview's Destroyed event (`dismiss` only asks for the window to be destroyed, and returning focus while it still exists lets its closing take the focus back), then focuses `window`. Input: the app and the app window. Return: Err with the sentence the copy fallback shows.
+fn come_back(app: &AppHandle, window: isize) -> Result<(), &'static str> {
+    let Some(since) = wait_gone(|| app.get_webview_window(super::WINDOW).is_some(), GONE_WAIT) else {
+        return Err("The window did not close in time, so the result was copied to the clipboard.");
+    };
+    crate::log::note(&format!("preview: paste starts {} ms after the window was destroyed", since.as_millis()));
+    if !platform::focus_window(window) {
+        return Err("Cue could not return to the app, so the result was copied to the clipboard.");
     }
+    Ok(())
 }
 
 /// Inserts `result` into `target`, which is in front, and reports a failure (a dictated text, `keep`, through the recovery slot; a panic copies the text). Input: the app, the field token, the text and `keep`. Return: how it ended, for the replace line.
@@ -80,13 +113,6 @@ fn insert(app: &AppHandle, target: Target, result: &str, keep: bool) -> (End, Re
         None => fallback(app, result, "Typing the result hit a problem, so it was copied to the clipboard.", keep),
     }
     end
-}
-
-/// Logs a strip Paste's `text: replace` line; a delivery that is not one (`None`) logs nothing. Input: the timed Paste, how it ended and the hand-back time.
-pub(super) fn ended(replace: Option<&Replace>, (sent, reason): (End, Reason), handback: Option<Duration>) {
-    if let Some(r) = replace {
-        r.note(sent, reason, handback);
-    }
 }
 
 /// Copies `text` and shows `note`; a dictated text (`keep`) that cannot be copied is kept in the recovery slot.

@@ -13,18 +13,22 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::palette::{self, Item};
 use crate::platform::Target;
-use crate::rules::{self, model::Output};
+use crate::rules;
 use crate::status;
-use crate::text_log::{End, Reason, Replace};
 use crate::window_guard;
 
-use deliver::{copy, copy_dictated, copy_with_notice, ended, notice, paste};
+use deliver::{copy_dictated, notice, App};
+use route::{route, Action};
 use window::{take_focus, FOCUS, OWNER, WINDOW};
 
 mod deliver;
+mod route;
+#[cfg(test)]
+mod route_tests;
 mod window;
 
 pub use deliver::window_gone;
+pub use route::Handed;
 pub use window::warm;
 
 /// What the window holds: the text, a dictation result or the grab palette's rows, where the result goes and how.
@@ -274,37 +278,33 @@ pub fn preview_apply(app: AppHandle, text: Option<String>, id: Option<String>, s
     let session = session.unwrap_or(0);
     let Some(Some(p)) = close(&app, |p| applicable(p, text.is_some(), session)) else { return };
     let Some(result) = text.or_else(|| p.result.clone()) else { return };
-    if p.copy {
-        return copy_with_notice(&app, &result);
-    }
-    deliver_as(&app, id.as_deref(), &p.app, p.target, result, p.keep, None);
+    deliver_as(&app, (id.as_deref(), &p.app, p.copy), p.target, result, p.keep, None);
 }
 
-/// A result the user chose from the selection strip: delivered like the palette's (`deliver_as`), and its `text: replace` line logged. Input: the app, the row id, the program the text came from, the field token, the text and the Paste being timed.
-pub fn deliver(app: &AppHandle, id: &str, program: &str, target: Target, text: String, replace: Replace) {
-    deliver_as(app, Some(id), program, target, text, false, Some(replace));
+/// A result the user chose from the selection strip, delivered like the palette's (`deliver_as`) into the app the strip handed the foreground back to; its `text: replace` line is logged and its end run when delivery ends. Called on the strip's Paste thread. Input: the app, the row id, the program the text came from, the field token, the text and the strip Paste.
+pub fn deliver(app: &AppHandle, id: &str, program: &str, target: Target, text: String, strip: Handed) {
+    deliver_as(app, (Some(id), program, false), target, text, false, Some(strip));
 }
 
-/// Delivers a chosen result: a saved action's run is recorded, its result copied when its output is Copy, otherwise pasted into `target` (copied when the field changed, see `paste`). `keep` marks dictated text, which is never lost. Input: the app, the row id, the program, the field token, the text, `keep` and, for a strip Paste, its timer (`replace`), which logs how it ended.
-fn deliver_as(app: &AppHandle, id: Option<&str>, program: &str, target: Target, result: String, keep: bool, replace: Option<Replace>) {
-    let tail = id.and_then(|i| i.strip_prefix("rule:"));
-    let chosen = tail.and_then(rules::choose);
-    if tail.is_some() && chosen.is_none() {
-        copy(app, &result, "Your saved actions changed while this was open, so the result was copied instead of pasted.");
-        return ended(replace.as_ref(), (End::NotDone, Reason::ActionsChanged), None);
-    }
-    if let Some(c) = &chosen {
-        c.record(program);
-    }
-    if chosen.is_some_and(|c| c.output() == Output::Copy) {
-        if keep {
-            copy_dictated(app, &result, "The result was copied to the clipboard.");
-        } else {
-            copy(app, &result, "The result was copied to the clipboard.");
-        }
-        return ended(replace.as_ref(), (End::NotDone, Reason::CopyOutput), None);
-    }
-    paste(app, target, result, keep, replace);
+/// Delivers a chosen result along its route (`deliver::route`): the grab palette copies with the pill; a saved action's run is recorded, and its result copied when its output is Copy or the actions changed meanwhile; everything else is pasted into `target`. `keep` marks dictated text, which is never lost. Input: the app, the row id, the program and whether it is the grab palette, the field token, the text, `keep` and the strip Paste, which logs how it ended.
+fn deliver_as(
+    app: &AppHandle,
+    (id, program, grab): (Option<&str>, &str, bool),
+    target: Target,
+    result: String,
+    keep: bool,
+    strip: Option<Handed>,
+) {
+    let action = if grab { Action::Plain } else { action_of(id, program) };
+    deliver::deliver(App { app: app.clone(), target, result, keep }, route(grab, action), strip);
+}
+
+/// Which saved action row `id` is, recording its run for `program` when it is one. Input: the row id and the program. Return: the action.
+fn action_of(id: Option<&str>, program: &str) -> Action {
+    let Some(tail) = id.and_then(|i| i.strip_prefix("rule:")) else { return Action::Plain };
+    let Some(chosen) = rules::choose(tail) else { return Action::Gone };
+    chosen.record(program);
+    Action::Saved(chosen.output())
 }
 
 /// An empty result of `session` is never pasted: the window closes with a notice, and dictated text is copied so it is not lost; another session's empty request does nothing.

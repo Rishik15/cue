@@ -8,6 +8,7 @@ use super::bounds::{Card, Frame, MARGIN};
 use super::state::{hands_back, rows as open_rows, Session, State, EXACT_LIMIT};
 use crate::palette::{Group, Item};
 use crate::platform::{Rect, Target};
+use crate::window_guard::Focus;
 
 /// A work area at (100, 50), 1000 by 800 physical pixels.
 const WORK: Rect = Rect { left: 100, top: 50, right: 1100, bottom: 850 };
@@ -299,4 +300,50 @@ fn a_late_retire_keeps_the_replacements_session() {
     s.session = Some(session(2, &[], ""));
     assert!(!s.retire(1));
     assert!(s.session.is_some());
+}
+
+/// Paste takes the session and retires its window's number once: an empty result changes nothing, and after the Paste a second Paste, a run, a placement, a cancel and the old window's watchdog all find nothing.
+#[test]
+fn paste_retires_the_session_once() {
+    let mut s = State::CLOSED;
+    s.window = 3;
+    s.store(Session { target: app(0x2a), ..session(1, &[("action:a", Some("A")), ("action:blank", Some("  "))], "a") });
+    assert_eq!(s.paste(1, "action:blank", 0).err(), Some("There is no result to paste."));
+    assert!(s.session(1).is_some(), "an empty result keeps the strip");
+    let (taken, text, owner) = s.paste(1, "action:a", 0).expect("pasted");
+    assert_eq!((taken.id, text.as_str(), owner), (1, "A", 3));
+    assert_eq!(taken.target, app(0x2a), "the press-time target travels with the Paste");
+    assert!(s.paste(1, "action:a", 0).is_err(), "a second Paste finds nothing");
+    assert!(s.session(1).is_none());
+    assert!(s.place(1, Card { w: 40.0, h: 40.0 }).is_none());
+    assert!(!s.renew(1, 9));
+    assert!(!s.owns(3) && !s.retire(3), "the old window's watchdog owns nothing");
+    assert!(!s.live(), "a close from the pasted strip's page is ignored");
+}
+
+/// The pasted strip loses the keyboard when its app takes the foreground back: that blur names the retired number, so it closes nothing.
+#[test]
+fn a_late_blur_of_the_pasted_strip_closes_nothing() {
+    let focus = Focus::new();
+    let mut s = State::CLOSED;
+    s.window = 3;
+    s.store(session(1, &[("action:a", Some("A"))], "a"));
+    focus.gained(s.window);
+    assert!(s.paste(1, "action:a", 0).is_ok());
+    assert!(!focus.lost(s.window, false));
+}
+
+/// A strip built while the pasted one is still delivering keeps its own session and window: the old session's commands and the old window's watchdog change nothing.
+#[test]
+fn a_strip_opened_during_delivery_keeps_its_own_state() {
+    let mut s = State::CLOSED;
+    s.window = 3;
+    s.store(session(1, &[("action:a", Some("A"))], "a"));
+    assert!(s.paste(1, "action:a", 0).is_ok());
+    s.window = 4;
+    s.store(session(2, &[("action:a", Some("B"))], "b"));
+    assert!(s.paste(1, "action:a", 0).is_err());
+    assert!(!s.retire(3));
+    assert!(s.live() && s.owns(4));
+    assert_eq!(s.session(2).and_then(|x| x.result_of("action:a", 0)), Some("B".into()));
 }

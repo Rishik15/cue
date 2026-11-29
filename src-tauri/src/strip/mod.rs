@@ -1,6 +1,6 @@
 //! File: strip/mod.rs
 //! Purpose: The selection shortcut's Transform Text strip: a webview window at the mouse pointer with a few chips, a command list and a result card. Rust owns the copied text, its rows, running a row, delivery and where the window goes; the page owns drawing, keys, filtering and motion. Rust sends the page ONE event (`strip-open`: rows, text, chips and theme) once the page is ready and the text is copied, whichever comes last; the page answers with one command per user action (`commands`), and Rust places the window round each card the page measures (`strip_place`, `bounds`).
-//! Contents: LAST; OPEN_EVENT; CLOSE_EVENT; Open — the event; warm — build the window at the press; open — hand over the copied text; is_open; close — close after the page's close animation; dismiss — close at once; dismiss_if — close at once, the very window a watchdog guarded, when it is still the current one; finish — what every close does; hand_back_and_destroy — give the app the foreground when that very strip is in front, then destroy it; on_focus — close when the user clicks away; forget — drop the session when the window is gone; send — send the event and log the timing.
+//! Contents: LAST; OPEN_EVENT; CLOSE_EVENT; Open — the event; warm — build the window at the press; open — hand over the copied text; is_open; close — close after the page's close animation; dismiss — close at once; dismiss_if — close at once, the very window a watchdog guarded, when it is still the current one; finish — what every close does; HAND_BACK_WAIT; Retired — what a Paste keeps until its delivery ends, and that end; Parcel; paste / hand_over — Paste: on its own thread hand the app back, hide the strip without activating anything, deliver; hand_back — give the app the foreground when that very strip is in front, and confirm it took; hand_back_and_destroy — a close: hand back without waiting, then destroy the strip; on_focus — close when the user clicks away; forget — drop the session when the window is gone; send — send the event and log the timing.
 //! shortcut: one strip at a time, kept in a process-wide state like the preview window's; enough while the selection shortcut is the only opener.
 
 mod bounds;
@@ -14,15 +14,17 @@ mod tests;
 mod window;
 
 use crate::lock::lock;
-use std::sync::Mutex;
-use std::time::Instant;
+use std::sync::{mpsc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 use crate::palette::{self, Group, Item};
 use crate::platform::{self, Rect, Target};
+use crate::preview::{self, Handed};
 use crate::settings;
+use crate::text_log::Replace;
 use crate::window_guard::{self, Focus};
 use choose::Candidate;
 use state::{Session, State};
@@ -35,6 +37,8 @@ const OPEN_EVENT: &str = "strip-open";
 const CLOSE_EVENT: &str = "strip-close";
 
 static STATE: Mutex<State> = Mutex::new(State::CLOSED);
+/// How long a Paste waits for its app to take the foreground it handed back, woken by the foreground-change event.
+const HAND_BACK_WAIT: Duration = Duration::from_millis(150);
 /// Which window has held the keyboard: clicking away closes it only after that and only when it is no longer in front.
 static FOCUS: Focus = Focus::new();
 
@@ -163,7 +167,66 @@ fn finish(app: &AppHandle) {
     }
 }
 
-/// A strip destroyed while it is in front leaves Windows to pick the next window, and over Edge it picked another of Edge's top-level windows, so the app never came back. While the strip is in front Cue owns the foreground, so handing it to the app first is honoured. The test is on `window`'s own handle, never the label again, so an older strip's close cannot raise its app over a newer strip; the app is raised only while its handle still names the same process and thread (`state::hands_back`). Then destroys `window`. Input: the strip window to destroy and the app window to return to.
+/// What a Paste retired and keeps until its delivery ends: the session (the press-time text and target, the session and window ids), the chosen row and the window's number.
+struct Retired {
+    session: Session,
+    row: String,
+    owner: u64,
+}
+
+impl Retired {
+    /// Delivery ended: remembers the row as the last action used (after the app is back, so the write never delays it), logs the end, destroys the strip window (that very window, never a newer strip) and drops the session. Input: the hidden strip window.
+    fn end(self, window: Option<tauri::WebviewWindow>) {
+        settings::remember(LAST, self.row.into());
+        crate::log::note(&format!("strip: delivery of session {} (window {}) ended", self.session.id, self.owner));
+        if let Some(window) = window {
+            let _ = window.destroy();
+        }
+    }
+}
+
+/// A Paste on its way to its thread: what it retired, the strip window and the result.
+type Parcel = (Retired, Option<tauri::WebviewWindow>, String);
+
+/// Paste of a session already retired with its window's number (`State::paste`), timed from the command (`asked`): stops any model run and the watchdog, then on its own thread (the foreground confirmation pumps that thread's messages, which the window event loop must not do) hands the app back the foreground and confirms it, hides the strip without activating any window and delivers (`hand_over`). No wait for the window's Destroyed event and no focus retry; the retired session and the window are kept until delivery ends (`Retired::end`). When the thread cannot start, the Paste is delivered here without a hand-back, which copies it with the not-back sentence. Input: the app, the Paste and when the command came.
+fn paste(app: &AppHandle, parcel: Parcel, asked: Instant) {
+    palette::cancel();
+    window::WATCH.disarm_if(parcel.0.owner);
+    let (sender, waiting) = mpsc::channel::<Parcel>();
+    let handle = app.clone();
+    let spawned = crate::guard::spawn("strip-paste", 256 * 1024, move || {
+        if let Ok(parcel) = waiting.recv() {
+            hand_over(&handle, parcel, asked, true);
+        }
+    });
+    let unsent = match spawned {
+        Ok(()) => sender.send(parcel).err().map(|e| e.0),
+        Err(_) => Some(parcel),
+    };
+    if let Some(parcel) = unsent {
+        hand_over(app, parcel, asked, false);
+    }
+}
+
+/// Hands the app the foreground and confirms it (only when `back`), hides the strip without activating anything, then delivers; the `handback` time runs from the command. Input: the app, the Paste, when the command came and whether to hand back.
+fn hand_over(app: &AppHandle, (retired, window, text): Parcel, asked: Instant, back: bool) {
+    let replace = Replace::new(&retired.session.program, asked);
+    let strip = window.as_ref().and_then(window_guard::handle).unwrap_or(0);
+    let handback = (back && hand_back(strip, &retired.session.target)).then(|| replace.since());
+    if strip != 0 {
+        platform::hide_window(strip);
+    }
+    let (program, target, row) = (retired.session.program.clone(), retired.session.target.clone(), retired.row.clone());
+    preview::deliver(app, &row, &program, target, text, Handed { replace, handback, end: Box::new(move || retired.end(window)) });
+}
+
+/// A strip that goes while it is in front leaves Windows to pick the next window, and over Edge it picked another of Edge's top-level windows, so the app never came back. While the strip is in front Cue owns the foreground, so handing it to the app first is honoured. The test is on the strip's own handle, never the label again, so an older strip cannot raise its app over a newer strip; the app is raised only while its handle still names the same process and thread (`state::hands_back`). Asked once, then confirmed by the foreground-change event within `HAND_BACK_WAIT` (`platform::raise_and_confirm`). Input: the strip's handle (0 when unknown) and the app window kept at the press. Return: whether the app is in front now.
+fn hand_back(strip: isize, back: &Target) -> bool {
+    state::hands_back(strip, platform::foreground_window(), back, &platform::window_owner(back.window))
+        && platform::raise_and_confirm(back.window, HAND_BACK_WAIT)
+}
+
+/// Closes `window` the way the user sees a strip go (Escape, a second press, a click away, the watchdog): gives the app the foreground when that very strip is in front (`state::hands_back`), asking once without waiting (this runs on the window event loop), then destroys it. Input: the strip window to destroy and the app window to return to.
 fn hand_back_and_destroy(window: tauri::WebviewWindow, back: &Target) {
     let strip = window_guard::handle(&window).unwrap_or(0);
     if state::hands_back(strip, platform::foreground_window(), back, &platform::window_owner(back.window)) {
@@ -172,7 +235,7 @@ fn hand_back_and_destroy(window: tauri::WebviewWindow, back: &Target) {
     let _ = window.destroy();
 }
 
-/// Focus moved to or from the window: once it has held the keyboard, losing it (a click elsewhere) closes it, unless the window is still in front (taking the keyboard makes WebView2 report a loss and a gain while the window stays in front, so without this the strip closed at once over Edge and Notepad). Input: the app and whether it gained focus.
+/// Focus moved to or from the window: a pasted strip's number is retired, so its blur does nothing; once it has held the keyboard, losing it (a click elsewhere) closes it, unless the window is still in front (taking the keyboard makes WebView2 report a loss and a gain while the window stays in front, so without this the strip closed at once over Edge and Notepad). Input: the app and whether it gained focus.
 pub fn on_focus(app: &AppHandle, focused: bool) {
     let owner = state().window;
     if focused {

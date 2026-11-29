@@ -52,8 +52,6 @@ pub enum Reason {
     Field,
     /// The app runs as administrator.
     Elevated,
-    /// The strip or preview window was still there when the wait for its Destroyed event ran out.
-    WindowOpen,
     /// The saved action's output is Copy.
     CopyOutput,
     /// The saved actions changed while the strip was open.
@@ -74,7 +72,6 @@ pub fn replace_line(sent: End, reason: Reason, handback: Option<Duration>, total
         Reason::Focus => "focus",
         Reason::Field => "field",
         Reason::Elevated => "elevated",
-        Reason::WindowOpen => "window-open",
         Reason::CopyOutput => "copy-output",
         Reason::ActionsChanged => "actions-changed",
         Reason::Failed => "failed",
@@ -102,9 +99,9 @@ pub struct Replace {
 }
 
 impl Replace {
-    /// Starts timing a Paste now. Input: the program the result goes to.
-    pub fn new(exe: &str) -> Replace {
-        Replace { asked: Instant::now(), exe: exe.to_string() }
+    /// Times a Paste from the moment its command came. Input: the program the result goes to and that moment.
+    pub fn new(exe: &str, asked: Instant) -> Replace {
+        Replace { asked, exe: exe.to_string() }
     }
 
     /// The time since the Paste command. Return: the duration.

@@ -1,6 +1,6 @@
 //! File: strip/state.rs
 //! Purpose: The open strip's state with no app handle, so its rules are tested without the OS: the ready/open handshake that sends the open event exactly once whichever side comes first, the session check every command makes, the window round each card the page measures, and the result Paste may deliver (that of the run the page accepted).
-//! Contents: Session — one open strip; State — the window's number, the page's readiness, the session and the window to return to, with `owns`, `retire`, the handshake, the session check, cancel's new run session and the first placement; Session::publish — keep a run's result only while the run is current; hands_back — whether a close gives the app the foreground; Row — a row as the open event carries it; rows — the rows to send, results only for a text under `EXACT_LIMIT`.
+//! Contents: Session — one open strip; State — the window's number, the page's readiness, the session and the window to return to, with `owns`, `retire`, `live`, Paste's retirement (`paste`), the handshake, the session check, cancel's new run session and the first placement; Session::publish — keep a run's result only while the run is current; hands_back — whether a close gives the app the foreground; Row — a row as the open event carries it; rows — the rows to send, results only for a text under `EXACT_LIMIT`.
 
 use std::time::Instant;
 
@@ -92,6 +92,19 @@ impl State {
             self.session = None;
         }
         owned
+    }
+
+    /// Whether a window is built and not yet retired by Paste; a close from a pasted strip's page must not destroy it before its delivery ends. Return: the answer.
+    pub fn live(&self) -> bool {
+        self.window != 0
+    }
+
+    /// Paste of run `seq` of row `id` in session `session`: takes the session and retires the window's number in one step under the caller's lock, so every later command, blur and watchdog of that strip finds nothing while a strip built afterwards keeps its own. An empty or missing result changes nothing, so the strip stays. Input: the session number, the row id and the run number. Return: the session, the result and the retired window's number; Err with the sentence for the page.
+    pub fn paste(&mut self, session: u64, id: &str, seq: u64) -> Result<(Session, String, u64), &'static str> {
+        let found = self.session(session).and_then(|x| x.result_of(id, seq));
+        let text = found.filter(|t| !t.trim().is_empty()).ok_or("There is no result to paste.")?;
+        let taken = self.session.take().ok_or("This strip is closed.")?;
+        Ok((taken, text, std::mem::take(&mut self.window)))
     }
 
     /// Claims the open event when both the page and a session are there and it is not sent yet. Return: whether the caller must send it now.

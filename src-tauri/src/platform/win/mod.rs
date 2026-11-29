@@ -1,6 +1,6 @@
 //! File: win/mod.rs
 //! Purpose: Windows backend for `platform`.
-//! Contents: watch_typing / stop_typing — the keyboard watcher for snippet expansion; watch_clipboard / stop_clipboard_watch — copied text, for a note collecting it; local_time; play_wav (the OS end of `sound`); float_window / place_window; foreground_app name, insert (typing and paste), selection read (`read`, `text_read`: the one read for Transform Text and the dictionary, with its `Grace`; `press_target` at the press, `menu_open_at_press` on the worker, `wake_clipboard_waits` for a cancel, which also ends a grace), speaker mute, text before the cursor, submit key, clipboard primitives, elevation and IME checks, overlay window (made on first use, `host`), `front_watch` (what closes the dictionary window when the user clicks or switches away), tray popup menu, working-set trim, deferred directory removal, process helpers for the speech worker, zip unpacking, the pointer and monitor work area (`monitor`, the one placement path), start_input_pump / wake_input / send_keys / send_menu_mask / os_modifiers (the keyboard thread of the `input` module and its marked key sending).
+//! Contents: watch_typing / stop_typing — the keyboard watcher for snippet expansion; watch_clipboard / stop_clipboard_watch — copied text, for a note collecting it; local_time; play_wav (the OS end of `sound`); float_window / place_window / hide_window; foreground_app name, insert (typing and paste), selection read (`read`, `text_read`: the one read for Transform Text and the dictionary, with its `Grace`; `press_target` at the press, `menu_open_at_press` on the worker, `wake_clipboard_waits` for a cancel, which also ends a grace), speaker mute, text before the cursor, submit key, clipboard primitives, elevation and IME checks, overlay window (made on first use, `host`), `front_watch` (what closes the dictionary window when the user clicks or switches away), tray popup menu, working-set trim, deferred directory removal, process helpers for the speech worker, zip unpacking, the pointer and monitor work area (`monitor`, the one placement path), start_input_pump / wake_input / send_keys / send_menu_mask / os_modifiers (the keyboard thread of the `input` module and its marked key sending).
 
 mod app_ids;
 mod app_name;
@@ -56,7 +56,7 @@ pub use clipboard::unicode_text as clipboard_text;
 pub use clock::local_time;
 pub use context::focused_is_password;
 pub use disk::free_bytes;
-pub use focus::{capture_target, focus_window, foreground_window, press_target, raise_window, window_owner};
+pub use focus::{capture_target, focus_window, foreground_window, press_target, raise_and_confirm, raise_window, window_owner};
 pub use front_watch::{class_and_owner, in_front, roots, watch as watch_front, FrontWatch};
 pub use grab::{
     close_selector, grab_region, ocr::languages as ocr_languages, ocr::recognize as recognize_text,
@@ -79,7 +79,7 @@ pub use screen::pointer_box;
 pub use sound::play_wav;
 pub use text_read::{read, wake as wake_clipboard_waits, Grace};
 pub use theme::system_uses_dark_theme;
-pub use topmost::{float_window, place_window};
+pub use topmost::{float_window, hide_window, place_window};
 pub use typing::{stop as stop_typing, watch as watch_typing};
 
 /// Whether the focused app is one Cue's input cannot reach (it runs as administrator while Cue does not).

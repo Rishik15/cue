@@ -70,6 +70,11 @@ pub fn foreground_window() -> isize {
 /// Twin of the Windows `raise_window`: no window is raised.
 pub fn raise_window(_window: isize) {}
 
+/// Twin of the Windows `raise_and_confirm`: false, no window is brought to the front.
+pub fn raise_and_confirm(_window: isize, _limit: std::time::Duration) -> bool {
+    false
+}
+
 /// Twin of the Windows `window_owner`: the window alone, no process or thread is known.
 pub fn window_owner(window: isize) -> super::Target {
     super::Target::window_only(window)
@@ -339,6 +344,9 @@ pub fn float_window(_window: isize) {}
 
 /// Twin of the Windows `place_window`: the window is left alone.
 pub fn place_window(_window: isize, _bounds: super::Rect) {}
+
+/// Twin of the Windows `hide_window`: the window is left alone.
+pub fn hide_window(_window: isize) {}
 
 /// Twin of the Windows `local_time`: 1970-01-01 until this platform has a clock, so placeholders still work, with that date.
 pub fn local_time() -> super::LocalTime {

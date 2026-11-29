@@ -23,8 +23,8 @@ const LEAVE_MS = 80;
 /** Whether the system asks for less motion. Return: the answer. */
 export const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** Closes the window through Rust at once (the page holds no other way to close it; a hidden window that never shows is closed by Rust's watchdog). Return: a promise that never rejects. */
-export const closeStrip = () => invoke("strip_close").catch(() => undefined);
+/** Closes the window through Rust at once (the page holds no other way to close it; a hidden window that never shows is closed by Rust's watchdog). Input: the sentence Rust shows the user, for a malformed reply. Return: a promise that never rejects. */
+export const closeStrip = (problem?: string) => invoke("strip_close", problem === undefined ? {} : { problem }).catch(() => undefined);
 
 /** The card's way out: `closing` (it is fading and takes no more keys) and `leave`, which fades it, then does `then` (by default closes the window); a second call while it fades does nothing, and under reduced motion `then` runs at once. Return: both. */
 function useLeave() {

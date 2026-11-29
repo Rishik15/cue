@@ -1,15 +1,17 @@
 /**
  * File: strip/useMorph.ts
- * Purpose: How the Transform Text card follows its views. Each change is measured once after layout (in a microtask, so the first measure works while the window is still hidden; later size changes, such as the list filtering, are caught by a ResizeObserver). Rust places the window round each measured card (`strip_place`): the card's place is fixed by the first one, at the mouse pointer, and the window only changes its far edges, so the card never moves; Rust answers the side of the pointer the card is on and its room there (`Frame`). A view change asks the window once for the larger of the old and new card and waits until the page has that room, then eases the card's own size to the new one (`.morph`, 160 ms ease-out), and trims the window to the new card once the ease ends (the trim keeps the window's corner, so the card stays put). While an ease runs the window keeps the largest size it has passed through. Never a resize per frame. The card shows itself once Rust has placed and shown the window; a refusal or a malformed answer closes the strip.
- * Contents: MORPH_MS; roomFor — waits until the page has a window's room; useWindow — the window's size requests; useMorph — the card's size, side, room and visibility, and the scheduler the views call.
+ * Purpose: How the Transform Text card follows its views. Each change is measured once after layout (in a microtask, so the first measure works while the window is still hidden; later size changes, such as the list filtering, are caught by a ResizeObserver). Rust places the window round each measured card (`strip_place`): the card's place is fixed by the first one, at the mouse pointer, and the window only changes its far edges, so the card never moves; Rust answers the side of the pointer the card is on and its room there (`Frame`). A view change asks the window once for the larger of the old and new card and waits until the page has that room, then eases the card's own size to the new one (`.morph`, 160 ms ease-out), and trims the window to the new card once the ease ends (the trim keeps the window's corner, so the card stays put). While an ease runs the window keeps the largest size it has passed through. Never a resize per frame. The card shows itself once Rust has placed and shown the window; a refusal closes the strip, and a malformed answer closes it with a sentence the user sees.
+ * Contents: MALFORMED; MORPH_MS; roomFor — waits until the page has a window's room; useWindow — the window's size requests; useMorph — the card's size, side, room and visibility, and the scheduler the views call.
  */
 import { createSignal, onCleanup } from "solid-js";
-import { read } from "../ipc";
+import { read, reason } from "../ipc";
 import type { Box } from "../ui/FloatingCard";
 import { isFrame, type Frame, type Open } from "./payload";
 import { PANEL, steps } from "./place";
 import { closeStrip, still } from "./useStrip";
 
+/** What the user is told when Rust's answer to a placement is malformed. */
+const MALFORMED = "The strip could not be placed.";
 /** How long the card's size takes to change between views, as `.morph` in styles.css. */
 const MORPH_MS = 160;
 /** The longest wait for the page to take a larger window's size before the card eases anyway. */
@@ -42,13 +44,13 @@ function useWindow(open: Open) {
   let asked: Box | undefined;
   let held: Box | undefined;
   let calls = 0;
-  /** Asks Rust for the window round a card of `card` size unless it already has it, and takes Rust's answer; a refusal or a malformed answer closes the strip. Input: the card size. Return: the request. */
+  /** Asks Rust for the window round a card of `card` size unless it already has it, and takes Rust's answer; a refusal closes the strip, and a malformed answer closes it with the sentence `read` carries, which Rust shows. Input: the card size. Return: the request. */
   const place = (card: Box) => {
     if (same(asked, card)) return Promise.resolve();
     asked = card;
-    return read("strip_place", isFrame, "The strip could not be placed.", { session: open.session, card }).then(
+    return read("strip_place", isFrame, MALFORMED, { session: open.session, card }).then(
       (f) => (setFrame(f), setHidden(false), roomFor(f)),
-      () => void closeStrip(),
+      (e: unknown) => void closeStrip(reason(e) === MALFORMED ? MALFORMED : undefined),
     );
   };
   onCleanup(() => clearTimeout(trim));

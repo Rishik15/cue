@@ -70,8 +70,8 @@ fn a_replace_line_names_its_end() {
         "text: replace sent ok in winword handback 40 total 95"
     );
     assert_eq!(
-        replace_line(End::NotDone, Reason::WindowOpen, None, ms(2001), "notepad"),
-        "text: replace notdone window-open in notepad handback - total 2001"
+        replace_line(End::NotDone, Reason::Focus, None, ms(12), "notepad"),
+        "text: replace notdone focus in notepad handback - total 12"
     );
 }
 
@@ -87,7 +87,6 @@ fn every_replace_word_is_written() {
         (Reason::Focus, "focus"),
         (Reason::Field, "field"),
         (Reason::Elevated, "elevated"),
-        (Reason::WindowOpen, "window-open"),
         (Reason::CopyOutput, "copy-output"),
         (Reason::ActionsChanged, "actions-changed"),
         (Reason::Failed, "failed"),
