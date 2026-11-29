@@ -109,9 +109,13 @@ impl Board {
         lock(&self.marks).resets != press.resets
     }
 
-    /// Waits until every key of the press's chord is up. Input: the press and the cancel question (asked under the board's lock: it must only read atomics). Return: the release moment, or why the wait stopped.
+    /// Waits until every key of the press's chord is up. A release latched before a delayed worker waits counts only when it was recorded within `HOLD_LIMIT` of the press. Input: the press and the cancel question (asked under the board's lock: it must only read atomics). Return: the release moment, or why the wait stopped (`Held` for a release recorded past the limit).
     pub fn wait_release(&self, press: &Press, cancel: &dyn Fn() -> Option<Stop>) -> Result<Instant, Stop> {
-        self.wait(press, cancel, |marks| marks.released.iter().find(|r| r.0 == press.id).map(|r| r.1))
+        let at = self.wait(press, cancel, |marks| marks.released.iter().find(|r| r.0 == press.id).map(|r| r.1))?;
+        if at > press.at + HOLD_LIMIT {
+            return Err(Stop::Held);
+        }
+        Ok(at)
     }
 
     /// Waits until no modifier is down (`down_now`), sleeping until the reducer's next all-up edge each time one is. Input: the press, Windows' physical state, the reducer's held set and the cancel question. Return: Ok when all are up, or why the wait stopped.

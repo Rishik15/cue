@@ -25,6 +25,7 @@ const BEHAVIOR: Record<string, string> = { Hold: "Hold", Toggle: "Toggle", Auto:
 const BEHAVIOR_HINT = "Hold records while the key is down. Toggle starts on one press and stops on the next";
 const MIN_LENGTH: Record<string, number> = { Off: 0, "0.2 Seconds": 200, "0.3 Seconds": 300, "0.5 Seconds": 500 };
 
+/** Dictation statistics for the chosen range, as an overview of numbers or an activity heatmap. Return: the section. */
 function StatisticsSection() {
   const stats = useStats();
   const [tab, setTab] = createSignal("Overview");
@@ -80,6 +81,7 @@ function MicrophoneSection() {
   );
 }
 
+/** The shortcut behavior and the longest and shortest recording. Return: the section. */
 function RecordingSection() {
   const max = useChoice("max_record_secs", MAX_LENGTH, 1200);
   const min = useChoice("min_record_ms", MIN_LENGTH, 300);
@@ -95,6 +97,7 @@ function RecordingSection() {
   );
 }
 
+/** Whether the recording overlay shows, and where. Return: the section. */
 function OverlaySection() {
   const [show, setShow] = useSetting("show_overlay", true);
   const [position, setPosition] = useSetting("overlay_position", "Bottom");
@@ -108,6 +111,7 @@ function OverlaySection() {
   );
 }
 
+/** Where dictated text goes (pasted, copied or both), clipboard restore, matching surrounding text and the submit key. Return: the section. */
 function OutputSection() {
   const action = useChoice("output_action", ACTIONS, "Insert");
   const [restore, setRestore] = useSetting("restore_clipboard", true);
@@ -125,6 +129,7 @@ function OutputSection() {
   );
 }
 
+/** Filler-word removal and the custom words to listen for or swap. Return: the section. */
 function VocabularySection() {
   const [fillers, setFillers] = useSetting("remove_fillers", true);
   const [words, setWords] = useSetting("vocabulary", "");
@@ -144,6 +149,7 @@ function VocabularySection() {
   );
 }
 
+/** The Dictation page: its settings sections above the Dictation rules. Return: the page. */
 export function Dictation() {
   return (
     <Rules

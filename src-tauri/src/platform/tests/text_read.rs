@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::input::Stop;
 use crate::platform::read_end::Miss;
-use crate::platform::text_read::{grace, in_place, read, Barrier, Clip, Desk, Ended, Span, Waited};
+use crate::platform::text_read::{grace, in_place, read, Barrier, Clip, Desk, Ended, Span, Spans, Waited, KEPT_SPANS};
 use crate::platform::{Read, ReadOutcome, Refusal, Target};
 
 /// Milliseconds as a duration.
@@ -33,7 +33,7 @@ struct Fake {
     send: Result<(), String>,
     /// The clipboard update, ms after the send.
     update: Option<u64>,
-    /// A new read or cancel ending the grace, ms after the send.
+    /// A new read ending the grace, ms after the send.
     ended: Option<u64>,
     clip: Clip,
     /// The foreground window and the clipboard owner's process when the copy is read; when set, the proof is the desk's real rule (`in_place` and an owner in the target's process) instead of `clip.proved`.
@@ -280,7 +280,7 @@ fn a_late_copy_is_restored_only_when_proved() {
     assert!(late.is_none() && steps.ends_with(&["grace", "dropped"]));
 }
 
-/// A new read (or a cancel) during the grace ends it; an update that had already come is restored first.
+/// A new read during the grace ends it (a cancel does not: restore wins over cancel); an update that had already come is restored first.
 #[test]
 fn a_new_read_ends_the_grace() {
     let mut fake = Fake { update: Some(800), ended: Some(500), ..Fake::happy() };
@@ -410,6 +410,21 @@ fn a_cancel_at_each_stage_sends_nothing_after_it() {
     assert_eq!(fake.steps().last(), Some(&"free"));
 }
 
+/// Escape after the copy keys, no update by the deadline: the read ends cancelled at the deadline, but its listener and borrowed clipboard stay through the grace, so the target's proved copy at 500 ms is still put back (restore wins over cancel) and the outcome stays the cancel.
+#[test]
+fn a_cancelled_read_still_restores_a_late_copy() {
+    let mut fake = Fake { stop_after: Some(("send", Stop::Escape)), update: Some(500), ..Fake::happy() };
+    let ended = go(&mut fake);
+    assert_eq!((&ended.read, ended.trace.outcome), (&Read::Cancelled(Stop::Escape), ReadOutcome::Escape));
+    assert_eq!(ended.at - fake.start, fake.sent.unwrap() + ms(300));
+    assert!(ended.waits_for_late());
+    let log = fake.log.0.clone();
+    let trace = grace(fake, ended);
+    assert_eq!((trace.late, trace.outcome), (Some(ms(500)), ReadOutcome::Escape));
+    let steps = log.lock().unwrap().clone();
+    assert_eq!(steps[steps.len() - 5..], ["grace", "admit", "clip", "restore", "dropped"]);
+}
+
 /// The sentences each refusal shows: a password field and a focus that moved show nothing.
 #[test]
 fn each_refusal_has_its_sentence() {
@@ -436,6 +451,40 @@ fn notes_skip_only_updates_inside_a_read() {
 fn an_earlier_read_never_closes_a_later_span() {
     let later = Span::open(2, 20).closed(1, 15);
     assert!(later.covers(21) && later.covers(400));
+}
+
+/// The watcher takes the first read's copy (11) and is paused; that read restores (12) and ends, and a second read opens its span at 12 before the watcher classifies 11: the copy is still the first read's and stays out of Notes.
+#[test]
+fn a_delayed_watcher_still_finds_an_earlier_reads_copy() {
+    let mut spans = Spans::new();
+    spans.began(1, 10);
+    let captured = 11;
+    spans.ended(1, 12);
+    spans.began(2, 12);
+    assert!(spans.covers(captured));
+    assert!(spans.covers(12), "the first read's restore");
+}
+
+/// A read closes its span at the sequence its restore wrote: a user copy that comes after the restore, before the read's cleanup ran, is collected.
+#[test]
+fn a_copy_after_the_restore_is_the_users() {
+    let mut spans = Spans::new();
+    spans.began(1, 10);
+    spans.ended(1, 12);
+    assert!(!spans.covers(13));
+    assert!(!spans.covers(10));
+}
+
+/// Only the latest reads are kept: a span older than `KEPT_SPANS` reads is forgotten, while the newest still covers its own copy.
+#[test]
+fn only_the_latest_spans_are_kept() {
+    let mut spans = Spans::new();
+    for read in 0..=KEPT_SPANS as u32 {
+        spans.began(u64::from(read), read * 10);
+        spans.ended(u64::from(read), read * 10 + 2);
+    }
+    assert!(!spans.covers(1));
+    assert!(spans.covers(KEPT_SPANS as u32 * 10 + 1));
 }
 
 /// The foreground sign: the target's window always counts; a window of Cue's own process counts only for a late copy (the Search window a lookup opened at the deadline took the foreground); another window, or none, never does.

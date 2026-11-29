@@ -1,4 +1,5 @@
 /**
+ * File: dictationContract.test.ts
  * Purpose: Contract between the Dictation page and the Rust side: every setting the page writes is read by Rust under the same key, with the same default, and every value a choice stores is one Rust understands (a name it compares (the default needs none: Rust falls back to it), or a number inside the range it clamps to).
  * Contents: sources read as text (the page, `prefs.rs`, `mode.rs`, `deliver.rs`, `mute.rs`); `reader` — the one Rust consumer of each setting; `choices` and `settings` — what the page declares; the contract tests (no insert method among them).
  */

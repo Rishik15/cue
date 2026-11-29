@@ -1,7 +1,8 @@
 //! File: platform/text_read.rs
-//! Purpose: The one way Cue reads a selection, decided here over the signals a desk reports, with no operating system call: wait for the shortcut's release, refuse an administrator app or a password field before any key, take the clipboard gate, leave a menu the shortcut's Alt opened, borrow the clipboard and listen, check the keys, the clipboard and the focus right before the copy keys, wait at most `READ_DEADLINE` for the update, use it only when proved, put the user's clipboard back; and after "nothing", a short grace in which a late copy is still put back. The Windows desk (`win::text_read`) gives the signals; tests give scripted ones.
-//! Contents: READ_DEADLINE / GRACE; Desk — the signals and steps a read needs; Waited — how a wait for the update ended; Clip — what the clipboard held after the update; Ended — a read's result and trace, with the moment the copy keys went out when a late copy may still come (`waits_for_late`); read / Halt / ready / copy / judge — the read, why it ends before the copy keys, the steps before them, the copy and what it means; grace — the wait for a late copy, then the desk and the barrier go; in_place — the foreground sign of a copy's proof; Barrier / Hold — a new read waits for a running grace to be over; grace — the wait for a late copy; Span — the clipboard sequence numbers a read's own copies fall in (Notes skips them).
+//! Purpose: The one way Cue reads a selection, decided here over the signals a desk reports, with no operating system call: wait for the shortcut's release, refuse an administrator app or a password field before any key, take the clipboard gate, leave a menu the shortcut's Alt opened, borrow the clipboard and listen, check the keys, the clipboard and the focus right before the copy keys, wait at most `READ_DEADLINE` for the update, use it only when proved, put the user's clipboard back; and after no update by the deadline ("nothing" or a cancel), a short grace in which a late copy is still put back. The Windows desk (`win::text_read`) gives the signals; tests give scripted ones.
+//! Contents: READ_DEADLINE / GRACE; Desk — the signals and steps a read needs; Waited — how a wait for the update ended; Clip — what the clipboard held after the update; Ended — a read's result and trace, with the moment the copy keys went out when a late copy may still come (`waits_for_late`); read / Halt / ready / copy / judge — the read, why it ends before the copy keys, the steps before them, the copy and what it means; grace — the wait for a late copy, then the desk and the barrier go; in_place — the foreground sign of a copy's proof; Barrier / Hold — a new read waits for a running grace to be over; grace — the wait for a late copy; Span — the clipboard sequence numbers a read's own copies fall in (Notes skips them); Spans / KEPT_SPANS — the spans of the latest reads, so a delayed Notes watcher still classifies a copy against the read it came from.
 
+use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -42,7 +43,7 @@ pub(crate) trait Desk {
     fn unchanged(&mut self) -> Result<(), Miss>;
     /// Sends the copy keys. Err with why it failed.
     fn send(&mut self) -> Result<(), String>;
-    /// Waits for a clipboard update until `until`; in the `grace` a stop or a new read ends the wait too. Return: how it ended.
+    /// Waits for a clipboard update until `until`; in the `grace` a new read ends the wait too (a stop does not: a late copy is still put back). Return: how it ended.
     fn wait(&mut self, until: Instant, grace: bool) -> Waited;
     /// Reads the clipboard after the update, with whether every sign proves it the target's copy (the foreground sign is `in_place`; `late` for a copy that came in the grace). Err with why it could not be read.
     fn clip(&mut self, late: bool) -> Result<Clip, String>;
@@ -59,7 +60,7 @@ pub(crate) enum Waited {
     Update(Instant),
     /// None came in time.
     Timeout,
-    /// A stop or a new read ended the grace.
+    /// A new read ended the grace.
     Ended,
 }
 
@@ -91,7 +92,7 @@ impl Ended<'_> {
     }
 }
 
-/// Reads the selection of `target`, in this order: release, administrator check, password check, gate, menu, borrow and listen, then (looping while a modifier is held at the send) the modifier wait, the clipboard and focus look and the stop, then the copy keys and the wait for the update. No key goes out after any refusal or stop; once the keys are out the update is still waited for and restored, and a stop then decides the result. "Nothing" is returned at the deadline with the gate freed and `barrier` held (so no new read starts before `grace` is over); `grace` then waits for a late copy. Input: the desk, the target, the press moment and the grace barrier. Return: the result.
+/// Reads the selection of `target`, in this order: release, administrator check, password check, gate, menu, borrow and listen, then (looping while a modifier is held at the send) the modifier wait, the clipboard and focus look and the stop, then the copy keys and the wait for the update. No key goes out after any refusal or stop; once the keys are out the update is still waited for and restored, and a stop then decides the result. With no update by the deadline, "nothing" (or the cancel) is returned with the gate freed and `barrier` held (so no new read starts before `grace` is over); `grace` then waits for a late copy, cancelled or not (restore wins over cancel). Input: the desk, the target, the press moment and the grace barrier. Return: the result.
 pub(crate) fn read<'b>(desk: &mut impl Desk, target: &Target, pressed: Instant, barrier: &'b Barrier) -> Ended<'b> {
     let released = match desk.released() {
         Ok(at) => at,
@@ -140,7 +141,7 @@ fn ready(desk: &mut impl Desk, released: Option<Instant>) -> Result<(), Halt> {
     }
 }
 
-/// Sends the copy keys and waits for the update until the deadline; "nothing" holds the barrier. Input: the desk, the target and the barrier. Return: the result.
+/// Sends the copy keys and waits for the update until the deadline; no update (nothing or a cancel) holds the barrier. Input: the desk, the target and the barrier. Return: the result.
 fn copy<'b>(desk: &mut impl Desk, target: &Target, barrier: &'b Barrier) -> Ended<'b> {
     if desk.send().is_err() {
         return end(desk, Read::Refused(Refusal::SendFailed), ReadOutcome::SendFailed);
@@ -149,10 +150,9 @@ fn copy<'b>(desk: &mut impl Desk, target: &Target, barrier: &'b Barrier) -> Ende
     let Waited::Update(at) = desk.wait(sent + READ_DEADLINE, false) else {
         let at = desk.now();
         desk.free();
-        let (read, outcome, pending) = match desk.stopped() {
-            Some(stop) => (Read::Cancelled(stop), outcome_of_stop(stop), None),
-            None => (Read::Nothing, ReadOutcome::Timeout, Some((sent, barrier.hold()))),
-        };
+        let (read, outcome) =
+            desk.stopped().map_or((Read::Nothing, ReadOutcome::Timeout), |stop| (Read::Cancelled(stop), outcome_of_stop(stop)));
+        let pending = Some((sent, barrier.hold()));
         return Ended { read, trace: ReadTrace::ended(outcome), at, left: None, pending };
     };
     let (read, outcome, left) = match desk.clip(false) {
@@ -178,7 +178,7 @@ fn judge(desk: &mut impl Desk, clip: Clip, target: &Target) -> (Read, ReadOutcom
     }
 }
 
-/// After a read that found nothing because no update came in time: waits up to `GRACE` past the deadline for a late update, which is put back (gate taken again, only when proved, unless something newer came); a stop or a new read ends the wait, after restoring an update that had already come. Then the desk is dropped (its listener, borrow and owner window go) and only then the barrier is let go, so a new read never overlaps any of it. Any other read only drops its desk. A late restore leaves no baseline (`Ended::left` stays None), so a later fallback keeps its result rather than overwrite. Input: the desk (consumed) and the read. Return: its trace with the late time (from the copy keys).
+/// After a read that had no update in time (nothing, or a cancel): waits up to `GRACE` past the deadline for a late update, which is put back (gate taken again, only when proved, unless something newer came); a new read ends the wait, after restoring an update that had already come, and a cancel does not. Then the desk is dropped (its listener, borrow and owner window go) and only then the barrier is let go, so a new read never overlaps any of it. Any other read only drops its desk. A late restore leaves no baseline (`Ended::left` stays None), so a later fallback keeps its result rather than overwrite. Input: the desk (consumed) and the read. Return: its trace with the late time (from the copy keys).
 pub(crate) fn grace<D: Desk>(mut desk: D, ended: Ended) -> ReadTrace {
     let mut trace = ended.trace;
     let Some((sent, hold)) = ended.pending else { return trace };
@@ -198,7 +198,7 @@ pub(crate) fn in_place(target: &Target, front: &Target, cue_pid: u32, late: bool
     front.window != 0 && (target.same_as(front) || (late && front.pid == cue_pid))
 }
 
-/// The one-at-a-time rule between a read's grace and the next read: a read that found nothing holds it from the moment it returns until its grace is over and its desk is gone; every read starts by counting itself (which ends a running grace, `newer`) and waiting until no grace holds it.
+/// The one-at-a-time rule between a read's grace and the next read: a read with no update by the deadline holds it from the moment it returns until its grace is over and its desk is gone; every read starts by counting itself (which ends a running grace, `newer`) and waiting until no grace holds it.
 pub(crate) struct Barrier {
     state: Mutex<Count>,
     freed: Condvar,
@@ -297,5 +297,38 @@ impl Span {
     /// Whether the update at sequence `seq` came from inside the read. Input: the number. Return: the answer.
     pub fn covers(&self, seq: u32) -> bool {
         seq > self.from && self.to.is_none_or(|to| seq <= to)
+    }
+}
+
+/// How many reads' spans `Spans` keeps: a Notes watcher classifies a copy within moments of it, never reads later.
+pub(crate) const KEPT_SPANS: usize = 8;
+
+/// The spans of the latest reads: a copy taken during one read and classified after a later read began is still judged against the read it came from.
+pub(crate) struct Spans(VecDeque<Span>);
+
+impl Spans {
+    /// No span yet. Return: the empty set.
+    pub const fn new() -> Spans {
+        Spans(VecDeque::new())
+    }
+
+    /// Read `read` sends its copy keys at sequence `from`; the oldest span is dropped past `KEPT_SPANS`. Input: the read's number and the sequence.
+    pub fn began(&mut self, read: u64, from: u32) {
+        if self.0.len() == KEPT_SPANS {
+            self.0.pop_front();
+        }
+        self.0.push_back(Span::open(read, from));
+    }
+
+    /// Read `read` ended at sequence `to` (what its restore wrote); other reads' spans are left alone. Input: the read's number and the sequence.
+    pub fn ended(&mut self, read: u64, to: u32) {
+        for span in &mut self.0 {
+            *span = span.closed(read, to);
+        }
+    }
+
+    /// Whether the update at sequence `seq` came from inside any kept read. Input: the number. Return: the answer.
+    pub fn covers(&self, seq: u32) -> bool {
+        self.0.iter().any(|span| span.covers(seq))
     }
 }

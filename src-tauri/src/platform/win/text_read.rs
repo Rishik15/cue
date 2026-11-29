@@ -1,6 +1,6 @@
 //! File: win/text_read.rs
 //! Purpose: The Windows desk of the one selection read (`platform::text_read`): the release and modifier waits of the press board, the elevation and password checks, the clipboard gate, Notepad's menu, the borrow and change listener, the copy keys (Ctrl+Shift+C in a terminal), the update wait on the clipboard owner window, the origin proofs and the conditional restore. Writes the read's `text: read` line and the harness lines `selection: copied in`, `selection: no clipboard update`, `not provably` and `selection: the focus`.
-//! Contents: read — the read (after a press, or after a click with no release wait), returning its result and its `Grace`; Grace — the wait for a late copy, run when dropped; wake — a cancel wakes the gate waiters and a grace; WinDesk — the desk; end_grace — a new read ends a grace still running and waits for it (`BARRIER`); wait_on — the update wait, queued updates first; copy_keys — the copy chord for a window; baseline / copy_over_read — the clipboard the last read's restore left, and copy a result only over it.
+//! Contents: read — the read (after a press, or after a click with no release wait), returning its result and its `Grace`; Grace — the wait for a late copy, run when dropped; wake — a cancel wakes the gate waiters (a grace runs on: restore wins over cancel); WinDesk — the desk; end_grace — a new read ends a grace still running and waits for it (`BARRIER`); wait_on — the update wait, queued updates first; copy_keys — the copy chord for a window; baseline / copy_over_read — the clipboard the last read's restore left, and copy a result only over it.
 
 use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -23,14 +23,14 @@ use crate::platform::{Read, Refusal, Target, Trigger};
 
 /// Counts reads and is held from a "nothing" read's return until its grace is over and its desk gone, so a new read never overlaps either.
 static BARRIER: Barrier = Barrier::new();
-/// The clipboard owner window of the grace that is running, 0 for none, so a cancel or a new read can wake its wait.
+/// The clipboard owner window of the grace that is running, 0 for none, so a new read can wake its wait.
 static GRACE_WINDOW: AtomicIsize = AtomicIsize::new(0);
 /// The clipboard sequence the last read's restore left when it put the user's clipboard back (`Ended::left`: Cue's own value), `NO_READ` before any: a result may be copied over it (`copy_over_read`, `paste_over`'s rescue), never over a newer or foreign copy. A read that restored nothing (no copy, an unproved one, a newer copy kept) leaves it as it was.
 static LEFT: AtomicU64 = AtomicU64::new(NO_READ);
 /// `LEFT` before any read restored the clipboard (no clipboard sequence is this large).
 const NO_READ: u64 = u64::MAX;
 
-/// Reads the selection of `target` once the shortcut's keys are up (`platform::text_read::read` gives the order and the rules). Logs its `text: read` line, at once or, after "nothing", when the grace ends. Input: the window-level target taken at the press (with `menu_open` set), what started the read and the cancel (atomics only). Return: the result and its `Grace`, which the caller drops once it has shown the result: dropping it waits up to 1 s more for a late copy and puts the user's clipboard back over it. After "nothing" the barrier is already held when this returns, so a flow the caller admits next waits in its own read until the grace is over; never start another read on this thread before dropping the grace.
+/// Reads the selection of `target` once the shortcut's keys are up (`platform::text_read::read` gives the order and the rules). Logs its `text: read` line, at once or, after no update by the deadline ("nothing" or a cancel), when the grace ends. Input: the window-level target taken at the press (with `menu_open` set), what started the read and the cancel (atomics only). Return: the result and its `Grace`, which the caller drops once it has shown the result: dropping it waits up to 1 s more for a late copy and puts the user's clipboard back over it. After no update by the deadline the barrier is already held when this returns, so a flow the caller admits next waits in its own read until the grace is over; never start another read on this thread before dropping the grace.
 pub fn read<'a>(target: &'a Target, trigger: Trigger, cancel: &'a dyn Fn() -> Option<Stop>) -> (Read, Grace<'a>) {
     let id = end_grace();
     let (press, wait) = match trigger {
@@ -49,6 +49,7 @@ pub fn read<'a>(target: &'a Target, trigger: Trigger, cancel: &'a dyn Fn() -> Op
         tx: None,
         before: 0,
         looked: 0,
+        reached: 0,
         sent: false,
     };
     let mut ended = core::read(&mut desk, target, press.at, &BARRIER);
@@ -72,7 +73,7 @@ pub struct Grace<'a> {
 }
 
 impl Drop for Grace<'_> {
-    /// Waits for a late copy (`platform::text_read::grace`), woken by a cancel or a new read, then logs the read's line with the late time.
+    /// Waits for a late copy (`platform::text_read::grace`), woken by a new read, then logs the read's line with the late time.
     fn drop(&mut self) {
         let Some((desk, ended)) = self.pending.take() else { return };
         GRACE_WINDOW.store(desk.owner.as_ref().map_or(0, |o| o.hwnd().0 as isize), Ordering::SeqCst);
@@ -82,10 +83,9 @@ impl Drop for Grace<'_> {
     }
 }
 
-/// A cancel happened: the clipboard gate's waiters and a running grace ask their stop again. Safe on any thread, the hook's included (one short lock and one posted message).
+/// A cancel happened: the clipboard gate's waiters ask their stop again. A running grace is not ended: a late copy is still put back (restore wins over cancel). Safe on any thread, the hook's included (one short lock).
 pub fn wake() {
     clipboard_tx::wake_waits();
-    post_to_grace();
 }
 
 /// Wakes the grace's update wait, if one runs. Safety: posting a no-op message to a window handle; a stale handle only fails.
@@ -117,14 +117,16 @@ struct WinDesk<'a> {
     before: u32,
     /// The sequence the last copy read was at, which the restore is conditional on.
     looked: u32,
+    /// The last clipboard sequence this read wrote or read (its copy, its restore), where its Notes span ends.
+    reached: u32,
     sent: bool,
 }
 
 impl Drop for WinDesk<'_> {
-    /// Ends this read's Notes span at the sequence it leaves (a later read's span is left alone).
+    /// Ends this read's Notes span at the last sequence it wrote or read (`reached`), so a user copy after its restore is collected.
     fn drop(&mut self) {
         if self.sent {
-            clipboard_tx::read_ended(self.id, sequence());
+            clipboard_tx::read_ended(self.id, self.reached);
         }
     }
 }
@@ -133,11 +135,6 @@ impl WinDesk<'_> {
     /// The owner window (made by `borrow`, which every step after it follows). Return: it, or Err when the borrow never made one.
     fn owner(&self) -> Result<&Owner, String> {
         self.owner.as_ref().ok_or_else(|| "The clipboard was not borrowed.".to_string())
-    }
-
-    /// Whether a grace wait should end: a new read began or this read stopped. Atomics and the board only.
-    fn grace_over(&self) -> bool {
-        BARRIER.newer(self.id) || self.press.stopped(self.cancel).is_some()
     }
 }
 
@@ -220,6 +217,7 @@ impl Desk for WinDesk<'_> {
 
     fn send(&mut self) -> Result<(), String> {
         clipboard_tx::read_began(self.id, self.before);
+        self.reached = self.before;
         self.sent = true;
         send(&copy_keys(self.target))
     }
@@ -227,7 +225,7 @@ impl Desk for WinDesk<'_> {
     fn wait(&mut self, until: Instant, grace: bool) -> Waited {
         let Ok(owner) = self.owner() else { return Waited::Timeout };
         let sent = Instant::now();
-        let waited = wait_on(owner, until, &|| grace && self.grace_over());
+        let waited = wait_on(owner, until, &|| grace && BARRIER.newer(self.id));
         match (matches!(waited, Waited::Update(_)), grace) {
             (true, false) => crate::log::note(&format!("selection: copied in {} ms", sent.elapsed().as_millis())),
             (false, false) => crate::log::note(&format!(
@@ -261,13 +259,17 @@ impl Desk for WinDesk<'_> {
             crate::log::note(&format!("selection: the clipboard changed but not provably by the target, nothing used ({signs:?})"));
         }
         self.looked = looked.sequence;
+        self.reached = self.reached.max(looked.sequence);
         Ok(Clip { proved, text: looked.text, html: looked.html, too_large: looked.too_large })
     }
 
     fn restore(&mut self) -> Option<u32> {
         let (Some(borrow), Ok(owner)) = (self.borrow.take(), self.owner()) else { return None };
         match borrow.finish(Ours::Sequence(self.looked), owner, None) {
-            Ok(Restored::Back(left)) => Some(left),
+            Ok(Restored::Back(left)) => {
+                self.reached = self.reached.max(left);
+                Some(left)
+            }
             Ok(Restored::NewerCopy) => None,
             Err(why) => {
                 crate::log::note(&format!("selection: could not put the clipboard back: {why}"));
@@ -282,7 +284,7 @@ impl Desk for WinDesk<'_> {
     }
 }
 
-/// Waits on `owner`'s window messages for a clipboard update until `until`, or until `over` says the wait has ended. Updates already queued count before `over` is asked: messages are served first, and again after the wait, so an update that came just before a cancel or a new read is never lost (its copy is then put back). Input: the owner window, the deadline and the end question. Return: how it ended.
+/// Waits on `owner`'s window messages for a clipboard update until `until`, or until `over` says the wait has ended. Updates already queued count before `over` is asked: messages are served first, and again after the wait, so an update that came just before a new read is never lost (its copy is then put back). Input: the owner window, the deadline and the end question. Return: how it ended.
 fn wait_on(owner: &Owner, until: Instant, over: &dyn Fn() -> bool) -> Waited {
     owner.drain();
     owner.pump_until(until, || owner.updates() > 0 || over());
@@ -321,7 +323,7 @@ mod tests {
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLIPBOARDUPDATE};
 
-    /// A late clipboard update already queued when the grace's end (a cancel or a new read) is already set is still counted, so its copy is put back; with nothing queued the same end returns at once, and with no end the wait runs to its deadline. Safety: posts a message to the owner window this test made on its own thread.
+    /// A late clipboard update already queued when the grace's end (a new read) is already set is still counted, so its copy is put back; with nothing queued the same end returns at once, and with no end the wait runs to its deadline. Safety: posts a message to the owner window this test made on its own thread.
     #[test]
     fn a_queued_update_counts_before_the_end_of_the_grace() {
         let owner = Owner::new().expect("owner window");

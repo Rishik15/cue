@@ -1,5 +1,5 @@
 //! File: input/tests/press.rs
-//! Purpose: The worker side of a press, as pure decisions on the board: a release latched before the wait, a release that wakes it, a reset that is never a release, the 5 s hold limit, a cancel that wakes it promptly with its reason, the final modifier check for every modifier key, and a click's press (no release) that still waits out a held modifier.
+//! Purpose: The worker side of a press, as pure decisions on the board: a release latched before the wait, a release that wakes it, a reset that is never a release, the 5 s hold limit (a latched release recorded past it included), a cancel that wakes it promptly with its reason, the final modifier check for every modifier key, and a click's press (no release) that still waits out a held modifier.
 //! Contents: board tests; `later` — does something on another thread after a pause.
 
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -77,6 +77,18 @@ fn keys_held_past_the_limit_give_held() {
     assert_eq!(board.wait_release(&press, &none), Err(Stop::Held));
     assert!(start.elapsed() >= Duration::from_millis(50));
     assert!(start.elapsed() < Duration::from_secs(1));
+}
+
+/// A release latched before a delayed worker waits counts only when it was recorded within the hold limit: exactly at `press.at + HOLD_LIMIT` it is the release, a moment after it is `Held`, even though the worker only asks later.
+#[test]
+fn a_latched_release_past_the_limit_is_held() {
+    let board = Board::default();
+    let at = Instant::now() - HOLD_LIMIT - Duration::from_secs(2);
+    let (on_time, late) = (board.press(1, at), board.press(2, at));
+    board.released(1, at + HOLD_LIMIT);
+    board.released(2, at + HOLD_LIMIT + Duration::from_millis(1));
+    assert_eq!(board.wait_release(&on_time, &none), Ok(at + HOLD_LIMIT));
+    assert_eq!(board.wait_release(&late, &none), Err(Stop::Held));
 }
 
 /// Escape and a second press wake every wait at once (release, final modifier check) with their own reason.

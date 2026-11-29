@@ -22,7 +22,7 @@ pub use owner::Owner;
 use super::borrow::Borrow;
 use super::clipboard::{sequence, utf16_bytes, with_clipboard_within};
 use crate::lock::lock;
-use crate::platform::text_read::Span;
+use crate::platform::text_read::Spans;
 use gate::{Gate, Held};
 use retry::retry_until;
 use snapshot::Snapshot;
@@ -30,8 +30,8 @@ use staged::Staged;
 
 /// The one gate of the process.
 static GATE: Gate = Gate::new();
-/// The latest selection read's number and the clipboard sequence numbers of its own copies (`read_began` to `read_ended`).
-static READING: Mutex<Option<Span>> = Mutex::new(None);
+/// The latest selection reads' numbers and the clipboard sequence numbers of their own copies (`read_began` to `read_ended`).
+static READING: Mutex<Spans> = Mutex::new(Spans::new());
 /// The longest a caller waits for the gate before it reports Cue busy.
 const ENTER_WITHIN: Duration = Duration::from_secs(5);
 /// The longest a plain copy waits for another program to let go of the clipboard, over all its attempts.
@@ -61,18 +61,17 @@ pub fn wake_waits() {
 
 /// Selection read `id` sends its copy keys at clipboard sequence `before`: updates after it are the read's own until `read_ended`. Input: the read's number and the sequence.
 pub fn read_began(id: u64, before: u32) {
-    *lock(&READING) = Some(Span::open(id, before));
+    lock(&READING).began(id, before);
 }
 
-/// Selection read `id` has put the clipboard back (or given up) at sequence `after`; a span a later read opened is left alone. Input: the read's number and the sequence.
+/// Selection read `id` has put the clipboard back (or given up) at sequence `after`, the last one it wrote or read; other reads' spans are left alone. Input: the read's number and the sequence.
 pub fn read_ended(id: u64, after: u32) {
-    let mut reading = lock(&READING);
-    *reading = reading.map(|span| span.closed(id, after));
+    lock(&READING).ended(id, after);
 }
 
-/// Whether the clipboard update at sequence `seq` came from inside a Cue selection read (from its copy keys to its restore), so a note collecting copies skips it. Input: the sequence. Return: the answer.
+/// Whether the clipboard update at sequence `seq` came from inside one of the latest Cue selection reads (from its copy keys to its restore), so a note collecting copies skips it, even when a later read began before the watcher asked. Input: the sequence. Return: the answer.
 pub fn inside_read(seq: u32) -> bool {
-    lock(&READING).is_some_and(|span| span.covers(seq))
+    lock(&READING).covers(seq)
 }
 
 impl Tx {

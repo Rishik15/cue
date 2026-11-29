@@ -319,7 +319,7 @@ fn refuse_empty(app: &AppHandle, session: u64) {
     notice("Error pasting empty text");
 }
 
-/// Cancel: also stops the selection flow, so a result that arrives later opens nothing. A close of another session (a page whose text was replaced) does nothing; session 0 (a page still loading) closes its window (`closes`). Input: the app, the session the page shows and the box's text.
+/// Cancel: also stops the selection flow, so a result that arrives later opens nothing. A close of another session (a page whose text was replaced) does nothing; session 0 (a page still loading) closes its window (`closes`). Dictated text is in no document, so closing copies it (the box's text first: it may hold the user's edits). Input: the app, the session the page shows and the box's text.
 #[tauri::command]
 pub fn preview_close(app: AppHandle, session: u64, text: Option<String>) {
     let Some((p, window)) = retire(
@@ -332,7 +332,6 @@ pub fn preview_close(app: AppHandle, session: u64, text: Option<String>) {
         return;
     };
     finish(window);
-    // Dictated text is not in any document, so closing the window must not lose it (the box may hold the user's edits).
     if let Some(saved) = p.filter(|p| p.keep).and_then(|p| text.filter(|t| !t.is_empty()).or(p.result)) {
         copy_dictated(&app, &saved, "The dictated text was copied to the clipboard. Paste it with Ctrl+V.");
     }
