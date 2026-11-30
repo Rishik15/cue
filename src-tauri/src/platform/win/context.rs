@@ -19,6 +19,8 @@ use crate::platform::Rect;
 const LOOKBACK: i32 = 3;
 /// How long one question to another process may take, in ms.
 const TIMEOUT_MS: u32 = 200;
+/// The shortest timeout Windows accepts, in ms: measured on Windows, `IUIAutomation2::SetConnectionTimeout` and `SetTransactionTimeout` return E_INVALIDARG (0x80070057) for 1, 40, 45 and 49 and accept 50 to 2000.
+pub const MIN_TIMEOUT_MS: u32 = 50;
 
 /// Field order matters: the automation object is released before COM is uninitialised. Keep a session bound for as long as anything made from it lives.
 pub struct Session {
@@ -32,9 +34,9 @@ impl Session {
         Session::within(TIMEOUT_MS)
     }
 
-    /// Opens a session whose questions to another process each give up after `ms` (at least 1, at most `TIMEOUT_MS`). Input: the budget in ms. Return: the session; None when UI Automation is not available. Safety: creates an automation object on this thread.
+    /// Opens a session whose questions to another process each give up after `ms` (`timeout_for`). Input: the budget in ms. Return: the session; None when UI Automation is not available. Safety: creates an automation object on this thread.
     pub fn within(ms: u32) -> Option<Session> {
-        unsafe { Session::new(ms.clamp(1, TIMEOUT_MS)) }
+        unsafe { Session::new(timeout_for(ms)) }
     }
 
     /// Opens a session only when both timeouts are set: the automation object comes from `CUIAutomation8` (the class that carries `IUIAutomation2`; `CUIAutomation` only when 8 is not registered), and without a timeout a question to a hung app could block for seconds, so then UI Automation is not asked at all. Input: the timeout in ms. Return: the session. Safety: COM is initialised on this thread by the `Com` guard kept in the session.
@@ -58,6 +60,11 @@ impl Session {
     unsafe fn first_selection(&self) -> Option<IUIAutomationTextRange> {
         selection_range(&self.focused()?)
     }
+}
+
+/// The timeout a session is opened with for a budget: at least `MIN_TIMEOUT_MS` (Windows refuses less), at most `TIMEOUT_MS`. Input: the budget in ms. Return: the timeout in ms.
+fn timeout_for(ms: u32) -> u32 {
+    ms.clamp(MIN_TIMEOUT_MS, TIMEOUT_MS)
 }
 
 /// The first selected range of `element`, when it has a text pattern, a selection and is not a password field. Safety: UI Automation calls on an element the caller owns.
@@ -189,15 +196,22 @@ unsafe fn field_of(session: &Session, element: &IUIAutomationElement) -> Option<
 
 #[cfg(test)]
 mod tests {
-    use super::{rects_of, Session};
+    use super::{rects_of, timeout_for, Session, MIN_TIMEOUT_MS, TIMEOUT_MS};
     use crate::platform::Rect;
     use windows::core::Interface;
     use windows::Win32::UI::Accessibility::IUIAutomation2;
 
-    /// A session opens on Windows and holds the timeouts it was asked for, clamped to the most a question may take, so no question it asks can block longer.
+    /// A budget is clamped to what Windows accepts and the most a question may take.
+    #[test]
+    fn a_budget_is_clamped_to_the_accepted_timeouts() {
+        assert_eq!([0, 1, 49, 50, 120, 200, 201, u32::MAX].map(timeout_for), [50, 50, 50, 50, 120, 200, 200, 200]);
+        assert_eq!((MIN_TIMEOUT_MS, TIMEOUT_MS), (50, 200));
+    }
+
+    /// A session opens on Windows and holds the timeouts it was asked for, clamped to what Windows accepts and the most a question may take, so no question it asks can block longer.
     #[test]
     fn a_session_holds_its_timeouts() {
-        for (asked, held) in [(40, 40), (0, 1), (10_000, super::TIMEOUT_MS)] {
+        for (asked, held) in [(40, 50), (0, 50), (10_000, 200)] {
             let session = Session::within(asked).expect("UI Automation with timeouts");
             let timed = session.automation.cast::<IUIAutomation2>().expect("IUIAutomation2");
             unsafe {

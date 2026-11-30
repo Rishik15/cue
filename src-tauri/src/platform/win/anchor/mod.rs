@@ -1,6 +1,6 @@
 //! File: anchor/mod.rs
 //! Purpose: Where the selection of the shortcut's window is on the screen (`selection_geometry`), asked at the press until a deadline, so the Card, the Search window and the Transform Text strip open beside the selected text: UI Automation's selected range, IAccessible2 in Gecko windows, the GUI thread's caret and the MSAA caret; the pointer's place at the press (`pointer_geometry`) is read on the caller's thread and is the fallback when none answers. Every rectangle is checked (`geometry::usable`) against the target's window and its monitor before it is believed. Call from a worker thread: these talk to another process.
-//! Contents: pointer_geometry — the box round the pointer now, on its monitor; selection_geometry — the first app source that gives a usable place; from_app — the app's own sources; uia_lines — UI Automation, asked twice in Chromium windows; ia2_place — IAccessible2's complete first and last lines, bridged; checked — a source's rectangles kept only when usable; window_rect — the target's top-level window; ms_until — the time left.
+//! Contents: pointer_geometry — the box round the pointer now, on its monitor; selection_geometry — the first app source that gives a usable place; from_app — the app's own sources; uia_lines — UI Automation, asked twice in Chromium windows and only while its shortest timeout fits the budget; ia2_place — IAccessible2's complete first and last lines, bridged; checked — a source's rectangles kept only when usable; window_rect — the target's top-level window; ms_until — the time left.
 
 mod caret;
 mod ia2;
@@ -11,7 +11,7 @@ use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect, IsHungAppWindow};
 
 use super::com::Com;
-use super::context::selected_lines;
+use super::context::{selected_lines, MIN_TIMEOUT_MS};
 use super::monitor::{on_monitor, Display};
 use crate::platform::geometry::{around, bridged, caret_line, usable};
 use crate::platform::{Geometry, Rect, Source, Target};
@@ -44,21 +44,22 @@ fn from_app(target: &Target, window: &Rect, deadline: Instant) -> Option<Geometr
     sources.iter().take_while(|_| Instant::now() < deadline).find_map(|ask| ask())
 }
 
-/// IAccessible2's place: the selection's complete first and last lines, both usable, with a block over the lines between them that were not measured (`geometry::bridged`); a line dropped by the check would leave unmeasured text uncovered, so then the source gives nothing. Input: the focused window, the target's window rectangle and the deadline. Return: the place.
+/// IAccessible2's place: the selection's complete first and last lines, both usable, with a block as wide as the target's window over the lines between them that were not measured (`geometry::bridged`); a line dropped by the check would leave unmeasured text uncovered, so then the source gives nothing. Input: the focused window, the target's window rectangle and the deadline. Return: the place.
 fn ia2_place(focus: isize, window: &Rect, deadline: Instant) -> Option<Geometry> {
     let ends = ia2::selected_lines(focus, deadline)?;
     let place = checked(Source::Ia2, ends.lines.clone(), window).filter(|g| g.lines.len() == ends.lines.len())?;
-    Some(Geometry { lines: bridged(ends), ..place })
+    Some(Geometry { lines: bridged(ends, window), ..place })
 }
 
-/// UI Automation's selected lines; a Chromium or WebView2 window (`Chrome_WidgetWin_*`, `Tauri Window`) that gives none is asked once more, because Chromium builds its accessibility tree on the first question (docs/INVARIANTS.md). Input: the target and the deadline. Return: the lines, unchecked.
+/// UI Automation's selected lines; a Chromium or WebView2 window (`Chrome_WidgetWin_*`, `Tauri Window`) that gives none is asked once more, because Chromium builds its accessibility tree on the first question (docs/INVARIANTS.md). Each question is asked only while at least `MIN_TIMEOUT_MS` of the budget remains: Windows refuses a shorter timeout, and asking with a longer one would overrun the deadline. Input: the target and the deadline. Return: the lines, unchecked.
 fn uia_lines(target: &Target, deadline: Instant) -> Vec<Rect> {
-    let lines = selected_lines(ms_until(deadline));
+    let ask = || Some(ms_until(deadline)).filter(|&ms| ms >= MIN_TIMEOUT_MS).map(selected_lines).unwrap_or_default();
+    let lines = ask();
     let chromium = target.class.starts_with("Chrome_WidgetWin_") || target.class == "Tauri Window";
-    if !lines.is_empty() || !chromium || Instant::now() >= deadline {
+    if !lines.is_empty() || !chromium {
         return lines;
     }
-    selected_lines(ms_until(deadline))
+    ask()
 }
 
 /// A source's rectangles kept only when each is usable at the scale of the monitor holding its middle (off every monitor is dropped). Input: the source, its rectangles and the target's window. Return: the place on the first kept line's monitor, None when none is kept.
