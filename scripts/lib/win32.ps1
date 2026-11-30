@@ -1,5 +1,5 @@
 # File: scripts/lib/win32.ps1
-# Purpose: one set of Win32 calls (key and mouse injection, window lookup and visibility, foreground window, window rectangles, the clipboard sequence number, GUI resource counts, window listing, window titles of a process, the window a set of processes owns by class and title) shared by the verify and lab harnesses, so each harness does not declare its own one-letter copy.
+# Purpose: one set of Win32 calls (key and mouse injection, window lookup and visibility, foreground window and its process, window rectangles, the clipboard sequence number, GUI resource counts, window listing, window titles of a process, the window a set of processes owns by class and title) shared by the verify and lab harnesses, so each harness does not declare its own one-letter copy.
 # Contents: the Win32 class (Add-Type, skipped when it is already loaded), its nested RECT struct and LastInput (when the user last touched the keyboard or mouse).
 if (-not ("Win32" -as [type])) {
   Add-Type @'
@@ -79,6 +79,8 @@ public class Win32 {
     if (count > 1) throw new InvalidOperationException("Process " + string.Join(",", pids) + " owns " + count + " windows of class '" + cls + "' titled '" + title + "'; close the other one (a snippet prompt?) and run again.");
     return found;
   }
+  /// Returns the id of the process that owns the foreground window, or zero when there is none.
+  public static uint ForegroundPid() { uint pid = 0; GetWindowThreadProcessId(GetForegroundWindow(), out pid); return pid; }
   /// Returns the titles of the visible, titled top-level windows a process owns. Input: process id.
   public static System.Collections.Generic.List<string> Titles(uint pid) {
     var list = new System.Collections.Generic.List<string>();

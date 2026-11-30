@@ -24,7 +24,7 @@ try {
   Wait-Hotkeys $mark
   $notepad = Start-OwnedNotepad $file
   if ($null -eq $notepad) { throw "Notepad is already running; close it so this check cannot touch your documents." }
-  $null = Await "Notepad to take the focus" { (New-Object -ComObject WScript.Shell).AppActivate($part) } 5000
+  Focus-OwnedNotepad $notepad $part
   Hold @(,$LCTRL) 0x20 0x39
   try {
     Start-Sleep -Milliseconds 400

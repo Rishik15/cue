@@ -18,6 +18,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "..\lib\win32.ps1")
 . (Join-Path $PSScriptRoot "..\lib\keys.ps1")
 . (Join-Path $PSScriptRoot "..\lib\proc.ps1")
+. (Join-Path $PSScriptRoot "..\lib\settings-window.ps1")
 . (Join-Path $PSScriptRoot "..\lib\userdata.ps1")
 . (Join-Path $PSScriptRoot "..\lib\notepad.ps1")
 . (Join-Path $PSScriptRoot "..\lib\cuelab.ps1")
@@ -79,12 +80,12 @@ function Measure-Expansions($trigger, $count) {
 }
 # Opens Notepad on a scratch file with a per-run name, deleted once its document is closed (throws when the user has a Notepad open), has the person type the plain trigger and the include trigger `$count` times each, and returns the expansion rows. Input: the count. Returns an ordered map of the six snippet_* rows.
 function Measure-ExpansionStage($count) {
-  $null = Await "snippet expansion to start over the seeded library" { (Read-LogSince $script:launchMark) -match "snippet expansion started" } 10000
+  $null = Await "snippet expansion to start over the seeded library" { Test-LogLine $script:launchMark "expansion_started" } 10000
   $part = "cue-bench-expand-" + [guid]::NewGuid()
   $script:notepadFile = Join-Path $env:TEMP "$part.txt"; Set-Content $script:notepadFile ""
   $script:notepad = Start-OwnedNotepad $script:notepadFile
   if ($null -eq $script:notepad) { throw "Notepad is already running; close it so this check cannot touch your documents." }
-  $null = Await "Notepad to take the focus" { (New-Object -ComObject WScript.Shell).AppActivate($part) } 5000
+  Focus-OwnedNotepad $script:notepad $part
   $plain = Measure-Expansions ":sig" $count
   $include = Measure-Expansions ":hi" $count
   Stop-OwnedNotepad $script:notepad $script:notepadFile; $script:notepad = $null; Remove-Item -LiteralPath $script:notepadFile

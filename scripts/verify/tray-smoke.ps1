@@ -10,6 +10,7 @@ param([string]$exe = (Join-Path $PSScriptRoot "..\..\src-tauri\target\debug\cue.
 . (Join-Path $PSScriptRoot "..\lib\win32.ps1")
 . (Join-Path $PSScriptRoot "..\lib\keys.ps1")
 . (Join-Path $PSScriptRoot "..\lib\proc.ps1")
+. (Join-Path $PSScriptRoot "..\lib\settings-window.ps1")
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $WM_USER_TRAYICON = 6002
 [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(700, 500)
