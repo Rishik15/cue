@@ -1,12 +1,14 @@
 //! File: placement/tests.rs
 //! Purpose: Protect placement with the cases of the placement research (physical coordinates, negative origins, scales, tiny and huge input, right to left, tall anchors, each-side resize), the Card on the first selected line and the strip below the last, the Card, the Search window and the strip at the pointer's box near every edge and corner of a monitor (a taskbar seam included), a caret anchor, and property tests that a window is always inside the work area and never over a selected line.
-//! Contents: tests of `to_px`, `anchor` (a taskbar seam and the fallback included), `place` (a Card pointing at the middle of its first line, the Search window beside it and the strip only above or below), `centred`, `resize`, `clip_lines`, `is_rtl`, `Placed::arrow` and `line`.
+//! Contents: tests of `to_px`, `anchor` (a taskbar seam and the fallback included), `place` (a Card pointing at the middle of its first line, the Search window beside it and the strip only above or below; IAccessible2's measured ends with their block), `centred`, `resize`, `regrow` (a placed window growing toward a later line), `clip_lines`, `is_rtl`, `Placed::arrow` and `line`.
 
 use proptest::prelude::*;
 
 use super::display::clip_lines;
-use super::{anchor, centred, is_rtl, line, place, resize, to_px, Anchor, Kind, Placed, Request, Side, ARROW_INSET, ARROW_OFFSET};
+use super::{anchor, centred, is_rtl, line, place, regrow, resize, to_px, Anchor, Kind, Placed, Request, Side, ARROW_INSET, ARROW_OFFSET};
+use crate::platform::geometry::{boundary_lines, bridged};
 use crate::platform::{Geometry, Rect, Source};
+use std::ops::ControlFlow;
 
 /// A rectangle from its four sides.
 const fn r(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
@@ -596,4 +598,85 @@ fn the_log_line_has_every_field() {
     );
     let none = Anchor { lines: Vec::new(), ..at };
     assert!(line("card", false, &none, (1, 1), &placed).starts_with("placement: card re-place, source uia, lines 0, anchor none,"));
+}
+
+/// The review's sequence: a 300 by 200 Card below the first of two lines, then grown to 500 high, which `resize` alone would put over the second line; the growth is cut at that line instead, the card staying where it was, its notch unmoved.
+#[test]
+fn a_growing_card_stops_at_the_next_selected_line() {
+    let lines = [r(500, 300, 560, 320), r(500, 600, 700, 620)];
+    let first = place(&ask(&lines)).expect("placed");
+    assert_eq!((first.side, first.rect), (Side::Below, r(494, 331, 794, 531)));
+    assert_eq!(resize(&first, (300, 500), WORK, 1.0).expect("resized").rect, r(494, 331, 794, 831));
+    let grown = regrow(&first, &Request { size: (300, 500), ..ask(&lines) }).expect("regrown");
+    assert_eq!((grown.side, grown.rect, grown.target), (Side::Below, r(494, 331, 794, 600), first.target));
+    assert!(lines.iter().all(|l| !overlap(l, &grown.rect)));
+    let back = regrow(&grown, &Request { size: (300, 150), ..ask(&lines) }).expect("shrunk");
+    assert_eq!(back.rect, r(494, 331, 794, 481));
+}
+
+/// A line beside the card's edge next to the text cannot be cleared by cutting its far edge, so the card is placed afresh at the new size, off every line.
+#[test]
+fn a_card_that_a_cut_cannot_clear_is_placed_afresh() {
+    let lines = [r(500, 300, 560, 320)];
+    let first = place(&ask(&lines)).expect("placed");
+    let wide = [lines[0], r(900, 330, 1000, 350)];
+    let got = regrow(&first, &Request { size: (600, 200), ..ask(&wide) }).expect("placed afresh");
+    assert!(wide.iter().all(|l| !overlap(l, &got.rect)));
+}
+
+/// Characters of a wrapped paragraph: a 100-character first line from x 500 to 1500, `middle` full rows from x 100, and a 30-character last row; 10 px per character, rows 20 px high and 24 px apart.
+fn paragraph(middle: usize) -> Vec<Rect> {
+    let row = |n: usize, from: i32, count: i32| {
+        (0..count).map(move |i| r(from + 10 * i, 300 + 24 * n as i32, from + 10 * (i + 1), 320 + 24 * n as i32))
+    };
+    let mut chars: Vec<Rect> = row(0, 500, 100).collect();
+    (1..=middle).for_each(|n| chars.extend(row(n, 100, 140)));
+    chars.extend(row(middle + 1, 100, 30));
+    chars
+}
+
+/// IAccessible2 measures a long first line whole, so the Card's notch is on its middle (x 1000), not on a sample of its first characters.
+#[test]
+fn a_long_first_line_is_measured_whole_and_the_notch_centred() {
+    let chars = paragraph(3);
+    let ends = boundary_lines(0, chars.len() as i32, 400, |o| ControlFlow::Continue(Some(chars[o as usize]))).expect("measured");
+    assert_eq!(ends.lines[0], r(500, 300, 1500, 320));
+    let got = place(&ask(&bridged(ends))).expect("placed");
+    assert_eq!(got.target, Some(1000));
+}
+
+/// The rows between the measured first and last lines are covered by the block, so neither the Card nor the strip lands on them, though they were never measured.
+#[test]
+fn skipped_middle_lines_are_covered_by_the_block() {
+    let chars = paragraph(4);
+    let ends = boundary_lines(0, chars.len() as i32, 400, |o| ControlFlow::Continue(Some(chars[o as usize]))).expect("measured");
+    assert!(ends.gap);
+    let lines = bridged(ends);
+    assert_eq!(lines.len(), 3);
+    let middle_rows: Vec<Rect> = (1..=4).map(|n| r(100, 300 + 24 * n, 1500, 320 + 24 * n)).collect();
+    assert!(middle_rows.iter().all(|m| inside(m, &lines[1])));
+    for kind in [Kind::Card, Kind::Search, Kind::Strip] {
+        let got = place(&Request { kind, ..ask(&lines) }).expect("placed");
+        assert!(middle_rows.iter().all(|m| !overlap(m, &got.rect)), "{kind:?} at {:?}", got.rect);
+    }
+}
+
+proptest! {
+    /// A Card placed off its lines and then resized any number of times to any size stays off them whenever its placement found a side that avoids them.
+    #[test]
+    fn a_resized_card_never_covers_a_selected_line(
+        tops in proptest::collection::vec(0i32..1000, 1..4),
+        lefts in proptest::collection::vec(0i32..1700, 3),
+        sizes in proptest::collection::vec((50i32..900, 50i32..1100), 1..5),
+    ) {
+        let lines: Vec<Rect> = tops.iter().zip(&lefts).map(|(&t, &l)| r(l, t, l + 200, t + 20)).collect();
+        let mut at = place(&ask(&lines)).expect("placed");
+        prop_assume!(lines.iter().all(|l| !overlap(l, &at.rect)));
+        for size in sizes {
+            at = regrow(&at, &Request { size, ..ask(&lines) }).expect("regrown");
+            prop_assert!(inside(&at.rect, &WORK));
+            let fresh = place(&Request { size, ..ask(&lines) }).expect("placed");
+            prop_assert!(lines.iter().all(|l| !overlap(l, &at.rect)) || lines.iter().any(|l| overlap(l, &fresh.rect)));
+        }
+    }
 }

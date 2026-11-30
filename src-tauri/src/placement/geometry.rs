@@ -1,6 +1,6 @@
 //! File: placement/geometry.rs
 //! Purpose: Choosing a side and a position for a window beside its anchor, centring a window with no anchor, resizing a placed card and locating its arrow.
-//! Contents: GAP_CARD / GAP_SEARCH — the gap in dip; Candidate / ends / ideal / candidate / vertical / flipped — the scoring of the sides; place — the best side; centred — the window with no anchor; resize — a new size that keeps the edge next to the anchor fixed; `Placed::arrow` — where the arrow sits on the card's edge.
+//! Contents: GAP_CARD / GAP_SEARCH — the gap in dip; Candidate / ends / ideal / candidate / vertical / flipped — the scoring of the sides; place — the best side; centred — the window with no anchor; resize — a new size that keeps the edge next to the anchor fixed; regrow / room — a Card or Search window's new size, cut or placed afresh so it covers no selected line; `Placed::arrow` — where the arrow sits on the card's edge.
 
 use super::rect::{fitted, height, inner, narrow, sane, shared, solid, width};
 use super::{Kind, Placed, Request, Side, ARROW_OFFSET};
@@ -135,6 +135,32 @@ pub fn resize(prev: &Placed, size: (i32, i32), work: Rect, scale: f64) -> Option
     top = top.clamp(i64::from(area.top), (i64::from(area.bottom) - h).max(i64::from(area.top)));
     let rect = Rect { left: narrow(left), top: narrow(top), right: narrow(left + w), bottom: narrow(top + h) };
     Some(Placed { rect, ..*prev })
+}
+
+/// A Card or Search window of a new size that still covers no selected line: `resize` keeps its edge next to the anchor, so it grows away from the text and may run into a later line (the first line of a selection is often above its others). Growth that would cover a line is cut to the room before the nearest such line on its side, so the window neither jumps nor moves its notch while the user reads it and its page scrolls; only when even the cut window covers a line (a line beside its edge next to the anchor) is it placed afresh at the new size (`place`, which tries every side). Input: the window as placed and the request at the new size (its lines, kind, work area, scale and direction). Return: None for an empty work area or no valid line to place afresh on.
+pub fn regrow(prev: &Placed, req: &Request) -> Option<Placed> {
+    let grown = resize(prev, req.size, req.work, req.scale)?;
+    let covered = |p: &Placed| req.lines.iter().any(|l| shared(l, &p.rect) > 0);
+    if !covered(&grown) {
+        return Some(grown);
+    }
+    let cut = room(&grown, req.lines).and_then(|size| resize(prev, size, req.work, req.scale)).filter(|p| !covered(p));
+    cut.or_else(|| place(req))
+}
+
+/// The size of `placed` cut so its far edge stops at the nearest line it overlaps on its side (the edge next to the anchor stays). Input: the window and the lines. Return: the cut size, None when a line overlaps it at its edge next to the anchor (no cut helps) or for a centred window.
+fn room(placed: &Placed, lines: &[Rect]) -> Option<(i32, i32)> {
+    let r = &placed.rect;
+    let hit: Vec<&Rect> = lines.iter().filter(|l| shared(l, r) > 0).collect();
+    let (w, h) = (width(r), height(r));
+    let (w, h) = match placed.side {
+        Side::Below => (w, hit.iter().map(|l| i64::from(l.top) - i64::from(r.top)).min()?),
+        Side::Above => (w, hit.iter().map(|l| i64::from(r.bottom) - i64::from(l.bottom)).min()?),
+        Side::Right => (hit.iter().map(|l| i64::from(l.left) - i64::from(r.left)).min()?, h),
+        Side::Left => (hit.iter().map(|l| i64::from(r.right) - i64::from(l.right)).min()?, h),
+        Side::Centre => return None,
+    };
+    (w > 0 && h > 0).then(|| (narrow(w), narrow(h)))
 }
 
 impl Placed {

@@ -1,6 +1,6 @@
 //! File: placement/mod.rs
 //! Purpose: Where a window opens beside the selected text: the dictionary Card and Search window, and the Transform Text strip's planned card (ADR 0022), as pure geometry in physical virtual-screen pixels: no Tauri, no Windows. The anchor is the selection's line rectangles from `platform::selection_geometry` (a caret is one thin line, the pointer at the press a line-high box); negative origins, any monitor scale and hostile numbers are handled here, so the window code only converts once at its boundary and sets the result.
-//! Contents: Side / Kind / Request / Placed / Anchor — the vocabulary; ARROW_OFFSET / ARROW_INSET — where the arrow sits; to_px — a page's size in pixels; is_rtl — whether a text reads right to left; the public face of `display` (anchor), `geometry` (place, centred, resize, `Placed::arrow`), `note` (the `placement:` log line) and `rect` (grown).
+//! Contents: Side / Kind / Request / Placed / Anchor — the vocabulary; ARROW_OFFSET / ARROW_INSET — where the arrow sits; to_px — a page's size in pixels; is_rtl — whether a text reads right to left; the public face of `display` (anchor), `geometry` (place, centred, resize, regrow, `Placed::arrow`), `note` (the `placement:` log line) and `rect` (grown).
 //! Candidates are scored in order: the window covers no anchor line, it keeps its gap from the anchor without being pushed (fits), more of it is on screen, it moves less toward or away from the anchor, then the fixed order below, above, right, left. A window larger than the work area shrinks to it and its page scrolls.
 
 mod display;
@@ -13,7 +13,7 @@ mod tests;
 use crate::platform::Rect;
 
 pub use display::anchor;
-pub use geometry::{centred, place, resize};
+pub use geometry::{centred, place, regrow, resize};
 pub use note::line;
 pub use rect::grown;
 

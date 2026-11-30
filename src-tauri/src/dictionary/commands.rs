@@ -122,7 +122,7 @@ fn plan(id: u64, w: f64, h: f64) -> Result<Plan, String> {
     };
     let request = Request { lines: &a.lines, kind: open.mode.kind(), work: a.work, size: (pw, ph), scale, rtl: open.rtl };
     let placed = match &open.placed {
-        Some(prev) => placement::resize(prev, (pw, ph), a.work, scale),
+        Some(prev) => placement::regrow(prev, &request),
         None if a.lines.is_empty() => placement::centred(a.work, (pw, ph), scale),
         None => placement::place(&request),
     };
@@ -158,7 +158,7 @@ fn reveal(app: &AppHandle, id: u64, plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
-/// The page measured its card (or the search window's fixed size) and asks for the window. The first call places and shows the window (a card without the keyboard, the search window with it); later calls resize it with the edge next to the text kept. The timing of the first is logged. A refusal other than a window already closed is shown to the user, because the page closes the window when it is refused and nothing else would say why. Input: the calling window and the card's size in dip. Return: the side, arrow and size to draw; Err for a window that is not the open one, a size that is not valid, or a window that could not be shown.
+/// The page measured its card (or the search window's fixed size) and asks for the window. The first call places and shows the window (a card without the keyboard, the search window with it); later calls resize it with the edge next to the text kept, never over a selected line (`placement::regrow`). The timing of the first is logged. A refusal other than a window already closed is shown to the user, because the page closes the window when it is refused and nothing else would say why. Input: the calling window and the card's size in dip. Return: the side, arrow and size to draw; Err for a window that is not the open one, a size that is not valid, or a window that could not be shown.
 #[tauri::command]
 pub fn dict_place(app: AppHandle, window: Window, w: f64, h: f64) -> Result<Placement, String> {
     let placed = place_for(&app, &window, w, h);
