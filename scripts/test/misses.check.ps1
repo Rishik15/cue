@@ -6,7 +6,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "..\lib\check.ps1")
 . (Join-Path $PSScriptRoot "..\lib\misses.ps1")
 $press = "[1] selection: press`r`n"
-$copied = $press + "[1] selection: copied in 40 ms`r`n[1] text: read text in notepad (Notepad) held 120 copy 40 late - total 170`r`n[1] strip: visible at 300 ms`r`n"
+$copied = $press + "[1] selection: copied in 40 ms`r`n[1] text: read text in notepad (Notepad) copy 40 late - total 170`r`n[1] strip: visible at 300 ms`r`n"
 $none = $press + "[3] selection: no clipboard update in 300 ms, clipboard 5 (was 5)`r`n[3] selection: Nothing selected`r`n"
 
 Check "an empty log never reached on_press" ((Get-PressOutcome "") -eq "never reached on_press")

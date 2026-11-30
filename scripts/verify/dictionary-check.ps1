@@ -37,7 +37,7 @@ function Shot($name) {
   [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($r.Left, $r.Top, 0, 0, $bmp.Size)
   $bmp.Save((Join-Path $Shots $name), [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
 }
-# Presses and lets go of the dictionary shortcut (Cue reads the selection only once its keys are up, and a shortcut held 5 s is cancelled) and measures one window: ms from the key going down to the window being visible, private MB once it has settled, and private MB after it closed against the idle figure, which is checked. Inputs: label, the idle snapshot, the shot's file name, the decision Cue's log must show (card or search).
+# Presses and lets go of the dictionary shortcut (Cue reads the selection at the press, with the shortcut's keys lifted around its copy; a tap is the usual way) and measures one window: ms from the key going down to the window being visible, private MB once it has settled, and private MB after it closed against the idle figure, which is checked. Inputs: label, the idle snapshot, the shot's file name, the decision Cue's log must show (card or search).
 function Measure-Case($label, $shot, $want) {
   $mark = Get-LogMark
   $pressed = [Diagnostics.Stopwatch]::StartNew()

@@ -8,15 +8,10 @@ use crate::input::Stop;
 use crate::platform::read_end::{copy_by, focus_holds, menu_at_press, stopped, CopyBy};
 use crate::platform::ReadOutcome;
 
-/// Each way a read stops (Escape, a second press, a reset, keys held too long) is named by its own outcome word.
+/// Each way a read stops (Escape, a second press, a reset) is named by its own outcome word.
 #[test]
 fn each_stop_has_its_word() {
-    let stops = [
-        (Stop::Escape, ReadOutcome::Escape),
-        (Stop::Repress, ReadOutcome::Repress),
-        (Stop::Reset, ReadOutcome::Reset),
-        (Stop::Held, ReadOutcome::Held),
-    ];
+    let stops = [(Stop::Escape, ReadOutcome::Escape), (Stop::Repress, ReadOutcome::Repress), (Stop::Reset, ReadOutcome::Reset)];
     for (stop, outcome) in stops {
         assert_eq!(stopped(stop), outcome);
     }

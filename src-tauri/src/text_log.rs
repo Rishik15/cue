@@ -6,31 +6,22 @@ use std::time::{Duration, Instant};
 
 use crate::platform::{InsertError, ReadOutcome, ReadTrace};
 
-/// The `text: read` line. Input: the deciding branch, the press-to-release time, the copy-keys-to-update time, the late-update time, the press-to-end time, the program and the window class; an absent time is `-`. Return: the line.
-pub fn read_line(
-    outcome: ReadOutcome,
-    held: Option<Duration>,
-    copy: Option<Duration>,
-    late: Option<Duration>,
-    total: Duration,
-    exe: &str,
-    class: &str,
-) -> String {
+/// The `text: read` line. Input: the deciding branch, the copy-keys-to-update time, the late-update time, the press-to-end time, the program and the window class; an absent time is `-`. Return: the line.
+pub fn read_line(outcome: ReadOutcome, copy: Option<Duration>, late: Option<Duration>, total: Duration, exe: &str, class: &str) -> String {
     format!(
-        "text: read {} in {} ({}) held {} copy {} late {} total {}",
+        "text: read {} in {} ({}) copy {} late {} total {}",
         word(outcome),
         one_line(exe),
         one_line(class),
-        ms(held),
         ms(copy),
         ms(late),
         total.as_millis()
     )
 }
 
-/// Logs the read line of a read that ended, with its press-to-release time (`-` when it ended before the release) and the time of a copy that came after the deadline (`-` without one). Input: the read's trace, the press-to-end time, the program and the window class.
+/// Logs the read line of a read that ended, with the time of a copy that came after the deadline (`-` without one). Input: the read's trace, the press-to-end time, the program and the window class.
 pub fn note_read(trace: ReadTrace, total: Duration, exe: &str, class: &str) {
-    crate::log::note(&read_line(trace.outcome, trace.held, trace.copy, trace.late, total, exe, class));
+    crate::log::note(&read_line(trace.outcome, trace.copy, trace.late, total, exe, class));
 }
 
 /// How a strip Paste ended: the text went in, may have gone in, or was not sent.
@@ -145,7 +136,6 @@ fn word(outcome: ReadOutcome) -> &'static str {
         ReadOutcome::Escape => "cancelled:escape",
         ReadOutcome::Repress => "cancelled:repress",
         ReadOutcome::Reset => "cancelled:reset",
-        ReadOutcome::Held => "cancelled:held",
         ReadOutcome::SendFailed => "refused:send",
     }
 }

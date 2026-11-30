@@ -52,6 +52,5 @@ pub(crate) fn stopped(stop: Stop) -> ReadOutcome {
         Stop::Escape => ReadOutcome::Escape,
         Stop::Repress => ReadOutcome::Repress,
         Stop::Reset => ReadOutcome::Reset,
-        Stop::Held => ReadOutcome::Held,
     }
 }

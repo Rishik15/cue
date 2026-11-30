@@ -116,7 +116,7 @@ pub struct Grace<'a>(std::marker::PhantomData<&'a ()>);
 /// Twin of the Windows `read`: reading a selection is refused. Return: the refusal and an empty grace.
 pub fn read<'a>(
     _target: &'a super::Target,
-    _trigger: super::Trigger,
+    _press: crate::input::Press,
     _cancel: &'a dyn Fn() -> Option<crate::input::Stop>,
 ) -> (super::Read, Grace<'a>) {
     let why = "Reading the selection is not available on this platform yet.".into();

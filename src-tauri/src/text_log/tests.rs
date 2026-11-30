@@ -16,12 +16,12 @@ fn ms(n: u64) -> Duration {
 #[test]
 fn a_read_line_names_its_times_or_a_dash() {
     assert_eq!(
-        read_line(ReadOutcome::Text, Some(ms(120)), Some(ms(14)), Some(ms(3)), ms(180), "notepad", "Notepad"),
-        "text: read text in notepad (Notepad) held 120 copy 14 late 3 total 180"
+        read_line(ReadOutcome::Text, Some(ms(14)), Some(ms(3)), ms(180), "notepad", "Notepad"),
+        "text: read text in notepad (Notepad) copy 14 late 3 total 180"
     );
     assert_eq!(
-        read_line(ReadOutcome::Timeout, None, None, None, ms(2040), "notepad", "Notepad"),
-        "text: read nothing:timeout in notepad (Notepad) held - copy - late - total 2040"
+        read_line(ReadOutcome::Timeout, None, None, ms(2040), "notepad", "Notepad"),
+        "text: read nothing:timeout in notepad (Notepad) copy - late - total 2040"
     );
 }
 
@@ -44,20 +44,19 @@ fn every_read_outcome_has_its_word() {
         (ReadOutcome::Escape, "cancelled:escape"),
         (ReadOutcome::Repress, "cancelled:repress"),
         (ReadOutcome::Reset, "cancelled:reset"),
-        (ReadOutcome::Held, "cancelled:held"),
         (ReadOutcome::SendFailed, "refused:send"),
     ];
     for (outcome, word) in cases {
-        let line = read_line(outcome, None, None, None, ms(5), "x", "y");
-        assert_eq!(line, format!("text: read {word} in x (y) held - copy - late - total 5"));
+        let line = read_line(outcome, None, None, ms(5), "x", "y");
+        assert_eq!(line, format!("text: read {word} in x (y) copy - late - total 5"));
     }
 }
 
 /// A program or class with spaces or non-ASCII letters is written as it is; a line break in one cannot start a second log line.
 #[test]
 fn names_stay_on_one_line() {
-    let line = read_line(ReadOutcome::Text, None, Some(ms(9)), None, ms(30), "mein programm", "Fenster Ä\r\nfake: line");
-    assert_eq!(line, "text: read text in mein programm (Fenster Ä  fake: line) held - copy 9 late - total 30");
+    let line = read_line(ReadOutcome::Text, Some(ms(9)), None, ms(30), "mein programm", "Fenster Ä\r\nfake: line");
+    assert_eq!(line, "text: read text in mein programm (Fenster Ä  fake: line) copy 9 late - total 30");
     let line = replace_line(End::Sent, Reason::Ok, None, ms(1), "日本語\nx");
     assert!(!line.contains('\n') && line.contains("日本語 x"));
 }

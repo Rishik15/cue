@@ -1,6 +1,6 @@
 //! File: delivery.rs
 //! Purpose: The platform-neutral vocabulary of text delivery, shared by the Windows backend and the stub so both have one surface: where the text is going (Target), how it is delivered, what follows it, and an honest receipt of what happened.
-//! Contents: ReadOutcome / ReadTrace — which branch of the read decided it, how long the copy took, how long the keys were held and when a late copy came, for the per-press log line (never the text); Trigger / Read / Refusal — what starts a `read` (a press, or a click whose keys are already up), what it found and why it found nothing (with the sentence the user sees, `Refusal::sentence`); Target — an opaque token for the window and field the text is for, with `NONE`, `is_terminal` and `same_as` (window, process and thread equal and, when the token carries a UIA runtime id, the same field: that id, or the same control type and automation id after an app rebuilt the element; a press-time placeholder token of a window with unstable ids, `has_unstable_field_ids`, compares the window level only); InsertOptions — how one delivery goes; Submit — the key pressed after the text; Receipt / Placement / Caret / ClipboardEnd — what happened, one fact each (with the sequence a rescue may overwrite, `Receipt::rescue_baseline`); InsertError — the receipt as the pill and status line need it.
+//! Contents: ReadOutcome / ReadTrace — which branch of the read decided it, how long the copy took and when a late copy came, for the per-press log line (never the text); Read / Refusal — what a `read` found and why it found nothing (with the sentence the user sees, `Refusal::sentence`); Target — an opaque token for the window and field the text is for, with `NONE`, `is_terminal` and `same_as` (window, process and thread equal and, when the token carries a UIA runtime id, the same field: that id, or the same control type and automation id after an app rebuilt the element; a press-time placeholder token of a window with unstable ids, `has_unstable_field_ids`, compares the window level only); InsertOptions — how one delivery goes; Submit — the key pressed after the text; Receipt / Placement / Caret / ClipboardEnd — what happened, one fact each (with the sequence a rescue may overwrite, `Receipt::rescue_baseline`); InsertError — the receipt as the pill and status line need it.
 //! A sent key is not a placed text: `Placement::Sent` means the input was injected, never that the app accepted it (only a UIA read-back could say so, and none is done), so nothing here is called confirmed.
 
 use std::fmt;
@@ -426,19 +426,15 @@ pub enum ReadOutcome {
     Repress,
     /// The key state was reset (lock, resume, desktop change, a full input queue) while the read waited.
     Reset,
-    /// The shortcut's keys were held past the 5 s limit; nothing was sent.
-    Held,
     /// The copy keys could not be sent.
     SendFailed,
 }
 
-/// How one selection read ended, written in its `text: read` line: the deciding branch, when the copy keys got a clipboard update the time from sending them to that update, and the time the shortcut's keys were held.
+/// How one selection read ended, written in its `text: read` line: the deciding branch, when the copy keys got a clipboard update the time from sending them to that update, and when a late copy came.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReadTrace {
     pub outcome: ReadOutcome,
     pub copy: Option<Duration>,
-    /// From the press to the release of the shortcut's keys; None when the read ended before the release.
-    pub held: Option<Duration>,
     /// From the copy keys to an update that came after the read deadline; None without one.
     pub late: Option<Duration>,
 }
@@ -446,15 +442,8 @@ pub struct ReadTrace {
 impl ReadTrace {
     /// A read that ended without a clipboard update. Input: the deciding branch. Return: the trace with no copy time.
     pub fn ended(outcome: ReadOutcome) -> ReadTrace {
-        ReadTrace { outcome, copy: None, held: None, late: None }
+        ReadTrace { outcome, copy: None, late: None }
     }
-}
-
-/// What starts a `read`: a shortcut press, whose release is waited for, or a click (the strip's Paste re-read), whose keys are already up: no release wait, but a held modifier is still waited out under the 5 s limit and a reset still stops it.
-#[derive(Clone, Copy, Debug)]
-pub enum Trigger {
-    Press(crate::input::Press),
-    AlreadyReleased,
 }
 
 /// What one `read` of the selection found. `Text` is the raw copied text: the caller sanitizes it.
@@ -466,7 +455,7 @@ pub enum Read {
     Nothing,
     /// Nothing was read, for this reason.
     Refused(Refusal),
-    /// Escape, a second press, a reset or keys held too long ended the read.
+    /// Escape, a second press or a reset ended the read.
     Cancelled(crate::input::Stop),
 }
 

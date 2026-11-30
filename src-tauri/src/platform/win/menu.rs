@@ -1,7 +1,7 @@
 //! File: menu.rs
 //! Purpose: Leave the menu mode an app's menu bar enters when the Alt of Cue's shortcut is released. Windows 11 Notepad (and classic menu bars) activate the menu on every Alt release, even after a chord with another key, and no injected mask key stops it; UI Automation then reports the menu item (File) as the focused element, so the selection cannot be read and a result cannot be delivered. One Escape ends the mode and the document has the focus again.
-//! Only a menu the shortcut's Alt started is left: the token says whether a menu bar already had the focus before the shortcut's keys were released (`Target::menu_open`, `menu_open_at_press`) and when the press was (`Target::pressed`). A read recovers only within `RECENT` of the release of the shortcut's keys (the Alt release is what opens the menu, so a slow release still recovers), after which the user may have opened a menu themselves; a delivery has no time limit, because while the strip holds the keyboard the user cannot open an app menu without ending the flow. The decision is the pure `should_escape`.
-//! Accepted limit: a menu the user opens by hand within `RECENT` of the release is closed too.
+//! Only a menu the shortcut's Alt started is left: the token says whether a menu bar already had the focus before the shortcut's keys were released (`Target::menu_open`, `menu_open_at_press`) and when the press was (`Target::pressed`). A read runs at the press, so it recovers only within `RECENT` of the press (a menu it meets came from a quick tap's Alt release before the copy), after which the user may have opened a menu themselves; a delivery has no time limit, because while the strip holds the keyboard the user cannot open an app menu without ending the flow. The decision is the pure `should_escape`.
+//! Accepted limit: a menu the user opens by hand within `RECENT` of the press is closed too.
 //! Contents: is_bar_item — whether a field key names a top-level menu-bar item; menu_open_at_press — whether a menu bar had the focus at the press; should_escape — the decision; escapable — the decision on the live state; leave_held — leave the menu mode with the transaction gate already held.
 
 use std::time::{Duration, Instant};
@@ -15,7 +15,7 @@ use super::input::Lift;
 use super::insert::{send, taps};
 use crate::platform::Target;
 
-/// How long after the release of the shortcut's keys a read still takes a menu for the shortcut's Alt: the app opens it at the Alt release, and after this long the user may have opened a menu themselves.
+/// How long after the press a read still takes a menu for the shortcut's Alt: the read runs at the press and the app opens the menu at the Alt release, and after this long the user may have opened a menu themselves.
 pub const RECENT: Duration = Duration::from_secs(1);
 /// How long the app gets to move the focus out of its menu bar after the Escape.
 const LEAVE_WAIT: Duration = Duration::from_millis(500);
@@ -33,7 +33,7 @@ pub fn menu_open_at_press(press: &crate::input::Press) -> bool {
     crate::platform::read_end::menu_at_press(sampled, began, press.release_time())
 }
 
-/// Whether the window and time still allow recovery: the moment the limit runs from is known (no longer ago than `within`, when there is a limit), no menu was open at the press, and the foreground is the token's window, process and thread. Input: the press token, the foreground now, the time since the moment the limit runs from (the release for a read, the press for a delivery; None when unknown) and the limit. Return: the answer.
+/// Whether the window and time still allow recovery: the moment the limit runs from is known (no longer ago than `within`, when there is a limit), no menu was open at the press, and the foreground is the token's window, process and thread. Input: the press token, the foreground now, the time since the moment the limit runs from (the press; None when unknown) and the limit. Return: the answer.
 fn window_allows(press: &Target, front: &Target, elapsed: Option<Duration>, within: Option<Duration>) -> bool {
     press.window != 0
         && !press.menu_open
@@ -43,7 +43,7 @@ fn window_allows(press: &Target, front: &Target, elapsed: Option<Duration>, with
         && (press.thread == 0 || front.thread == press.thread)
 }
 
-/// Whether Escape should be sent: `window_allows` and the focused element is a top-level menu-bar item. Input: the press token, the foreground now, the focused element's key, the time since the release (a read) or the press (a delivery) and the limit on it. Return: the answer.
+/// Whether Escape should be sent: `window_allows` and the focused element is a top-level menu-bar item. Input: the press token, the foreground now, the focused element's key, the time since the press and the limit on it. Return: the answer.
 pub(super) fn should_escape(
     press: &Target,
     front: &Target,
@@ -61,7 +61,7 @@ fn escapable(press: &Target, from: Option<Instant>, within: Option<Duration>) ->
         && focused_field().is_some_and(|field| should_escape(press, &front, &field.key, elapsed, within))
 }
 
-/// Ends the menu mode the shortcut's Alt started, for a caller that already holds the transaction gate (`_tx` proves it; the gate is not entered again). The state is checked again after the held keys are lifted and right before the Escape goes out, so a window or popup that appeared meanwhile gets nothing. A stopped read (`stop`: Escape, a second press, a reset) sends nothing. Input: the press token, the held gate, the moment the limit runs from (the release of the shortcut's keys for a read, `press.pressed` for a delivery), the limit (None for a delivery) and the stop question. Call from a worker thread: it waits for another process.
+/// Ends the menu mode the shortcut's Alt started, for a caller that already holds the transaction gate (`_tx` proves it; the gate is not entered again). The state is checked again after the held keys are lifted and right before the Escape goes out, so a window or popup that appeared meanwhile gets nothing. A stopped read (`stop`: Escape, a second press, a reset) sends nothing. Input: the press token, the held gate, the moment the limit runs from (the press: `Press::at` for a read, `press.pressed` for a delivery), the limit (None for a delivery) and the stop question. Call from a worker thread: it waits for another process.
 /// shortcut: polls the focused element every 10 ms for at most `LEAVE_WAIT` (500 ms), only after an Escape was sent; upgrade to a UI Automation focus-changed handler if that wait ever shows in a bench.
 pub fn leave_held(press: &Target, _tx: &Tx, (from, within): (Option<Instant>, Option<Duration>), stop: &dyn Fn() -> bool) {
     if stop() || !escapable(press, from, within) {
@@ -118,17 +118,10 @@ mod tests {
         assert!(!should_escape(&press(), &press(), "50030:", ms, Some(RECENT)));
     }
 
-    /// Alt let go of 3 s after the press, menu met 200 ms after that release: the limit runs from the release, so the menu is left.
+    /// A menu met more than 1 s after the press is the user's: nothing is sent.
     #[test]
-    fn a_slow_release_still_gets_the_menu_closed() {
-        let since_release = Some(Duration::from_millis(200));
-        assert!(should_escape(&press(), &press(), BAR, since_release, Some(RECENT)));
+    fn a_menu_later_than_a_second_after_the_press_is_left_alone() {
         assert_eq!(RECENT, Duration::from_secs(1));
-    }
-
-    /// A menu met more than 1 s after the release is the user's: nothing is sent.
-    #[test]
-    fn a_menu_later_than_a_second_after_the_release_is_left_alone() {
         assert!(!should_escape(&press(), &press(), BAR, Some(Duration::from_millis(1001)), Some(RECENT)));
     }
 

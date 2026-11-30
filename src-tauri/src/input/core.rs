@@ -168,7 +168,7 @@ impl Core {
             self.mask_sent &= self.ledger.held_mods().any(MENU_MODS);
             self.mask_owed &= self.mask_sent;
             self.follow(e, owner, false);
-            self.after_up(e.slot);
+            self.after_up();
             owner
         };
         if owner.captured() {

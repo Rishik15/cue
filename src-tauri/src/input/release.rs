@@ -1,5 +1,5 @@
 //! File: input/release.rs
-//! Purpose: The reducer's part of a press's end: each started shortcut gets a numbered `Press`, and at the hook edge where the last key of its chord goes up (the main key and every modifier held at the press) the press is marked released on the board; an edge that leaves no modifier down is marked too, and a reset forgets every press. The AltGr phantom Ctrl, invisible to routing, counts as a chord key here (`phantom`). The board is in `Shared`, so a worker waits on it without asking the input thread.
+//! Purpose: The reducer's part of a press's end: each started shortcut gets a numbered `Press`, and at the hook edge where the last key of its chord goes up (the main key and every modifier held at the press) the press is marked released on the board; a reset forgets every press. The AltGr phantom Ctrl, invisible to routing, counts as a chord key here (`phantom`). The board is in `Shared`, so a worker reads it without asking the input thread (the menu sample asks whether the shortcut's Alt was already released).
 //! Contents: the Core methods begin_press, after_up, phantom_edge and forget_presses.
 
 use super::core::Core;
@@ -7,7 +7,7 @@ use super::key::Mods;
 use super::ledger::Slot;
 use super::press::Press;
 
-/// Presses whose chord is still held, at most this many (an old one beyond it is dropped unreleased; its worker gives up at the hold limit).
+/// Presses whose chord is still held, at most this many (an old one beyond it is dropped unreleased).
 const HOLDING: usize = 16;
 
 impl Core {
@@ -23,12 +23,9 @@ impl Core {
         press
     }
 
-    /// After a physical or AltGr phantom key-up: marks every press whose chord keys are all up as released, and an edge that left no modifier down (the phantom Ctrl included) as all-up, with the modifier it released. Input: the slot that went up.
-    pub(super) fn after_up(&mut self, slot: Slot) {
+    /// After a physical or AltGr phantom key-up: marks every press whose chord keys are all up as released.
+    pub(super) fn after_up(&mut self) {
         let held = self.ledger.held_mods().with(self.phantom);
-        if let (Slot::Mod(m), true) = (slot, held.is_empty()) {
-            self.shared.board.all_up(m);
-        }
         let (ledger, board, now) = (&mut self.ledger, &self.shared.board, self.now);
         self.holding.retain(|&(id, key, mods)| {
             let up = !held.any(mods) && key.is_none_or(|k| !ledger.is_down(Slot::Key(k)));
@@ -46,11 +43,11 @@ impl Core {
             self.phantom = self.phantom.with(m);
         } else {
             self.phantom = self.phantom.without(m);
-            self.after_up(slot);
+            self.after_up();
         }
     }
 
-    /// The key state was reset: no held press is ever released, and their waits end as a reset.
+    /// The key state was reset: no held press is ever released, and their work stops as a reset.
     pub(super) fn forget_presses(&mut self) {
         self.holding.clear();
         self.phantom = Mods::NONE;

@@ -21,14 +21,10 @@ struct Fake {
     now: Duration,
     /// Every step taken, in order, shared so it outlives a desk `grace` consumed (its drop logs `dropped`).
     log: Log,
-    /// The release: Ok(Some(ms after the press)), Ok(None) for a read already released, or the stop.
-    release: Result<Option<u64>, Stop>,
     elevated: bool,
     password: bool,
     busy: bool,
     borrow: Result<(), Refusal>,
-    /// How many modifier waits find a key still held right at the send.
-    held_at_send: u32,
     unchanged: Result<(), Miss>,
     send: Result<(), String>,
     /// The clipboard update, ms after the send.
@@ -52,18 +48,16 @@ struct Fake {
 }
 
 impl Fake {
-    /// A desk where everything works: released at 120 ms, an update 40 ms after the copy keys, the target's copy proved.
+    /// A desk where everything works: an update 40 ms after the copy keys, the target's copy proved; the shortcut's keys are never released (the read does not ask).
     fn happy() -> Fake {
         Fake {
             start: Instant::now(),
             now: Duration::ZERO,
             log: Log(Arc::default(), Duration::ZERO),
-            release: Ok(Some(120)),
             elevated: false,
             password: false,
             busy: false,
             borrow: Ok(()),
-            held_at_send: 0,
             unchanged: Ok(()),
             send: Ok(()),
             update: Some(40),
@@ -116,17 +110,6 @@ impl Desk for Fake {
     fn now(&self) -> Instant {
         self.start + self.now
     }
-    fn released(&mut self) -> Result<Option<Instant>, Stop> {
-        self.step("release");
-        let at = self.release?;
-        if let Some(stop) = self.stop() {
-            return Err(stop);
-        }
-        Ok(at.map(|n| {
-            self.now = self.now.max(ms(n));
-            self.start + ms(n)
-        }))
-    }
     fn elevated(&mut self) -> bool {
         self.step("elevated");
         self.elevated
@@ -143,22 +126,12 @@ impl Desk for Fake {
             (None, false) => Ok(()),
         }
     }
-    fn leave_menu(&mut self, _released: Option<Instant>) {
+    fn leave_menu(&mut self) {
         self.step("menu");
     }
     fn borrow(&mut self) -> Result<(), Refusal> {
         self.step("borrow");
         self.borrow.clone()
-    }
-    fn keys_up(&mut self) -> Result<(), Stop> {
-        self.step("keys_up");
-        self.stop().map_or(Ok(()), Err)
-    }
-    fn keys_clear(&mut self) -> bool {
-        self.step("keys_clear");
-        let clear = self.held_at_send == 0;
-        self.held_at_send = self.held_at_send.saturating_sub(1);
-        clear
     }
     fn stopped(&mut self) -> Option<Stop> {
         self.stop()
@@ -226,8 +199,7 @@ static BARRIER: Barrier = Barrier::new();
 
 /// Runs a read on the fake, pressed at its start. Return: the ended read.
 fn go(fake: &mut Fake) -> Ended<'static> {
-    let start = fake.start;
-    read(fake, &target(), start, &BARRIER)
+    read(fake, &target(), &BARRIER)
 }
 
 /// Runs the grace of a read on the fake, which it consumes. Return: the late time and the steps.
@@ -244,15 +216,14 @@ fn run(mut fake: Fake) -> (Read, ReadOutcome, Duration, Fake) {
     (ended.read, ended.trace.outcome, ended.at - fake.start, fake)
 }
 
-/// The happy path, in the spec's order: release, elevated, password, gate, menu, borrow, modifier wait, look, last modifier check, send, wait, read the copy, restore; the text keeps its HTML and target.
+/// The happy path, in the spec's order: elevated, password, gate, menu, borrow, look, send, wait, read the copy, restore; the text keeps its HTML and target.
 #[test]
 fn a_proved_copy_is_the_text_with_its_html() {
     let (found, outcome, _, fake) = run(Fake::happy());
     let target = target();
     assert_eq!(found, Read::Text { text: "hello".into(), html: Some("<b>hello</b>".into()), target });
     assert_eq!(outcome, ReadOutcome::Text);
-    let order =
-        ["release", "elevated", "password", "admit", "menu", "borrow", "keys_up", "look", "keys_clear", "send", "wait", "clip", "restore"];
+    let order = ["elevated", "password", "admit", "menu", "borrow", "look", "send", "wait", "clip", "restore"];
     assert_eq!(fake.steps(), order);
 }
 
@@ -312,8 +283,7 @@ fn a_new_read_ends_the_grace() {
 fn only_nothing_has_a_grace() {
     let barrier = Box::leak(Box::new(Barrier::new()));
     let mut fake = Fake::happy();
-    let start = fake.start;
-    let ended = read(&mut fake, &target(), start, barrier);
+    let ended = read(&mut fake, &target(), barrier);
     let before = fake.steps().len();
     let (late, steps) = after(fake, ended);
     assert!(late.is_none() && steps.len() == before + 1);
@@ -328,8 +298,7 @@ fn a_new_read_waits_for_the_whole_grace() {
     let mut fake = Fake { update: None, ..Fake::happy() };
     fake.log.1 = ms(50);
     let log = fake.log.0.clone();
-    let start = fake.start;
-    let ended = read(&mut fake, &target(), start, &RACE);
+    let ended = read(&mut fake, &target(), &RACE);
     let second = {
         let log = log.clone();
         std::thread::spawn(move || {
@@ -348,20 +317,13 @@ fn a_new_read_waits_for_the_whole_grace() {
     assert_eq!(steps[steps.len() - 3..], ["grace", "dropped", "second reads"]);
 }
 
-/// A read already released does not wait for a release (no held time) but still waits for a held modifier before the keys go out.
+/// The read starts at the press: the shortcut's keys are never released in the fake, yet the copy keys go out right after the checks and the send (one fake ms each) and the text comes back, the press-to-result time being only those steps plus the copy.
 #[test]
-fn an_already_released_read_still_waits_for_a_held_modifier() {
-    let (found, _, _, fake) = run(Fake { release: Ok(None), held_at_send: 1, ..Fake::happy() });
+fn the_read_starts_without_waiting_for_the_release() {
+    let (found, _, total, fake) = run(Fake::happy());
     assert!(matches!(found, Read::Text { .. }));
-    let steps = fake.steps();
-    let send = steps.iter().position(|s| *s == "send").unwrap();
-    assert_eq!(steps[6..send], ["keys_up", "look", "keys_clear", "keys_up", "look", "keys_clear"]);
-    let mut fake = Fake { release: Ok(None), ..Fake::happy() };
-    let ended = go(&mut fake);
-    assert_eq!(ended.trace.held, None);
-    let mut fake = Fake::happy();
-    let ended = go(&mut fake);
-    assert_eq!(ended.trace.held, Some(ms(120)));
+    assert_eq!(fake.sent, Some(ms(7)));
+    assert_eq!(total, ms(7 + 40 + 2));
 }
 
 /// Every refusal before the copy keys sends no key and names itself: administrator app, password field (the check answers false for an unknown field, so only true refuses), busy gate, clipboard not borrowed, a clipboard change or a focus move before the send.
@@ -382,7 +344,7 @@ fn each_pre_send_refusal_sends_no_key() {
         assert!(!fake.sent_keys(), "{:?}", fake.steps());
     }
     let (_, _, _, fake) = run(Fake { password: true, ..Fake::happy() });
-    assert_eq!(fake.steps(), ["release", "elevated", "password"]);
+    assert_eq!(fake.steps(), ["elevated", "password"]);
 }
 
 /// A failed send is its own refusal with its own sentence.
@@ -408,14 +370,11 @@ fn a_failed_proof_is_unproved_never_nothing() {
 /// A stop at each stage before the send is `Cancelled` with its reason and no key after it; after the send the copy is still waited for and restored, and the stop decides.
 #[test]
 fn a_cancel_at_each_stage_sends_nothing_after_it() {
-    for after in ["release", "elevated", "password", "admit", "menu", "borrow", "keys_up", "look"] {
+    for after in ["elevated", "password", "admit", "menu", "borrow", "look"] {
         let (found, outcome, _, fake) = run(Fake { stop_after: Some((after, Stop::Escape)), ..Fake::happy() });
         assert_eq!((found, outcome), (Read::Cancelled(Stop::Escape), ReadOutcome::Escape), "{after}");
         assert!(!fake.sent_keys(), "{after}: {:?}", fake.steps());
     }
-    let (found, _, _, fake) = run(Fake { release: Err(Stop::Held), ..Fake::happy() });
-    assert_eq!(found, Read::Cancelled(Stop::Held));
-    assert_eq!(fake.steps(), ["release"]);
     let (found, outcome, _, fake) = run(Fake { stop_after: Some(("send", Stop::Repress)), ..Fake::happy() });
     assert_eq!((found, outcome), (Read::Cancelled(Stop::Repress), ReadOutcome::Repress));
     assert!(fake.steps().ends_with(&["clip", "restore"]));

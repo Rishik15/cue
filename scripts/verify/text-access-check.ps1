@@ -100,7 +100,7 @@ function Close-Apps {
   $null = Await "the opened apps to exit" { -not (Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*cue-text-access-profile*" -or $_.Name -eq "cue-edit-host.exe" }) } 20000
   $script:ownedNotepad = @()
 }
-# Presses and lets go of the selection shortcut (Left Ctrl + Left Alt + Space), then waits for the strip: Cue copies only once the shortcut's keys are up, and a shortcut held 5 s is cancelled; throws when the strip never shows.
+# Presses and lets go of the selection shortcut (Left Ctrl + Left Alt + Space), then waits for the strip: Cue copies at the press, with the shortcut's keys lifted around its copy; throws when the strip never shows.
 function Press-Selection {
   Chord @($LCTRL, $LALT) 0x20 0x39
   $shown = WaitUntil { Visible $app.Id $null "Cue Transform Text" } 8000

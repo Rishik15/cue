@@ -31,8 +31,8 @@ pub fn is_busy() -> bool {
 }
 
 /// The selection shortcut was pressed. A card that is up gives way, and a strip that is up closes (a second press is a way out). Dictation owns the overlay and the keyboard while it records, so copying then would put Ctrl+C into the middle of it; an open preview has the focus, so copying would read from it, not from the user's app.
-/// The window-level target is taken here, on the input effects thread at the press, so a later change of the foreground does not change it. The flow runs on its own thread, because copying waits for the app and for the shortcut's keys to be released, which must not hold up the hotkey thread. A flow that panics closes its strip at once, so the next press is not spent closing it.
-/// Every press logs `selection: press`, and every press that starts no flow logs one `selection: press ignored: <reason>` line, so a missed press says where it stopped. Input: the app and the press (its release is what the read waits for).
+/// The window-level target is taken here, on the input effects thread at the press, so a later change of the foreground does not change it. The flow runs on its own thread, because copying waits for the app, which must not hold up the hotkey thread. A flow that panics closes its strip at once, so the next press is not spent closing it.
+/// Every press logs `selection: press`, and every press that starts no flow logs one `selection: press ignored: <reason>` line, so a missed press says where it stopped. Input: the app and the press.
 pub fn on_press(app: &AppHandle, press: Press) {
     let target = platform::press_target();
     crate::dictionary::cancel();
@@ -68,7 +68,7 @@ pub fn on_press(app: &AppHandle, press: Press) {
 enum Gate {
     /// Close the open strip (a second press is a way out).
     Close,
-    /// Cancel the running flow (a second press while it waits for the release, the clipboard or the copy).
+    /// Cancel the running flow (a second press while it waits for the clipboard or the copy).
     Cancel,
     /// Do nothing: the named feature already uses the screen or keyboard.
     Ignore(&'static str),
@@ -96,7 +96,7 @@ pub fn cancel() {
     stop_flow(0);
 }
 
-/// Drops the running flow for reason `why` (`REPRESS`, else Escape) and wakes every wait it may be in (the release, the modifier check, the clipboard gate and update). Input: the reason code.
+/// Drops the running flow for reason `why` (`REPRESS`, else Escape) and wakes every wait it may be in (the clipboard gate and update). Input: the reason code.
 fn stop_flow(why: u8) {
     WHY.store(why, Ordering::Release);
     CURRENT.fetch_add(1, Ordering::AcqRel);
@@ -104,7 +104,7 @@ fn stop_flow(why: u8) {
     crate::input::wake_waiters();
 }
 
-/// Why flow `id` was dropped, None while it is current. Atomics only (asked under the board's and the gate's locks). Input: the flow's number. Return: the reason.
+/// Why flow `id` was dropped, None while it is current. Atomics only (asked under the gate's lock). Input: the flow's number. Return: the reason.
 fn stopped(id: u64) -> Option<Stop> {
     (CURRENT.load(Ordering::Acquire) != id).then(|| if WHY.load(Ordering::Acquire) == REPRESS { Stop::Repress } else { Stop::Escape })
 }
@@ -133,7 +133,7 @@ fn flow(app: &AppHandle, id: u64, target: Target, press: Press) {
     drop(grace);
 }
 
-/// One flow. The strip window is built first thing, hidden and unfocusable (it must never take the focus, or the copy keys would go to it instead of the user's app), so its page loads while the selection is read (`platform::read`, once the shortcut's keys are up). A saved action that uses the text model loads it meanwhile. Input: the app, the flow's number, the window-level press target, the press and the cancel. Return: the read's grace, for the caller to run after `BUSY` is freed (None when no read happened).
+/// One flow. The strip window is built first thing, hidden and unfocusable (it must never take the focus, or the copy keys would go to it instead of the user's app), so its page loads while the selection is read (`platform::read`, at the press). A saved action that uses the text model loads it meanwhile. Input: the app, the flow's number, the window-level press target, the press and the cancel. Return: the read's grace, for the caller to run after `BUSY` is freed (None when no read happened).
 fn run<'a>(app: &AppHandle, id: u64, token: &'a Target, press: Press, cancel: &'a dyn Fn() -> Option<Stop>) -> Option<Grace<'a>> {
     if !strip::warm(app) {
         crate::log::note("selection: stopped: the strip window could not be built");
@@ -143,7 +143,7 @@ fn run<'a>(app: &AppHandle, id: u64, token: &'a Target, press: Press, cancel: &'
         text::prepare(task, text::Cancel::new(move || CURRENT.load(Ordering::Acquire) != id));
     }
     let cancelled = || CURRENT.load(Ordering::Acquire) != id;
-    let (found, grace) = platform::read(token, platform::Trigger::Press(press), cancel);
+    let (found, grace) = platform::read(token, press, cancel);
     let Some((text, raw, html)) = selected(app, found).filter(|_| !cancelled()) else {
         strip::dismiss(app);
         return Some(grace);
@@ -168,7 +168,7 @@ fn run<'a>(app: &AppHandle, id: u64, token: &'a Target, press: Press, cancel: &'
     Some(grace)
 }
 
-/// What a read means for Transform Text: the cleaned text (for the palette), the raw text exactly as copied (for the Paste re-read's comparison) and the HTML, or None after showing why there is none. A password field and a focus that moved show nothing (both are logged), a cancel shows nothing unless the keys were held past the limit. Input: the app and the read. Return: the texts.
+/// What a read means for Transform Text: the cleaned text (for the palette), the raw text exactly as copied (for the Paste re-read's comparison) and the HTML, or None after showing why there is none. A password field and a focus that moved show nothing (both are logged), a cancel shows nothing. Input: the app and the read. Return: the texts.
 fn selected(app: &AppHandle, found: Read) -> Option<(String, String, Option<String>)> {
     match found {
         Read::Text { text, .. } if text.chars().count() > MAX_SELECTION_CHARS => notice("Selection is too long"),
@@ -183,7 +183,6 @@ fn selected(app: &AppHandle, found: Read) -> Option<(String, String, Option<Stri
             notice(refusal.sentence().unwrap_or_default());
         }
         Read::Refused(refusal) => status::report(app, refusal.sentence().unwrap_or_default()),
-        Read::Cancelled(Stop::Held) => notice("Let go of the shortcut to use it"),
         Read::Cancelled(_) => crate::log::note("selection: cancelled before the copy was used"),
     }
     None
@@ -193,7 +192,7 @@ fn selected(app: &AppHandle, found: Read) -> Option<(String, String, Option<Stri
 mod tests {
     use super::{gate, Gate};
 
-    /// An open strip with no flow building it closes; a busy feature names itself (a selection press while dictation records is ignored, as before); an idle app runs; a second press while a flow runs (waiting for the release, the clipboard or the copy, or building a strip) cancels it, whatever else is busy.
+    /// An open strip with no flow building it closes; a busy feature names itself (a selection press while dictation records is ignored, as before); an idle app runs; a second press while a flow runs (waiting for the clipboard or the copy, or building a strip) cancels it, whatever else is busy.
     #[test]
     fn a_press_is_gated_with_a_reason() {
         assert_eq!(gate(true, false, Some("strip")), Gate::Close);

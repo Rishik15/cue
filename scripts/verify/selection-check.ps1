@@ -15,7 +15,7 @@ Add-Type -AssemblyName System.Windows.Forms
 . (Join-Path $PSScriptRoot "..\lib\clipformats.ps1")
 . (Join-Path $PSScriptRoot "..\lib\note.ps1")
 $rules = Join-Path $dir "rules.json"
-# Presses and lets go of the selection shortcut and prints how long the strip takes to become visible, counted from the key going down (Cue copies only once the shortcut's keys are up, and a shortcut held 5 s is cancelled). Throws if it never shows. Inputs: modifier pairs, key code, key scan code.
+# Presses and lets go of the selection shortcut and prints how long the strip takes to become visible, counted from the key going down (Cue copies at the press, with the shortcut's keys lifted around its copy; a tap is the usual way). Throws if it never shows. Inputs: modifier pairs, key code, key scan code.
 function Press-Timed($mods, $key, $keyScan) {
   $pressed = [Diagnostics.Stopwatch]::StartNew()
   Chord $mods $key $keyScan

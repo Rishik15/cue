@@ -29,7 +29,7 @@ const NOT_RESTORED: &str = "The result was pasted, but Cue could not put your pr
 pub(super) trait Hand {
     /// Whether the app in front runs as administrator.
     fn elevated(&mut self) -> bool;
-    /// Reads the selection again against the press-time target (no release wait, a held modifier waited out, not cancellable). Return: the read and the focused control of the target's thread after it (0 when unknown).
+    /// Reads the selection again against the press-time target (a click's press: held modifiers lifted around the copy keys, not cancellable). Return: the read and the focused control of the target's thread after it (0 when unknown).
     fn reread(&mut self) -> (Read, isize);
     /// Pastes `text` over the selection as one paste with the receipt, the foreground checked right before the keys; puts the old clipboard back after the app read it only when `restore`. Input: the text and `restore`. Return: the receipt.
     fn paste(&mut self, text: &str, restore: bool) -> Receipt;

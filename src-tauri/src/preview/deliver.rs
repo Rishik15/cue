@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager};
 use crate::dictation::recovery;
 use crate::input::Stop;
 use crate::lock::{lock, wait_timeout_while};
-use crate::platform::{self, InsertOptions, Read, Receipt, Target, Trigger};
+use crate::platform::{self, InsertOptions, Read, Receipt, Target};
 use crate::prefs::Prefs;
 use crate::status;
 use crate::text_log::{delivered, End, Reason};
@@ -72,10 +72,10 @@ impl Hand for Win<'_> {
         platform::target_blocks_input()
     }
 
-    /// Reads with `Trigger::AlreadyReleased` and no cancel (the strip is hidden, so Escape is the app's: the read deadline bounds it), lets its grace run out before going on (a late copy is put back before anything is pasted or copied), then takes the focused control in front (`press_target`).
+    /// Reads with a click's press (`Press::now`) and no cancel (the strip is hidden, so Escape is the app's: the read deadline bounds it), lets its grace run out before going on (a late copy is put back before anything is pasted or copied), then takes the focused control in front (`press_target`).
     fn reread(&mut self) -> (Read, isize) {
         let never = || None::<Stop>;
-        let (read, grace) = platform::read(self.target, Trigger::AlreadyReleased, &never);
+        let (read, grace) = platform::read(self.target, crate::input::Press::now(), &never);
         drop(grace);
         (read, platform::press_target().focus)
     }

@@ -1,5 +1,5 @@
 //! File: platform/text_read.rs
-//! Purpose: The one way Cue reads a selection, decided here over the signals a desk reports, with no operating system call: wait for the shortcut's release, refuse an administrator app or a password field before any key, take the clipboard gate, leave a menu the shortcut's Alt opened, borrow the clipboard and listen, check the keys, the clipboard and the focus right before the copy keys, wait at most `READ_DEADLINE` for the update, use it only when proved, put the user's clipboard back; and after no update by the deadline ("nothing" or a cancel), a short grace in which a late copy is still put back. The Windows desk (`win::text_read`) gives the signals; tests give scripted ones.
+//! Purpose: The one way Cue reads a selection, decided here over the signals a desk reports, with no operating system call, at the press (the shortcut's keys may still be down: the desk lifts them around the copy keys): refuse an administrator app or a password field before any key, take the clipboard gate, leave a menu the shortcut's Alt opened, borrow the clipboard and listen, check the clipboard and the focus right before the copy keys, wait at most `READ_DEADLINE` for the update, use it only when proved, put the user's clipboard back; and after no update by the deadline ("nothing" or a cancel), a short grace in which a late copy is still put back. The Windows desk (`win::text_read`) gives the signals; tests give scripted ones.
 //! Contents: READ_DEADLINE / GRACE; Desk — the signals and steps a read needs; Waited — how a wait for the update ended; Clip — what the clipboard held after the update; Ended — a read's result and trace, with the moment the copy keys went out when a late copy may still come (`waits_for_late`); read / Halt / ready / copy / judge — the read, why it ends before the copy keys, the steps before them, the copy and what it means; grace / put_back — the wait for a late copy (and the retries of a copy a busy clipboard kept unread), then the desk and the barrier go; in_place — the foreground sign of a copy's proof; Barrier / Hold — a new read waits for a running grace to be over; grace — the wait for a late copy; Span — the clipboard sequence numbers a read's own copies fall in (Notes skips them); Spans — the spans of the reads whose copies may still be on the clipboard, dropped once the clipboard moved past them.
 
 use std::sync::{Condvar, Mutex};
@@ -20,27 +20,21 @@ pub(crate) const GRACE: Duration = Duration::from_secs(1);
 pub(crate) trait Desk {
     /// The time now.
     fn now(&self) -> Instant;
-    /// Waits for the shortcut's release. Return: the release moment, None for a read whose keys were already up, or why the wait stopped.
-    fn released(&mut self) -> Result<Option<Instant>, Stop>;
     /// Whether the target runs as administrator (Cue's keys would be dropped).
     fn elevated(&mut self) -> bool;
     /// Whether the focused field is a password field (false when unknown).
     fn password(&mut self) -> bool;
     /// Takes the clipboard gate; a stop ends the wait only when `stoppable`. Err(Some) for a stop, Err(None) when it stayed busy.
     fn admit(&mut self, stoppable: bool) -> Result<(), Option<Stop>>;
-    /// Leaves a menu the shortcut's Alt opened at the release. Input: the release moment.
-    fn leave_menu(&mut self, released: Option<Instant>);
+    /// Leaves a menu the shortcut's Alt opened (a quick tap releases Alt before the read gets here).
+    fn leave_menu(&mut self);
     /// Borrows the clipboard and starts listening for its updates. Err with the refusal.
     fn borrow(&mut self) -> Result<(), Refusal>;
-    /// Waits until no modifier is physically down. Err with why the wait stopped.
-    fn keys_up(&mut self) -> Result<(), Stop>;
-    /// Whether no modifier is down right now, without waiting.
-    fn keys_clear(&mut self) -> bool;
     /// Why the read should stop now, if it should.
     fn stopped(&mut self) -> Option<Stop>;
     /// Whether the clipboard is unchanged since the borrow and the foreground window and its focused control are still the target's. Err with what changed.
     fn unchanged(&mut self) -> Result<(), Miss>;
-    /// Sends the copy keys. Err with why it failed.
+    /// Sends the copy keys, with the shortcut's held modifiers lifted around them. Err with why it failed (a lift that cannot be made sends nothing).
     fn send(&mut self) -> Result<(), String>;
     /// Waits for a clipboard update until `until`; in the `grace` a new read ends the wait too (a stop does not: a late copy is still put back). Return: how it ended.
     fn wait(&mut self, until: Instant, grace: bool) -> Waited;
@@ -92,22 +86,16 @@ impl Ended<'_> {
     }
 }
 
-/// Reads the selection of `target`, in this order: release, administrator check, password check, gate, menu, borrow and listen, then (looping while a modifier is held at the send) the modifier wait, the clipboard and focus look and the stop, then the copy keys and the wait for the update. No key goes out after any refusal or stop; once the keys are out the update is still waited for and restored, and a stop then decides the result. With no update by the deadline, "nothing" (or the cancel) is returned with the gate freed and `barrier` held (so no new read starts before `grace` is over); `grace` then waits for a late copy, cancelled or not (restore wins over cancel). Input: the desk, the target, the press moment and the grace barrier. Return: the result.
-pub(crate) fn read<'b>(desk: &mut impl Desk, target: &Target, pressed: Instant, barrier: &'b Barrier) -> Ended<'b> {
-    let released = match desk.released() {
-        Ok(at) => at,
-        Err(stop) => return end(desk, Read::Cancelled(stop), outcome_of_stop(stop)),
-    };
-    let mut ended = match ready(desk, released) {
+/// Reads the selection of `target` at once, without waiting for the shortcut's release, in this order: administrator check, password check, gate, menu, borrow and listen, the clipboard and focus look and the stop, then the copy keys and the wait for the update. No key goes out after any refusal or stop; once the keys are out the update is still waited for and restored, and a stop then decides the result. With no update by the deadline, "nothing" (or the cancel) is returned with the gate freed and `barrier` held (so no new read starts before `grace` is over); `grace` then waits for a late copy, cancelled or not (restore wins over cancel). Input: the desk, the target and the grace barrier. Return: the result.
+pub(crate) fn read<'b>(desk: &mut impl Desk, target: &Target, barrier: &'b Barrier) -> Ended<'b> {
+    match ready(desk) {
         Ok(()) => copy(desk, target, barrier),
         Err(Halt::Cancelled(stop)) => end(desk, Read::Cancelled(stop), outcome_of_stop(stop)),
         Err(Halt::Refused(refusal)) => {
             let outcome = outcome_of_refusal(&refusal);
             end(desk, Read::Refused(refusal), outcome)
         }
-    };
-    ended.trace.held = released.map(|at| at.saturating_duration_since(pressed));
-    ended
+    }
 }
 
 /// Why a read ends before its copy keys.
@@ -116,8 +104,8 @@ enum Halt {
     Cancelled(Stop),
 }
 
-/// Everything before the copy keys, as `read` orders it. Input: the desk and the release moment. Return: Ok when the keys may go out, else why not.
-fn ready(desk: &mut impl Desk, released: Option<Instant>) -> Result<(), Halt> {
+/// Everything before the copy keys, as `read` orders it. Input: the desk. Return: Ok when the keys may go out, else why not.
+fn ready(desk: &mut impl Desk) -> Result<(), Halt> {
     if desk.elevated() {
         return Err(Halt::Refused(Refusal::Elevated));
     }
@@ -125,20 +113,11 @@ fn ready(desk: &mut impl Desk, released: Option<Instant>) -> Result<(), Halt> {
         return Err(Halt::Refused(Refusal::Password));
     }
     desk.admit(true).map_err(|stop| stop.map_or(Halt::Refused(Refusal::Busy), Halt::Cancelled))?;
-    desk.leave_menu(released);
+    desk.leave_menu();
     desk.borrow().map_err(Halt::Refused)?;
-    loop {
-        desk.keys_up().map_err(Halt::Cancelled)?;
-        desk.unchanged().map_err(|miss| {
-            Halt::Refused(if miss == Miss::ChangedBeforeSend { Refusal::ForeignBeforeSend } else { Refusal::FocusMoved })
-        })?;
-        if let Some(stop) = desk.stopped() {
-            return Err(Halt::Cancelled(stop));
-        }
-        if desk.keys_clear() {
-            return Ok(());
-        }
-    }
+    desk.unchanged()
+        .map_err(|miss| Halt::Refused(if miss == Miss::ChangedBeforeSend { Refusal::ForeignBeforeSend } else { Refusal::FocusMoved }))?;
+    desk.stopped().map_or(Ok(()), |stop| Err(Halt::Cancelled(stop)))
 }
 
 /// Sends the copy keys and waits for the update until the deadline; no update (nothing or a cancel), or an update the busy clipboard kept from being read, holds the barrier for `grace`. Input: the desk, the target and the barrier. Return: the result.
@@ -223,7 +202,7 @@ fn put_back(desk: &mut impl Desk) -> bool {
     }
 }
 
-/// The foreground sign of a copy's proof: the target's window is still in front, or, for a late copy (`late`, in the grace), a window of Cue's own process is: the dictionary opens its Search window at the deadline and it takes the foreground, and the user cannot copy in the target meanwhile without bringing the target back. The other signs (one update, the owner in the target's process) still have to agree. Input: the target, the foreground now, Cue's process id and whether the copy is late. Return: the answer; an unknown foreground (window 0) never passes.
+/// The foreground sign of a copy's proof: the target's window is still in front, or, for a late copy (`late`, in the grace), a window of Cue's own process is: the dictionary opens its Search window at the deadline and it takes the foreground, and the user cannot copy in the target meanwhile without bringing the target back. The other signs (the update count and the owner, R1 in `win::clipboard_tx::origin`) still have to agree. Input: the target, the foreground now, Cue's process id and whether the copy is late. Return: the answer; an unknown foreground (window 0) never passes.
 pub(crate) fn in_place(target: &Target, front: &Target, cue_pid: u32, late: bool) -> bool {
     front.window != 0 && (target.same_as(front) || (late && front.pid == cue_pid))
 }

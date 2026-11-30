@@ -1,6 +1,6 @@
 //! File: win/text_read.rs
-//! Purpose: The Windows desk of the one selection read (`platform::text_read`): the release and modifier waits of the press board, the elevation and password checks, the clipboard gate, Notepad's menu, the borrow and change listener, the copy keys (Ctrl+Shift+C in a terminal) or, when a menu may have the focus over Notepad's edit control, a copy message to that control, the update wait on the clipboard owner window, the origin proofs and the conditional restore. Writes the read's `text: read` line and the harness lines `selection: copied in`, `selection: no clipboard update`, `not provably` and `selection: the focus`.
-//! Contents: read — the read (after a press, or after a click with no release wait), returning its result and its `Grace`; Grace — the wait for a late copy, run when dropped; wake — a cancel wakes the gate waiters (a grace runs on: restore wins over cancel); WinDesk — the desk; end_grace — a new read ends a grace still running and waits for it (`BARRIER`); wait_on — the update wait, queued updates first; copy_keys — the copy chord for a window; copy_way / copy_message / in_menu — keys or a copy message, the message itself, and whether Notepad's menu has the focus; baseline / copy_over_read — the clipboard the last read's restore left, and copy a result only over it.
+//! Purpose: The Windows desk of the one selection read (`platform::text_read`), run at the press: the elevation and password checks, the clipboard gate, Notepad's menu, the borrow and change listener, the copy keys (Ctrl+Shift+C in a terminal) with the shortcut's held modifiers lifted around them (`Lift`, so the target sees a plain copy chord while the user's keys are still down) or, when a menu may have the focus over Notepad's edit control, a copy message to that control, the update wait on the clipboard owner window, the origin proofs (on a look taken again while the clipboard moves after it, so a program that writes its copy twice is judged on its last write) and the conditional restore. Writes the read's `text: read` line and the harness lines `selection: copied in`, `selection: no clipboard update`, `not provably` and `selection: the focus`.
+//! Contents: read — the read (after a press or a click), returning its result and its `Grace`; Grace — the wait for a late copy, run when dropped; wake — a cancel wakes the gate waiters (a grace runs on: restore wins over cancel); WinDesk — the desk; end_grace — a new read ends a grace still running and waits for it (`BARRIER`); wait_on — the update wait, queued updates first; settled_look — the look at the copy, taken again while the clipboard moved after it; copy_keys — the copy chord for a window; copy_way / copy_message / in_menu — keys or a copy message, the message itself, and whether Notepad's menu has the focus; baseline / copy_over_read — the clipboard the last read's restore left, and copy a result only over it.
 
 use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -10,16 +10,17 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, VK_C, VK_CONTROL};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_COPY, WM_NULL};
 
 use super::borrow::{Borrow, Ours, Restored};
-use super::clipboard::{look_within, sequence, HTML_BYTES, TEXT_BYTES};
+use super::clipboard::{look_within, sequence, Looked, HTML_BYTES, TEXT_BYTES};
 use super::clipboard_tx::origin::{accepted, descends_from, Signs};
 use super::clipboard_tx::owner::Listening;
 use super::clipboard_tx::{self, Owner, Tx};
 use super::focus::{described, foreground, press_target};
+use super::input::Lift;
 use super::insert::{ctrl_shift_chord, key_chord, send};
 use crate::input::{Press, Stop};
 use crate::platform::read_end::{copy_by, focus_holds, CopyBy, Miss};
 use crate::platform::text_read::{self as core, Barrier, Clip, Desk, Ended, Waited, READ_DEADLINE};
-use crate::platform::{Read, Refusal, Target, Trigger};
+use crate::platform::{Read, Refusal, Target};
 
 /// Counts reads and is held from a "nothing" read's return until its grace is over and its desk gone, so a new read never overlaps either.
 static BARRIER: Barrier = Barrier::new();
@@ -29,18 +30,15 @@ static GRACE_WINDOW: AtomicIsize = AtomicIsize::new(0);
 static LEFT: AtomicU64 = AtomicU64::new(NO_READ);
 /// `LEFT` before any read restored the clipboard (no clipboard sequence is this large).
 const NO_READ: u64 = u64::MAX;
+/// How many looks at a copy `settled_look` takes at most while the clipboard keeps moving after them.
+const LOOKS: usize = 3;
 
-/// Reads the selection of `target` once the shortcut's keys are up (`platform::text_read::read` gives the order and the rules). Logs its `text: read` line, at once or, after no update by the deadline ("nothing" or a cancel) or an update the busy clipboard kept unread, when the grace ends. Input: the window-level target taken at the press (with `menu_open` set), what started the read and the cancel (atomics only). Return: the result and its `Grace`, which the caller drops once it has shown the result: dropping it waits up to 1 s more for a late copy and puts the user's clipboard back over it. After no update by the deadline the barrier is already held when this returns, so a flow the caller admits next waits in its own read until the grace is over; never start another read on this thread before dropping the grace.
-pub fn read<'a>(target: &'a Target, trigger: Trigger, cancel: &'a dyn Fn() -> Option<Stop>) -> (Read, Grace<'a>) {
+/// Reads the selection of `target` at once, without waiting for the shortcut's release (`platform::text_read::read` gives the order and the rules). Logs its `text: read` line, at once or, after no update by the deadline ("nothing" or a cancel) or an update the busy clipboard kept unread, when the grace ends. Input: the window-level target taken at the press (with `menu_open` set), the press (`Press::now` for a click) and the cancel (atomics only). Return: the result and its `Grace`, which the caller drops once it has shown the result: dropping it waits up to 1 s more for a late copy and puts the user's clipboard back over it. After no update by the deadline the barrier is already held when this returns, so a flow the caller admits next waits in its own read until the grace is over; never start another read on this thread before dropping the grace.
+pub fn read<'a>(target: &'a Target, press: Press, cancel: &'a dyn Fn() -> Option<Stop>) -> (Read, Grace<'a>) {
     let id = end_grace();
-    let (press, wait) = match trigger {
-        Trigger::Press(press) => (press, true),
-        Trigger::AlreadyReleased => (Press::now(), false),
-    };
     let mut desk = WinDesk {
         target,
         press,
-        wait,
         cancel,
         id,
         listening: None,
@@ -53,7 +51,7 @@ pub fn read<'a>(target: &'a Target, trigger: Trigger, cancel: &'a dyn Fn() -> Op
         by: CopyBy::Keys,
         sent: false,
     };
-    let mut ended = core::read(&mut desk, target, press.at, &BARRIER);
+    let mut ended = core::read(&mut desk, target, &BARRIER);
     if let Some(left) = ended.left {
         LEFT.store(u64::from(left), Ordering::SeqCst);
     }
@@ -106,8 +104,6 @@ fn end_grace() -> u64 {
 struct WinDesk<'a> {
     target: &'a Target,
     press: Press,
-    /// Whether to wait for the press's release (false for a click: its keys are already up).
-    wait: bool,
     cancel: &'a dyn Fn() -> Option<Stop>,
     id: u64,
     listening: Option<Listening>,
@@ -146,13 +142,6 @@ impl Desk for WinDesk<'_> {
         Instant::now()
     }
 
-    fn released(&mut self) -> Result<Option<Instant>, Stop> {
-        if !self.wait {
-            return Ok(None);
-        }
-        self.press.released(self.cancel).map(Some)
-    }
-
     fn elevated(&mut self) -> bool {
         super::elevation::target_blocks_input()
     }
@@ -172,10 +161,10 @@ impl Desk for WinDesk<'_> {
         }
     }
 
-    fn leave_menu(&mut self, released: Option<Instant>) {
+    fn leave_menu(&mut self) {
         let (press, cancel) = (self.press, self.cancel);
         if let Some(tx) = &self.tx {
-            super::menu::leave_held(self.target, tx, (released, Some(super::menu::RECENT)), &|| press.stopped(cancel).is_some());
+            super::menu::leave_held(self.target, tx, (Some(press.at), Some(super::menu::RECENT)), &|| press.stopped(cancel).is_some());
         }
     }
 
@@ -187,14 +176,6 @@ impl Desk for WinDesk<'_> {
         self.before = borrow.sequence();
         self.borrow = Some(borrow);
         Ok(())
-    }
-
-    fn keys_up(&mut self) -> Result<(), Stop> {
-        self.press.keys_up(self.cancel)
-    }
-
-    fn keys_clear(&mut self) -> bool {
-        self.press.keys_clear()
     }
 
     fn stopped(&mut self) -> Option<Stop> {
@@ -223,7 +204,7 @@ impl Desk for WinDesk<'_> {
         clipboard_tx::read_began(self.id, self.before);
         self.sent = true;
         match self.by {
-            CopyBy::Keys => send(&copy_keys(self.target)),
+            CopyBy::Keys => Lift::new().and_then(|_lift| send(&copy_keys(self.target))),
             CopyBy::Message => {
                 copy_message(self.target.focus);
                 Ok(())
@@ -254,7 +235,7 @@ impl Desk for WinDesk<'_> {
     }
 
     fn clip(&mut self, late: bool) -> Result<Clip, String> {
-        let Some(looked) = look_within(TEXT_BYTES, HTML_BYTES) else {
+        let Some(looked) = settled_look() else {
             return Err("The clipboard is busy, so Cue could not read the selection.".to_string());
         };
         let owner = self.owner()?;
@@ -310,6 +291,19 @@ fn wait_on(owner: &Owner, until: Instant, heard: u32, over: &dyn Fn() -> bool) -
         (false, true) => Waited::Ended,
         (false, false) => Waited::Timeout,
     }
+}
+
+/// Looks at the copy (`look_within`), and again while the clipboard moved after the look, at most `LOOKS` times: Firefox writes one copy in two updates, and a look between them would read the first while the restore, conditional on that look's sequence, took the second for a newer copy and kept it over the user's clipboard. A look after a foreign write is refused by its owner. Return: the last look, None when the clipboard stayed busy.
+/// shortcut: a second write that lands after the last look and before the restore still reads as a newer copy (the user's clipboard is not put back); upgrade: wait for the clipboard to stay unchanged for a moment after an update, if `text-access` shows it.
+fn settled_look() -> Option<Looked> {
+    let mut looked = look_within(TEXT_BYTES, HTML_BYTES)?;
+    for _ in 1..LOOKS {
+        if sequence() == looked.sequence {
+            break;
+        }
+        looked = look_within(TEXT_BYTES, HTML_BYTES)?;
+    }
+    Some(looked)
 }
 
 /// The keys that copy the selection: Ctrl+C everywhere, but Ctrl+Shift+C in a terminal (`Target::is_terminal`), where Ctrl+C interrupts the running program when nothing is selected and Ctrl+Shift+C copies the selection and does nothing otherwise. Input: the target. Return: the key events.

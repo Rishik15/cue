@@ -119,7 +119,7 @@ pub fn on_press(app: &AppHandle, press: Press) {
     }
 }
 
-/// Starts a lookup on its own thread, unless one is up or still cleaning up, or dictation or a palette has the keyboard (dictation owns the overlay and the keyboard while it records; an open palette has the focus, so copying would read from it). The thread is its own because copying waits for the app and for the shortcut's keys to be released, which must not hold up the hotkey thread. The thread first samples whether a menu bar had the focus (`menu_open_at_press`: a sample begun after the release counts as open, so a user's menu is never left), runs the lookup, settles it and frees `RUNNING`, and only then drops the read's grace (at most 1 s), so another shortcut is not held back by it; a new read ends that grace. Input: the app, the press target and the press. Return: none.
+/// Starts a lookup on its own thread, unless one is up or still cleaning up, or dictation or a palette has the keyboard (dictation owns the overlay and the keyboard while it records; an open palette has the focus, so copying would read from it). The thread is its own because copying waits for the app, which must not hold up the hotkey thread. The thread first samples whether a menu bar had the focus (`menu_open_at_press`: a sample begun after the release counts as open, so a user's menu is never left), runs the lookup, settles it and frees `RUNNING`, and only then drops the read's grace (at most 1 s), so another shortcut is not held back by it; a new read ends that grace. Input: the app, the press target and the press. Return: none.
 fn start(app: &AppHandle, target: crate::platform::Target, press: Press) {
     if crate::busy::busy(app) {
         return crate::log::note("dictionary: press ignored, another feature is busy");
@@ -163,7 +163,7 @@ fn cancel_for(why: u8) {
     crate::input::wake_waiters();
 }
 
-/// Why lookup `id` was dropped, None while it is wanted. Atomics only (asked under the board's and the gate's locks). Input: the number. Return: the reason.
+/// Why lookup `id` was dropped, None while it is wanted. Atomics only (asked under the gate's lock). Input: the number. Return: the reason.
 fn stopped(id: u64) -> Option<Stop> {
     (CURRENT.load(Ordering::Acquire) != id).then(|| if WHY.load(Ordering::Acquire) == REPRESS { Stop::Repress } else { Stop::Escape })
 }
