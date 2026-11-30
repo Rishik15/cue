@@ -1,6 +1,6 @@
 # File: scripts/lib/notepad.ps1
 # Purpose: start Notepad for a harness only when no Notepad is running, and close only the harness's own document through Notepad's own close path, never ending a Notepad process, so a check never touches the user's own documents.
-# Contents: Get-NotepadWindows, Get-NotepadTabs, Get-NotepadNames, Test-OwnName, Get-OwnedNotepad, Start-OwnedNotepad, Close-OwnedTab, Skip-TokenError, Confirm-DontSave, Stop-OwnedNotepad.
+# Contents: Get-NotepadWindows, Get-NotepadTabs, Get-NotepadNames, Test-OwnName, Get-OwnedNotepad, Start-OwnedNotepad, Focus-OwnedNotepad, Close-OwnedTab, Skip-TokenError, Confirm-DontSave, Stop-OwnedNotepad.
 # Usage: . "$PSScriptRoot\..\lib\notepad.ps1" after wait.ps1 and win32.ps1 are loaded. Ownership rule (Windows 11 Notepad 11.2609 is packaged): the process Start-Process returns is a launcher that stays alive as the parent of the Notepad.exe that shows the window, and a later launch by the user opens its file as a tab in that same window process. So each run opens a file with a fresh name of its own (a GUID), owns the launcher and its children while every window title and tab name is exactly that file's, and at the end closes only the tab with exactly its file's name, never one whose name merely contains it: Notepad then ends itself when no tab is left, and keeps (or asks about) anything the user opened into it.
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $script:uia = [Windows.Automation.AutomationElement]
@@ -44,6 +44,11 @@ function Start-OwnedNotepad($file, $name = "notepad") {
   $id = $launcher.Id; $launcher.Dispose()
   $null = Await "Notepad to show only $file" { $null -ne (Get-OwnedNotepad $id $file) } 20000
   Get-OwnedNotepad $id $file
+}
+
+# Brings the owned Notepad to the front and waits up to 5 s until one of its processes owns the foreground window, so keys sent next land in it: AppActivate returning true means a window matched, not that Windows let it come to the front. Inputs: the owned ids (from Start-OwnedNotepad), the per-run file name part its window title holds. A timeout throws.
+function Focus-OwnedNotepad($ids, $part) {
+  $null = Await "Notepad to take the focus" { $null = (New-Object -ComObject WScript.Shell).AppActivate($part); @($ids) -contains [int][Win32]::ForegroundPid() } 5000
 }
 
 # Closes one of the harness's tabs the way a person would: it selects the tab and presses that tab's own Close Tab button, which Notepad shows only on the selected tab while it is unmodified. A modified tab has none, so its window is closed instead, but only while that tab is the window's only one (a tab arriving in that instant is closed by Notepad itself, which asks about it when it holds changes). Inputs: the window element, the tab element, the file name for the error. Throws, closing nothing, when the modified tab shares the window with another tab.

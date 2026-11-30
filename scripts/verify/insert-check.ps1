@@ -28,7 +28,7 @@ function Run-Case($method, [switch]$Image) {
   $script:file = Join-Path $env:TEMP "$part.txt"; Set-Content $script:file ""
   $script:notepad = Start-OwnedNotepad $script:file
   if ($null -eq $script:notepad) { throw "Notepad is already running; close it so this check cannot touch your documents." }
-  $null = Await "Notepad to take the focus" { (New-Object -ComObject WScript.Shell).AppActivate($part) } 5000
+  Focus-OwnedNotepad $script:notepad $part
   if ($Image) {
     $bmp = New-Object System.Drawing.Bitmap 40, 40; [System.Windows.Forms.Clipboard]::SetImage($bmp)
   } else {

@@ -1,6 +1,6 @@
 # File: scripts/lib/wait.ps1
 # Purpose: wait for a state instead of sleeping a fixed time, so a check fails with a named cause when the state never comes.
-# Contents: WaitUntil (poll a condition, return the elapsed milliseconds or $null on timeout), Await (the same, but a timeout throws), Wait-Stable (poll a value until two samples agree), Get-LogPattern (the regex for a log line in log-lines.json), Test-LogLine (whether the log since a mark has that line), Wait-Copied (a copy key's text has reached the clipboard), Get-LogMark / Read-LogBytes / Read-LogSince (the log since a mark, across one rotation) / Wait-Hotkeys / Wait-HookReady (wait until a launched Cue has installed its keyboard hook; the last returns the hook-ready timestamp).
+# Contents: WaitUntil (poll a condition, return the elapsed milliseconds or $null on timeout), Await (the same, but a timeout throws), Wait-Stable (poll a value until two samples agree), Get-LogPattern (the regex for a log line in log-lines.json), Test-LogText (whether log text has that line), Test-LogLine (the same for the log since a mark), Wait-Copied (a copy key's text has reached the clipboard), Get-LogMark / Read-LogBytes / Read-LogSince (the log since a mark, across one rotation) / Wait-Hotkeys / Wait-HookReady (wait until a launched Cue has installed its keyboard hook; the last returns the hook-ready timestamp).
 
 # Polls a condition every 5 ms. Inputs: condition script block, timeout in ms. Returns the elapsed ms when it held, or $null when the time ran out.
 function WaitUntil($cond, $ms) {
@@ -34,11 +34,14 @@ function Get-LogPattern($name) {
   [regex]::Escape($template).Replace('\{}', '(\d+)') -replace '\\\{\w+}', '(\w+)'
 }
 
-# Returns whether the log since `$mark` (see Get-LogMark) has the named line from log-lines.json, and, when `$value` is given, one whose first capture is that value. Inputs: the mark, the line's name, the wanted first capture or $null.
-function Test-LogLine($mark, $name, $value = $null) {
-  $found = [regex]::Matches((Read-LogSince $mark), (Get-LogPattern $name))
+# Returns whether log text has the named line from log-lines.json, and, when `$value` is given, one whose first capture is that value. Inputs: the log text, the line's name, the wanted first capture or $null.
+function Test-LogText($log, $name, $value = $null) {
+  $found = [regex]::Matches($log, (Get-LogPattern $name))
   [bool]@($found | Where-Object { $null -eq $value -or $_.Groups[1].Value -eq $value }).Count
 }
+
+# Returns whether the log since `$mark` (see Get-LogMark) has the named line, as Test-LogText. Inputs: the mark, the line's name, the wanted first capture or $null.
+function Test-LogLine($mark, $name, $value = $null) { Test-LogText (Read-LogSince $mark) $name $value }
 
 # Waits until the clipboard was written after sequence number `$since` (from [Win32]::GetClipboardSequenceNumber() taken before a copy key was sent). Keys reach a window in the order they were sent, so a copy that landed proves every key sent before it landed too. A timeout throws. Input: the sequence number before the copy.
 function Wait-Copied($since) {

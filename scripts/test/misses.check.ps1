@@ -4,6 +4,7 @@
 # Usage: & scripts/test/misses.check.ps1   (cue.ps1 test runs it)
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "..\lib\check.ps1")
+. (Join-Path $PSScriptRoot "..\lib\wait.ps1")
 . (Join-Path $PSScriptRoot "..\lib\misses.ps1")
 $press = "[1] selection: press`r`n"
 $sent = "[1] selection: field Other in notepad (Notepad)`r`n[1] selection: copy keys sent: lifted [CTRL_LEFT | OPT_LEFT], 4 keys, to window 0x1 (Notepad) field None types [], clipboard 5`r`n"
@@ -21,4 +22,6 @@ Check "a moved focus is focus moved" ((Get-PressOutcome ($press + "[1] selection
 Check "an unproved copy is refused proof" ((Get-PressOutcome ($press + $sent + "[1] selection: copied in 40 ms`r`n[1] selection: the clipboard changed but not provably by the target, nothing used (Signs)`r`n")) -eq "refused proof")
 Check "a trusted empty field is empty" ((Get-PressOutcome ($press + "[1] selection: field Empty in notepad (Notepad)`r`n[1] selection: Nothing selected, or Cue cannot see it`r`n")) -eq "empty (field said nothing selected)")
 Check "a reported problem names it" ((Get-PressOutcome ($press + "[1] problem: Cue is busy with another clipboard operation. Try again.`r`n")) -eq "problem: Cue is busy with another clipboard operation. Try again.")
+Check "a notice ends a press without a named outcome" ((Test-PressEnded ($press + "[1] selection: Selection is too long`r`n")) -and (Get-PressOutcome ($press + "[1] selection: Selection is too long`r`n")) -eq "other")
+Check "a field that is not empty is not empty" ((Get-PressOutcome ($press + "[1] selection: field Other in notepad (Notepad)`r`n[1] selection: Nothing selected, or Cue cannot see it`r`n")) -eq "other")
 Complete-Checks

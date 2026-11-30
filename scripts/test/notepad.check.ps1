@@ -1,5 +1,5 @@
 # File: scripts/test/notepad.check.ps1
-# Purpose: self-check of scripts/lib/notepad.ps1 on real processes and real UI Automation tabs: Start-OwnedNotepad starts nothing while a process of that name runs; Stop-OwnedNotepad given no ids closes nothing and does not throw; started on a file it owns the launcher and its window child; Stop-OwnedNotepad closes the owned tab and the processes then end by themselves; tabs that arrive later (inactive, under the owned window title, one unmodified and one modified, both named with the check's file name inside theirs) end ownership, and Stop-OwnedNotepad then closes only the check's tab, answers only the save prompt naming the check's exact file (not one whose folder holds its name), and leaves those tabs and both processes running; and with a second window of the same process holding a tab of the same file name, Stop-OwnedNotepad refuses and closes neither; Skip-TokenError drops only UI Automation's process-token error.
+# Purpose: self-check of scripts/lib/notepad.ps1 on real processes and real UI Automation tabs: Start-OwnedNotepad starts nothing while a process of that name runs; Stop-OwnedNotepad given no ids closes nothing and does not throw; started on a file it owns the launcher and its window child, and Focus-OwnedNotepad waits until that window holds the foreground (and throws for ids that never do); Stop-OwnedNotepad closes the owned tab and the processes then end by themselves; tabs that arrive later (inactive, under the owned window title, one unmodified and one modified, both named with the check's file name inside theirs) end ownership, and Stop-OwnedNotepad then closes only the check's tab, answers only the save prompt naming the check's exact file (not one whose folder holds its name), and leaves those tabs and both processes running; and with a second window of the same process holding a tab of the same file name, Stop-OwnedNotepad refuses and closes neither; Skip-TokenError drops only UI Automation's process-token error.
 # Contents: $standIn (the stand-in's C# source), Get-Control, Get-Texts, the six cases, the verdict.
 # Usage: & scripts/test/notepad.check.ps1   (cue.ps1 test runs it; it never starts or stops a Notepad: its stand-in is a small WPF exe it compiles, which mirrors Notepad 11's launcher, its tab names, Close Tab buttons and save prompt)
 $ErrorActionPreference = "Stop"
@@ -92,6 +92,9 @@ try {
   $owned = @(Start-OwnedNotepad $file $name)
   $procs = @($owned | ForEach-Object { Get-Process -Id $_ })
   Check "started on its file: owns the launcher and its window child" (($owned.Count -eq 2) -and ((Get-NotepadNames $owned[1]) -contains "$part.txt - Notepad"))
+  Focus-OwnedNotepad $owned $part
+  Check "Focus-OwnedNotepad returns once the owned window holds the foreground" ($owned -contains [int][Win32]::ForegroundPid())
+  Check "Focus-OwnedNotepad throws when no owned process takes the foreground" $(try { Focus-OwnedNotepad @(0) "cue-no-such-window"; $false } catch { $true })
   Stop-OwnedNotepad $owned $file
   Check "Stop-OwnedNotepad closes the owned tab and both processes end by themselves" (-not ($procs | Where-Object { -not $_.HasExited }))
 
