@@ -45,7 +45,7 @@ mod topmost;
 mod typing;
 mod watcher;
 
-pub use anchor::{pointer, selection_geometry};
+pub use anchor::{pointer_geometry, selection_geometry};
 pub use app_name::{foreground_app, list_apps};
 pub use archive::extract_zip;
 pub use audio_mute::{mute_output, unmute_output};

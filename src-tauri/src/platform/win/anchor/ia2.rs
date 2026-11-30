@@ -1,7 +1,8 @@
 //! File: anchor/ia2.rs
-//! Purpose: Where the selection is in a Gecko window (Firefox, Zen, Thunderbird) through IAccessible2: the focused accessible's selected characters, measured in screen pixels and joined per visual line. The `windows` crate has no IAccessible2 bindings, so the two interfaces used are declared here with their published IIDs and method order (IAccessible2's methods are never called, so it is declared empty: only its IID is used).
-//! Contents: IAccessible2 / IAccessibleText — the declarations; SAMPLE — how many characters each end of a long selection measures; selected_lines — the lines; focused — the focused accessible; offsets — which characters are measured; extents — one character's rectangle.
+//! Purpose: Where the selection is in a Gecko window (Firefox, Zen, Thunderbird) through IAccessible2: the focused accessible's selected characters, measured in screen pixels from both ends of the selection until its complete first and last visual lines are known. The `windows` crate has no IAccessible2 bindings, so the two interfaces used are declared here with their published IIDs and method order (IAccessible2's methods are never called, so it is declared empty: only its IID is used).
+//! Contents: IAccessible2 / IAccessibleText — the declarations; LINE_CHARS / MAX_SELECTED — the most characters measured per line and believed per selection; selected_lines — the first and last lines; believable — the offsets checked before any arithmetic; focused — the focused accessible; extents — one character's rectangle.
 
+use std::ops::ControlFlow;
 use std::time::Instant;
 
 use windows::core::{interface, IUnknown, IUnknown_Vtbl, Interface, HRESULT};
@@ -11,7 +12,7 @@ use windows::Win32::System::Variant::{VT_DISPATCH, VT_I4};
 use windows::Win32::UI::Accessibility::{AccessibleObjectFromWindow, IAccessible};
 use windows::Win32::UI::WindowsAndMessaging::{CHILDID_SELF, OBJID_CLIENT};
 
-use crate::platform::geometry::group_lines;
+use crate::platform::geometry::{boundary_lines, Ends};
 use crate::platform::Rect;
 
 /// `IAccessible2`, asked for through `IServiceProvider::QueryService` from an MSAA object; only its IID is used here.
@@ -39,28 +40,35 @@ unsafe trait IAccessibleText: IUnknown {
 
 /// `IA2_COORDTYPE_SCREEN_RELATIVE`.
 const SCREEN: i32 = 0;
-/// How many characters are measured at each end of a selection longer than twice this: every character is one call to the app, and the lines between the first and the last never decide where a window goes (it is placed below the last or above the first).
-const SAMPLE: i32 = 64;
+/// The most characters measured from each end of a selection to find its first and last visual lines (every character is one call to the app): a line of text on the widest screen holds fewer; a line longer than this is not measured whole, so the source gives nothing rather than a part of the line.
+const LINE_CHARS: usize = 400;
+/// The longest selection, in characters, whose offsets are believed: longer is a provider's garbage, not a selection a person made.
+const MAX_SELECTED: i64 = 10_000_000;
 /// How deep `focused` follows `accFocus`.
 const DEPTH: usize = 8;
 
-/// The selection of the focused accessible in `window` (the window with the keyboard at the press), one screen rectangle per visual line; empty when it has no IAccessible2 text, no selection, the budget runs out (a half-measured selection would place a window over its unmeasured lines) or anything fails. Input: the window and the deadline. Return: the lines, unchecked (see `geometry::usable`). Safety: COM is initialised on this thread by the caller; every interface is owned here.
-pub fn selected_lines(window: isize, deadline: Instant) -> Vec<Rect> {
-    let Some(text) = focused(window).and_then(|a| text_of(&a)) else { return Vec::new() };
-    let (mut start, mut end) = (0, 0);
-    let (mut count, mut chars) = (0, Vec::new());
+/// The selection of the focused accessible in `window` (the window with the keyboard at the press), as its complete first and last visual lines in screen pixels (`geometry::boundary_lines`); None when it has no IAccessible2 text, no believable selection, a line too long to measure, the deadline passes (a half-measured line would place a window over its unmeasured part) or anything fails. Input: the window and the deadline. Return: the ends, unchecked (see `geometry::usable`). Safety: COM is initialised on this thread by the caller; every interface is owned here.
+pub fn selected_lines(window: isize, deadline: Instant) -> Option<Ends> {
+    let text = focused(window).and_then(|a| text_of(&a))?;
+    let (mut start, mut end, mut count) = (0, 0, 0);
     unsafe {
         if text.n_selections(&mut count).is_err() || count < 1 || text.selection(0, &mut start, &mut end).is_err() {
-            return Vec::new();
+            return None;
         }
     }
-    for offset in offsets(start, end) {
+    let (lo, hi) = believable(start, end)?;
+    boundary_lines(lo, hi, LINE_CHARS, |offset| {
         if Instant::now() >= deadline {
-            return Vec::new();
+            return ControlFlow::Break(());
         }
-        chars.extend(extents(&text, offset));
-    }
-    group_lines(&chars)
+        ControlFlow::Continue(extents(&text, offset))
+    })
+}
+
+/// The selection's offsets when a person could have made them: the start not negative, the end after it, at most `MAX_SELECTED` apart (checked in 64 bits, so a provider's extreme values cannot wrap). Input: the start and end the app gave. Return: the offsets, None when they are not believable.
+fn believable(start: i32, end: i32) -> Option<(i32, i32)> {
+    let length = i64::from(end) - i64::from(start);
+    (start >= 0 && length > 0 && length <= MAX_SELECTED).then_some((start, end))
 }
 
 /// The focused accessible of `window`: its client object, then `accFocus` followed down while it names another object (`CHILDID_SELF` or nothing stops at the current one). Input: the window. Return: the accessible. Safety: COM calls on objects owned here; the client object is taken over only after a successful call.
@@ -97,15 +105,6 @@ fn text_of(accessible: &IAccessible) -> Option<IAccessibleText> {
     }
 }
 
-/// The offsets measured for a selection from `start` to `end` (either order): all of them, or `SAMPLE` at each end of a longer one. Input: the offsets. Return: the offsets in text order.
-fn offsets(start: i32, end: i32) -> Vec<i32> {
-    let (lo, hi) = (start.min(end), start.max(end));
-    if hi - lo <= 2 * SAMPLE {
-        return (lo..hi).collect();
-    }
-    (lo..lo + SAMPLE).chain(hi - SAMPLE..hi).collect()
-}
-
 /// One character's rectangle in screen pixels, None when the app cannot say. Input: the text and the offset. Return: the rectangle. Safety: a COM call with local out-parameters.
 fn extents(text: &IAccessibleText, offset: i32) -> Option<Rect> {
     let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
@@ -115,16 +114,19 @@ fn extents(text: &IAccessibleText, offset: i32) -> Option<Rect> {
 
 #[cfg(test)]
 mod tests {
-    use super::{offsets, SAMPLE};
+    use super::{believable, MAX_SELECTED};
 
-    /// A short selection measures every character (either direction); a long one only `SAMPLE` at each end.
+    /// A forward selection is believed; a negative start, an empty or reversed one, one longer than `MAX_SELECTED` and the extremes that would wrap a 32-bit subtraction are refused.
     #[test]
-    fn a_long_selection_measures_only_its_ends() {
-        assert_eq!(offsets(3, 6), [3, 4, 5]);
-        assert_eq!(offsets(6, 3), [3, 4, 5]);
-        assert!(offsets(5, 5).is_empty());
-        let long = offsets(0, 1000);
-        assert_eq!(long.len(), 2 * SAMPLE as usize);
-        assert_eq!((long[0], long[long.len() - 1]), (0, 999));
+    fn only_believable_offsets_are_measured() {
+        assert_eq!(believable(3, 6), Some((3, 6)));
+        assert_eq!(believable(0, MAX_SELECTED as i32), Some((0, MAX_SELECTED as i32)));
+        assert_eq!(believable(-1, 6), None);
+        assert_eq!(believable(5, 5), None);
+        assert_eq!(believable(6, 3), None);
+        assert_eq!(believable(0, MAX_SELECTED as i32 + 1), None);
+        assert_eq!(believable(i32::MIN, i32::MAX), None);
+        assert_eq!(believable(i32::MAX, i32::MIN), None);
+        assert_eq!(believable(0, i32::MAX), None);
     }
 }

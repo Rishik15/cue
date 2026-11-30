@@ -1,11 +1,11 @@
 //! File: anchor/mod.rs
-//! Purpose: Where the selection of the shortcut's window is on the screen (`selection_geometry`), asked at the press within a budget, so the Card, the Search window and the Transform Text strip open beside the selected text: UI Automation's selected range, IAccessible2 in Gecko windows, the GUI thread's caret, the MSAA caret, and last the pointer at the press. Every rectangle is checked (`geometry::usable`) against the target's window and its monitor before it is believed. Call from a worker thread: these talk to another process.
-//! Contents: pointer — the pointer now; selection_geometry — the first source that gives a usable place; from_app — the app's own sources; uia_lines — UI Automation, asked twice in Chromium windows; checked — a source's rectangles kept only when usable; window_rect — the target's top-level window; ms_until — the budget left.
+//! Purpose: Where the selection of the shortcut's window is on the screen (`selection_geometry`), asked at the press until a deadline, so the Card, the Search window and the Transform Text strip open beside the selected text: UI Automation's selected range, IAccessible2 in Gecko windows, the GUI thread's caret and the MSAA caret; the pointer's place at the press (`pointer_geometry`) is read on the caller's thread and is the fallback when none answers. Every rectangle is checked (`geometry::usable`) against the target's window and its monitor before it is believed. Call from a worker thread: these talk to another process.
+//! Contents: pointer_geometry — the box round the pointer now, on its monitor; selection_geometry — the first app source that gives a usable place; from_app — the app's own sources; uia_lines — UI Automation, asked twice in Chromium windows; ia2_place — IAccessible2's complete first and last lines, bridged; checked — a source's rectangles kept only when usable; window_rect — the target's top-level window; ms_until — the time left.
 
 mod caret;
 mod ia2;
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect, IsHungAppWindow};
@@ -13,26 +13,21 @@ use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect, IsHun
 use super::com::Com;
 use super::context::selected_lines;
 use super::monitor::{on_monitor, Display};
-use crate::platform::geometry::{around, caret_line, usable};
-use crate::platform::{Geometry, Point, Rect, Source, Target};
+use crate::platform::geometry::{around, bridged, caret_line, usable};
+use crate::platform::{Geometry, Rect, Source, Target};
 
-/// Where the pointer is now, in physical pixels; read at the press so a window placed by it is not moved by a later move of the mouse. Return: the point, None when Windows cannot say. Safety: `at` is a correctly sized out-parameter.
-pub fn pointer() -> Option<Point> {
+/// The box round the pointer now (`geometry::around`) on the monitor it is on; read at the press, on the press's own thread (it does not ask any app), so a window placed by it is not moved by a later move of the mouse and is there whatever the app does. Return: the place, None when Windows cannot say where the pointer is. Safety: `at` is a correctly sized out-parameter.
+pub fn pointer_geometry() -> Option<Geometry> {
     let mut at = POINT::default();
     unsafe { GetCursorPos(&mut at) }.ok()?;
-    Some(Point { x: at.x, y: at.y })
+    let display = on_monitor(at.x, at.y)?;
+    Some(Geometry { source: Source::Pointer, lines: vec![around(at.x, at.y, display.scale)], work: display.work, scale: display.scale })
 }
 
-/// Where the selection of `target` is: the first of UI Automation, IAccessible2 (Gecko only), the GUI thread's caret and the MSAA caret that gives a usable rectangle within `budget`, else the box round `pointer` (read at the press). A hung app is not asked (its answers could block this thread), nor is anything once the budget is spent. Input: the press target, the pointer at the press and the budget. Return: the place, None when nothing is known.
-pub fn selection_geometry(target: &Target, pointer: Option<Point>, budget: Duration) -> Option<Geometry> {
-    let deadline = Instant::now() + budget;
+/// Where the selection of `target` is, from the app: the first of UI Automation, IAccessible2 (Gecko only), the GUI thread's caret and the MSAA caret that gives a usable rectangle before `deadline`. A hung app is not asked (its answers could block this thread), nor is anything once the deadline passes. Input: the press target and the deadline. Return: the place, None when the app gives none.
+pub fn selection_geometry(target: &Target, deadline: Instant) -> Option<Geometry> {
     let hung = unsafe { IsHungAppWindow(HWND(target.window as _)) }.as_bool();
-    let found = window_rect(target.window).filter(|_| !hung).and_then(|window| from_app(target, &window, deadline));
-    found.or_else(|| {
-        let at = pointer?;
-        let display = on_monitor(at.x, at.y)?;
-        Some(Geometry { source: Source::Pointer, lines: vec![around(at.x, at.y, display.scale)], work: display.work, scale: display.scale })
-    })
+    window_rect(target.window).filter(|_| !hung && Instant::now() < deadline).and_then(|window| from_app(target, &window, deadline))
 }
 
 /// The app's own sources in order, each only while the budget lasts. Input: the target, its window rectangle and the deadline. Return: the first usable place.
@@ -40,13 +35,20 @@ fn from_app(target: &Target, window: &Rect, deadline: Instant) -> Option<Geometr
     let _com = Com::init();
     let focus = if target.focus != 0 { target.focus } else { target.window };
     let gecko = target.class == "MozillaWindowClass";
-    let sources: [(Source, &dyn Fn() -> Vec<Rect>); 4] = [
-        (Source::Uia, &|| uia_lines(target, deadline)),
-        (Source::Ia2, &|| if gecko { ia2::selected_lines(focus, deadline) } else { Vec::new() }),
-        (Source::Caret, &|| caret::gui_caret(target).map(caret_line).into_iter().collect()),
-        (Source::MsaaCaret, &|| caret::msaa_caret(focus).map(caret_line).into_iter().collect()),
+    let sources: [&dyn Fn() -> Option<Geometry>; 4] = [
+        &|| checked(Source::Uia, uia_lines(target, deadline), window),
+        &|| if gecko { ia2_place(focus, window, deadline) } else { None },
+        &|| checked(Source::Caret, caret::gui_caret(target).map(caret_line).into_iter().collect(), window),
+        &|| checked(Source::MsaaCaret, caret::msaa_caret(focus).map(caret_line).into_iter().collect(), window),
     ];
-    sources.iter().take_while(|_| Instant::now() < deadline).find_map(|(source, ask)| checked(*source, ask(), window))
+    sources.iter().take_while(|_| Instant::now() < deadline).find_map(|ask| ask())
+}
+
+/// IAccessible2's place: the selection's complete first and last lines, both usable, with a block over the lines between them that were not measured (`geometry::bridged`); a line dropped by the check would leave unmeasured text uncovered, so then the source gives nothing. Input: the focused window, the target's window rectangle and the deadline. Return: the place.
+fn ia2_place(focus: isize, window: &Rect, deadline: Instant) -> Option<Geometry> {
+    let ends = ia2::selected_lines(focus, deadline)?;
+    let place = checked(Source::Ia2, ends.lines.clone(), window).filter(|g| g.lines.len() == ends.lines.len())?;
+    Some(Geometry { lines: bridged(ends), ..place })
 }
 
 /// UI Automation's selected lines; a Chromium or WebView2 window (`Chrome_WidgetWin_*`, `Tauri Window`) that gives none is asked once more, because Chromium builds its accessibility tree on the first question (docs/INVARIANTS.md). Input: the target and the deadline. Return: the lines, unchecked.
@@ -64,7 +66,8 @@ fn checked(source: Source, lines: Vec<Rect>, window: &Rect) -> Option<Geometry> 
     let kept: Vec<(Rect, Display)> = lines
         .into_iter()
         .filter_map(|l| {
-            let display = on_monitor(l.left / 2 + l.right / 2, l.top / 2 + l.bottom / 2)?;
+            let middle = |a: i32, b: i32| ((i64::from(a) + i64::from(b)) / 2) as i32;
+            let display = on_monitor(middle(l.left, l.right), middle(l.top, l.bottom))?;
             usable(&l, display.scale, window).then_some((l, display))
         })
         .collect();
