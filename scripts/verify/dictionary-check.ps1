@@ -37,12 +37,12 @@ function Shot($name) {
   [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($r.Left, $r.Top, 0, 0, $bmp.Size)
   $bmp.Save((Join-Path $Shots $name), [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
 }
-# Presses the dictionary shortcut and measures one window: ms from the key going down to the window being visible, private MB once it has settled, and private MB after it closed against the idle figure, which is checked. Inputs: label, the idle snapshot, the shot's file name, the decision Cue's log must show (card or search).
+# Presses and lets go of the dictionary shortcut (Cue reads the selection only once its keys are up, and a shortcut held 5 s is cancelled) and measures one window: ms from the key going down to the window being visible, private MB once it has settled, and private MB after it closed against the idle figure, which is checked. Inputs: label, the idle snapshot, the shot's file name, the decision Cue's log must show (card or search).
 function Measure-Case($label, $shot, $want) {
   $mark = Get-LogMark
-  Hold @($LCTRL, $LALT) 0x44 0x20
-  try { $ms = WaitUntil { Visible $app.Id $null $title } 5000 }
-  finally { Release @($LCTRL, $LALT) 0x44 0x20 }
+  $pressed = [Diagnostics.Stopwatch]::StartNew()
+  Chord @($LCTRL, $LALT) 0x44 0x20
+  $ms = if ($null -ne (WaitUntil { Visible $app.Id $null $title } 5000)) { $pressed.ElapsedMilliseconds }
   Check "$label : window shown" ($null -ne $ms)
   if ($null -eq $ms) { return }
   Check "$label : Cue decided on a $want" (Test-LogLine $mark "dictionary_decided" $want)

@@ -15,13 +15,12 @@ Add-Type -AssemblyName System.Windows.Forms
 . (Join-Path $PSScriptRoot "..\lib\clipformats.ps1")
 . (Join-Path $PSScriptRoot "..\lib\note.ps1")
 $rules = Join-Path $dir "rules.json"
-# Presses the selection shortcut and prints how long the strip takes to become visible, counted from the key going down (Cue acts on the press, not the release). Throws if it never shows. Inputs: modifier pairs, key code, key scan code.
+# Presses and lets go of the selection shortcut and prints how long the strip takes to become visible, counted from the key going down (Cue copies only once the shortcut's keys are up, and a shortcut held 5 s is cancelled). Throws if it never shows. Inputs: modifier pairs, key code, key scan code.
 function Press-Timed($mods, $key, $keyScan) {
-  Hold $mods $key $keyScan
-  try { $ms = WaitUntil { Visible $app.Id $null "Cue Transform Text" } 5000 }
-  finally { Release $mods $key $keyScan }
-  if ($null -eq $ms) { throw "The transform strip was not shown 5 s after the selection shortcut." }
-  "strip visible {0} ms after the key press" -f $ms
+  $pressed = [Diagnostics.Stopwatch]::StartNew()
+  Chord $mods $key $keyScan
+  if ($null -eq (WaitUntil { Visible $app.Id $null "Cue Transform Text" } 5000)) { throw "The transform strip was not shown 5 s after the selection shortcut." }
+  "strip visible {0} ms after the key press" -f $pressed.ElapsedMilliseconds
 }
 # Runs one rule against the text of a Cue note and checks the note and the clipboard. A new notes file opens with Cue's intro note, so the note is emptied first. Key 1 waits for the strip page's first paint (before it the page has focus but cannot take keys); a model row's Enter waits for Cue to log its result (an exact row's result is on the page the moment key 1 lands, and keys reach the page in order); the note and the clipboard are read once Cue logs the paste. Inputs: label, rule output, action list, sample text, expected pattern for model rows.
 function Run-Case($label, $output, $actions = '"clean_links", "upper_case"', $sample = "see https://a.com/p?id=1&utm_source=x now", $pattern = "") {

@@ -100,11 +100,10 @@ function Close-Apps {
   $null = Await "the opened apps to exit" { -not (Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*cue-text-access-profile*" -or $_.Name -eq "cue-edit-host.exe" }) } 20000
   $script:ownedNotepad = @()
 }
-# Presses the selection shortcut (Left Ctrl + Left Alt + Space) and keeps it down until the strip is visible, as a held shortcut is while Cue copies; throws when the strip never shows.
+# Presses and lets go of the selection shortcut (Left Ctrl + Left Alt + Space), then waits for the strip: Cue copies only once the shortcut's keys are up, and a shortcut held 5 s is cancelled; throws when the strip never shows.
 function Press-Selection {
-  Hold @($LCTRL, $LALT) 0x20 0x39
-  try { $shown = WaitUntil { Visible $app.Id $null "Cue Transform Text" } 8000 }
-  finally { Release @($LCTRL, $LALT) 0x20 0x39 }
+  Chord @($LCTRL, $LALT) 0x20 0x39
+  $shown = WaitUntil { Visible $app.Id $null "Cue Transform Text" } 8000
   if ($null -eq $shown) { throw "The transform strip was not shown 8 s after the selection shortcut." }
 }
 # Rewrites the selected text of the app through the strip and checks the app holds it. Inputs: label, script block that opens the app with `$sample`, window class or title (`$class`, `$title`) of the app, looked up among the processes the opener put in $script:appIds, seconds the strip is looked at before the chip key (a slow pick; the wait is the point of the case).
