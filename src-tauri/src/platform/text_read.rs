@@ -1,8 +1,7 @@
 //! File: platform/text_read.rs
 //! Purpose: The one way Cue reads a selection, decided here over the signals a desk reports, with no operating system call: wait for the shortcut's release, refuse an administrator app or a password field before any key, take the clipboard gate, leave a menu the shortcut's Alt opened, borrow the clipboard and listen, check the keys, the clipboard and the focus right before the copy keys, wait at most `READ_DEADLINE` for the update, use it only when proved, put the user's clipboard back; and after no update by the deadline ("nothing" or a cancel), a short grace in which a late copy is still put back. The Windows desk (`win::text_read`) gives the signals; tests give scripted ones.
-//! Contents: READ_DEADLINE / GRACE; Desk — the signals and steps a read needs; Waited — how a wait for the update ended; Clip — what the clipboard held after the update; Ended — a read's result and trace, with the moment the copy keys went out when a late copy may still come (`waits_for_late`); read / Halt / ready / copy / judge — the read, why it ends before the copy keys, the steps before them, the copy and what it means; grace — the wait for a late copy, then the desk and the barrier go; in_place — the foreground sign of a copy's proof; Barrier / Hold — a new read waits for a running grace to be over; grace — the wait for a late copy; Span — the clipboard sequence numbers a read's own copies fall in (Notes skips them); Spans / KEPT_SPANS — the spans of the latest reads, so a delayed Notes watcher still classifies a copy against the read it came from.
+//! Contents: READ_DEADLINE / GRACE; Desk — the signals and steps a read needs; Waited — how a wait for the update ended; Clip — what the clipboard held after the update; Ended — a read's result and trace, with the moment the copy keys went out when a late copy may still come (`waits_for_late`); read / Halt / ready / copy / judge — the read, why it ends before the copy keys, the steps before them, the copy and what it means; grace — the wait for a late copy, then the desk and the barrier go; in_place — the foreground sign of a copy's proof; Barrier / Hold — a new read waits for a running grace to be over; grace — the wait for a late copy; Span — the clipboard sequence numbers a read's own copies fall in (Notes skips them); Spans — the spans of the reads whose copies may still be on the clipboard, dropped once the clipboard moved past them (a failed read also covers renders of its copy by the same owner for `GRACE`).
 
-use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -272,63 +271,72 @@ fn outcome_of_refusal(refusal: &Refusal) -> ReadOutcome {
     }
 }
 
-/// The clipboard sequence numbers a read's own copies fall in: after the number at the copy keys, up to the one the read left at its end (open while it runs), with the read's number so only that read closes it.
+/// The clipboard sequence numbers a read's own copies fall in: after the number at the copy keys, up to the last one the read saw (any number while it runs), with the read's number so only that read moves or closes it. After a failed read (`render`), also any later sequence by the same clipboard owner until a deadline: another program may still have the target render that copy, which moves the sequence.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Span {
+struct Span {
     read: u64,
     from: u32,
-    to: Option<u32>,
+    to: u32,
+    open: bool,
+    render: Option<(isize, Instant)>,
 }
 
 impl Span {
-    /// Read `read`, whose copy keys go out at sequence `from`. Return: the open span.
-    pub fn open(read: u64, from: u32) -> Span {
-        Span { read, from, to: None }
+    /// Whether the update at sequence `seq`, owned by clipboard owner `owner`, seen at `now`, came from inside the read. Input: the number, the owner and the moment. Return: the answer.
+    fn covers(&self, seq: u32, owner: isize, now: Instant) -> bool {
+        seq > self.from && (self.open || seq <= self.to || self.rendering(now).is_some_and(|by| by == owner))
     }
 
-    /// The span after read `read` ended at sequence `to`: closed when it is this span's read, unchanged when a later read opened it. Return: the span.
-    pub fn closed(self, read: u64, to: u32) -> Span {
-        if read != self.read {
-            return self;
-        }
-        Span { to: Some(to), ..self }
-    }
-
-    /// Whether the update at sequence `seq` came from inside the read. Input: the number. Return: the answer.
-    pub fn covers(&self, seq: u32) -> bool {
-        seq > self.from && self.to.is_none_or(|to| seq <= to)
+    /// The owner whose renders still count as this read's at `now`, if any. Input: the moment. Return: the owner.
+    fn rendering(&self, now: Instant) -> Option<isize> {
+        self.render.filter(|&(_, until)| now < until).map(|(owner, _)| owner)
     }
 }
 
-/// How many reads' spans `Spans` keeps: a Notes watcher classifies a copy within moments of it, never reads later.
-pub(crate) const KEPT_SPANS: usize = 8;
-
-/// The spans of the latest reads: a copy taken during one read and classified after a later read began is still judged against the read it came from.
-pub(crate) struct Spans(VecDeque<Span>);
+/// The spans of the reads whose copies may still be on the clipboard. The watcher classifies a copy in the same clipboard open that reads its sequence, so the sequence is at least the one any later read began at: a closed span below that, or an empty one, can never match again and is dropped when a read begins, unless a failed read's render deadline still runs. A copy a failed restore left on the clipboard stays covered through any number of later reads, and the list stays a few entries.
+pub(crate) struct Spans(Vec<Span>);
 
 impl Spans {
     /// No span yet. Return: the empty set.
     pub const fn new() -> Spans {
-        Spans(VecDeque::new())
+        Spans(Vec::new())
     }
 
-    /// Read `read` sends its copy keys at sequence `from`; the oldest span is dropped past `KEPT_SPANS`. Input: the read's number and the sequence.
-    pub fn began(&mut self, read: u64, from: u32) {
-        if self.0.len() == KEPT_SPANS {
-            self.0.pop_front();
-        }
-        self.0.push_back(Span::open(read, from));
+    /// Read `read` sends its copy keys at sequence `from`, the clipboard's sequence now (`now`); closed spans that cannot match from here on are dropped. Input: the read's number, the sequence and the moment.
+    pub fn began(&mut self, read: u64, from: u32, now: Instant) {
+        self.0.retain(|span| span.open || span.rendering(now).is_some() || (span.to >= from && span.to > span.from));
+        self.0.push(Span { read, from, to: from, open: true, render: None });
     }
 
-    /// Read `read` ended at sequence `to` (what its restore wrote); other reads' spans are left alone. Input: the read's number and the sequence.
-    pub fn ended(&mut self, read: u64, to: u32) {
-        for span in &mut self.0 {
-            *span = span.closed(read, to);
+    /// Read `read` saw the clipboard at sequence `seq` (the update it heard, the copy it read, its restore): its span reaches at least that far once it ends. Input: the read's number and the sequence.
+    pub fn saw(&mut self, read: u64, seq: u32) {
+        for span in self.0.iter_mut().filter(|span| span.read == read) {
+            span.to = span.to.max(seq);
         }
     }
 
-    /// Whether the update at sequence `seq` came from inside any kept read. Input: the number. Return: the answer.
-    pub fn covers(&self, seq: u32) -> bool {
-        self.0.iter().any(|span| span.covers(seq))
+    /// Read `read` heard its copy but could not read it: until `until`, later sequences by clipboard owner `owner` (the one at the update) are renders of that copy and stay the read's. Input: the read's number, the owner and the deadline.
+    pub fn failed(&mut self, read: u64, owner: isize, until: Instant) {
+        for span in self.0.iter_mut().filter(|span| span.read == read) {
+            span.render = Some((owner, until));
+        }
+    }
+
+    /// Read `read` ended: its span closes at the last sequence it saw; other reads' spans are left alone. Input: the read's number.
+    pub fn ended(&mut self, read: u64) {
+        for span in self.0.iter_mut().filter(|span| span.read == read) {
+            span.open = false;
+        }
+    }
+
+    /// Whether the update at sequence `seq`, owned by `owner`, seen at `now`, came from inside any kept read. Input: the number, the owner and the moment. Return: the answer.
+    pub fn covers(&self, seq: u32, owner: isize, now: Instant) -> bool {
+        self.0.iter().any(|span| span.covers(seq, owner, now))
+    }
+
+    /// How many spans are kept. Return: the count.
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.0.len()
     }
 }

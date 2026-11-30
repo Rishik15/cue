@@ -10,7 +10,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, VK_C, VK_CONTROL};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_NULL};
 
 use super::borrow::{Borrow, Ours, Restored};
-use super::clipboard::{look_within, sequence, HTML_BYTES, TEXT_BYTES};
+use super::clipboard::{look_within, owner_window, sequence, HTML_BYTES, TEXT_BYTES};
 use super::clipboard_tx::origin::{accepted, descends_from, Signs};
 use super::clipboard_tx::owner::Listening;
 use super::clipboard_tx::{self, Owner, Tx};
@@ -49,7 +49,7 @@ pub fn read<'a>(target: &'a Target, trigger: Trigger, cancel: &'a dyn Fn() -> Op
         tx: None,
         before: 0,
         looked: 0,
-        reached: 0,
+        heard_by: 0,
         sent: false,
     };
     let mut ended = core::read(&mut desk, target, press.at, &BARRIER);
@@ -117,16 +117,16 @@ struct WinDesk<'a> {
     before: u32,
     /// The sequence the last copy read was at, which the restore is conditional on.
     looked: u32,
-    /// The last clipboard sequence this read wrote or read (its copy, its restore), where its Notes span ends.
-    reached: u32,
+    /// The clipboard owner window when the last update was heard (`read_failed` covers its renders).
+    heard_by: isize,
     sent: bool,
 }
 
 impl Drop for WinDesk<'_> {
-    /// Ends this read's Notes span at the last sequence it wrote or read (`reached`), so a user copy after its restore is collected.
+    /// Ends this read's Notes span at the last sequence it saw (the update, its copy, its restore), so a user copy after its restore is collected.
     fn drop(&mut self) {
         if self.sent {
-            clipboard_tx::read_ended(self.id, self.reached);
+            clipboard_tx::read_ended(self.id);
         }
     }
 }
@@ -217,7 +217,6 @@ impl Desk for WinDesk<'_> {
 
     fn send(&mut self) -> Result<(), String> {
         clipboard_tx::read_began(self.id, self.before);
-        self.reached = self.before;
         self.sent = true;
         send(&copy_keys(self.target))
     }
@@ -226,7 +225,12 @@ impl Desk for WinDesk<'_> {
         let Ok(owner) = self.owner() else { return Waited::Timeout };
         let sent = Instant::now();
         let waited = wait_on(owner, until, &|| grace && BARRIER.newer(self.id));
-        match (matches!(waited, Waited::Update(_)), grace) {
+        let updated = matches!(waited, Waited::Update(_));
+        if updated {
+            clipboard_tx::read_saw(self.id, sequence());
+            self.heard_by = owner_window();
+        }
+        match (updated, grace) {
             (true, false) => crate::log::note(&format!("selection: copied in {} ms", sent.elapsed().as_millis())),
             (false, false) => crate::log::note(&format!(
                 "selection: no clipboard update in {} ms, clipboard {} (was {})",
@@ -240,7 +244,10 @@ impl Desk for WinDesk<'_> {
     }
 
     fn clip(&mut self, late: bool) -> Result<Clip, String> {
-        let looked = look_within(TEXT_BYTES, HTML_BYTES).ok_or("The clipboard is busy, so Cue could not read the selection.")?;
+        let Some(looked) = look_within(TEXT_BYTES, HTML_BYTES) else {
+            clipboard_tx::read_failed(self.id, self.heard_by);
+            return Err("The clipboard is busy, so Cue could not read the selection.".to_string());
+        };
         let owner = self.owner()?;
         owner.drain();
         let now = foreground();
@@ -259,7 +266,7 @@ impl Desk for WinDesk<'_> {
             crate::log::note(&format!("selection: the clipboard changed but not provably by the target, nothing used ({signs:?})"));
         }
         self.looked = looked.sequence;
-        self.reached = self.reached.max(looked.sequence);
+        clipboard_tx::read_saw(self.id, looked.sequence);
         Ok(Clip { proved, text: looked.text, html: looked.html, too_large: looked.too_large })
     }
 
@@ -267,7 +274,7 @@ impl Desk for WinDesk<'_> {
         let (Some(borrow), Ok(owner)) = (self.borrow.take(), self.owner()) else { return None };
         match borrow.finish(Ours::Sequence(self.looked), owner, None) {
             Ok(Restored::Back(left)) => {
-                self.reached = self.reached.max(left);
+                clipboard_tx::read_saw(self.id, left);
                 Some(left)
             }
             Ok(Restored::NewerCopy) => None,

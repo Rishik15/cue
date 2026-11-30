@@ -1,7 +1,7 @@
 //! File: clipboard.rs
 //! Purpose: Win32 clipboard primitives shared by the paste, selection and borrow paths: guarded open, bounded reads, format writes, plain text left for the user (kept out of history).
 //! Contents: open_within / with_clipboard / with_clipboard_within — open, retried through `retry_until` until a deadline; html_format — the id of "HTML Format"; set_data — write one format; set_plain_text — leave text for the user to paste by hand;
-//! read_format_within / TooLarge — read one format only if it fits; sequence — detect a clipboard change; unicode_text — the clipboard text; look_within / Looked — one look at a fresh copy (sequence proof, text and HTML read in the same open, bounded).
+//! read_format_within / TooLarge — read one format only if it fits; sequence — detect a clipboard change; owner_window — who owns the clipboard now; unicode_text — the clipboard text; look_within / Looked — one look at a fresh copy (sequence proof, text and HTML read in the same open, bounded).
 
 use std::time::{Duration, Instant};
 
@@ -72,6 +72,11 @@ pub fn set_plain_text(text: &str) -> Result<(), String> {
 /// Changes whenever any program writes the clipboard, so a copy can be detected without reading it.
 pub fn sequence() -> u32 {
     unsafe { GetClipboardSequenceNumber() }
+}
+
+/// The clipboard owner window now, as a number (0 for none). Safety: `GetClipboardOwner` takes no arguments.
+pub fn owner_window() -> isize {
+    unsafe { GetClipboardOwner() }.map_or(0, |owner| owner.0 as isize)
 }
 
 /// The clipboard's Unicode text up to `ANY_TEXT_BYTES`; None when there is none, it is larger, or the clipboard is busy.
