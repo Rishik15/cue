@@ -1,6 +1,6 @@
 //! File: app_name.rs
 //! Purpose: Name the programs on the screen, so snippets and rules can be scoped to apps and the user can pick one from a list instead of guessing an executable's name.
-//! Contents: list_apps — every program a person could name (installed and running); merge — the installed and running lists as one; foreground_app — the executable's file name without `.exe`, lower case ("slack", "chrome"); empty when unknown; running_apps — every program that has a window on screen, with its display name; collect — the window-enumeration callback, panic-contained.
+//! Contents: list_apps — every program a person could name (installed and running); merge — the installed and running lists as one; foreground_app / app_of_window — the executable's file name without `.exe`, lower case ("slack", "chrome"), of the program in front or of a window; empty when unknown; window_path — the program behind a top-level window; running_apps — every program that has a window on screen, with its display name; collect — the window-enumeration callback, panic-contained.
 
 use std::ffi::c_void;
 
@@ -42,9 +42,8 @@ fn exe_name(path: &str) -> String {
     lower.strip_suffix(".exe").unwrap_or(&lower).to_string()
 }
 
-/// The path of the program in front (window handle queries only). A store app's window belongs to the frame host, which stands for every store app; the app itself owns a child window of the class `Windows.UI.Core.CoreWindow`, so that one is asked.
-fn foreground_path() -> Option<String> {
-    let window = unsafe { GetForegroundWindow() };
+/// The path of the program that owns top-level `window` (window handle queries only). A store app's window belongs to the frame host, which stands for every store app; the app itself owns a child window of the class `Windows.UI.Core.CoreWindow`, so that one is asked.
+fn window_path(window: HWND) -> Option<String> {
     let path = image_path(window)?;
     if exe_name(&path) != FRAME_HOST {
         return Some(path);
@@ -58,7 +57,12 @@ const FRAME_HOST: &str = "applicationframehost";
 
 /// The executable name of the program in front, lower case without `.exe`; empty when unknown.
 pub fn foreground_app() -> String {
-    foreground_path().map(|path| exe_name(&path)).unwrap_or_default()
+    app_of_window(unsafe { GetForegroundWindow() }.0 as isize)
+}
+
+/// The executable name of the program that owns top-level window `window`, lower case without `.exe`; empty when unknown. Input: the window handle.
+pub fn app_of_window(window: isize) -> String {
+    window_path(HWND(window as _)).map(|path| exe_name(&path)).unwrap_or_default()
 }
 
 /// The program's display name from its version information (`FileDescription`, else `ProductName`), or an empty text. Only the picker asks, so nothing is cached.

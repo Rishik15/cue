@@ -47,11 +47,11 @@ fn the_status_line_gives_the_reason_and_the_clipboard_state() {
     }
 }
 
-/// A delivery with no options typed pastes as fits, restores the user's clipboard and presses nothing after.
+/// A delivery with no options restores the user's clipboard and presses nothing after.
 #[test]
 fn the_default_delivery_restores_the_clipboard_and_presses_nothing() {
     let options = InsertOptions::default();
-    assert!(!options.always_paste && options.restore_clipboard && !options.keep_copy);
+    assert!(options.restore_clipboard && !options.keep_copy);
     assert_eq!((options.target, options.submit), (0, Submit::None));
     assert!(options.token.is_none() && options.fit.is_none());
 }
@@ -222,4 +222,26 @@ fn a_cancelled_delivery_reports_only_a_lost_clipboard() {
     let lost = cancelled(ClipboardEnd::LeftBehind("busy".into())).into_result().expect_err("a lost clipboard is reported");
     assert!(!lost.text_went_in() && !lost.copied());
     assert!(lost.to_string().contains("previous clipboard could not be put back"));
+}
+
+/// Terminals are told by window class or program; editors, browsers and chat apps are not.
+#[test]
+fn terminals_are_told_by_class_or_program() {
+    let t = |class: &str, exe: &str| Target { class: class.into(), exe: exe.into(), ..Target::default() }.is_terminal();
+    assert!(t("CASCADIA_HOSTING_WINDOW_CLASS", "windowsterminal"));
+    assert!(t("ConsoleWindowClass", "cmd"));
+    assert!(t("Window Class", "alacritty"));
+    assert!(t("mintty", "bash"));
+    assert!(!t("Chrome_WidgetWin_1", "code"));
+    assert!(!t("Chrome_WidgetWin_1", "chrome"));
+    assert!(!t("Notepad", "notepad"));
+}
+
+/// A rescue copy may overwrite only Cue's own last value: its publication when the paste wrote one, else the caller's baseline (a strip Paste passes the sequence its re-read's restore left, so a user copy made after the re-read is kept); with neither it overwrites nothing.
+#[test]
+fn a_rescue_overwrites_only_cues_own_value() {
+    let refused = Receipt::nothing();
+    assert_eq!(refused.rescue_baseline(Some(5)), Some(5));
+    assert_eq!(Receipt { clipboard_seq: Some(9), ..Receipt::nothing() }.rescue_baseline(Some(5)), Some(9));
+    assert_eq!(refused.rescue_baseline(None), None);
 }

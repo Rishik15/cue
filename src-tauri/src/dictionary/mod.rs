@@ -1,20 +1,18 @@
 //! File: dictionary/mod.rs
-//! Purpose: The dictionary shortcut: with a word selected it opens a card beside the word (a webview window with an arrow at the text), with nothing selected it opens a search window next to the pointer. One window and one page serve both; the window exists only while shown.
-//! Contents: on_press / start / cancel / escape — the shortcut starts a lookup or closes the window (`State::press` decides), Escape drops a lookup or closes a card; is_looking / card_up / dismiss_on_typing — what the other shortcuts and the keyboard hook ask; installed_book — the packs as one book; owns — whether a window label is the dictionary's.
-//! `flow` runs one lookup, `open` publishes its card or search window, `close` is every way a window ends (`dismiss`, `on_focus`, `forget`). `book` answers the two questions (a word's entry, the words that start with a prefix), `placement` is the pure geometry, `state` the session and handshake, `window` the webview window, `commands` what the page calls, `lookup` the selection read. The window is never built ahead and never kept: idle costs nothing. Packs are opened read-only (`pack`): an entry per question, the search of an open window on one connection kept until the window closes or a pack changes (`catalog` holds the gate between reads and a pack's swap or delete); every card lookup and every opened entry is recorded in `words` (`saved` has the Looked Up page's commands).
+//! Purpose: The dictionary shortcut: with a word selected it opens a Card below the word (a webview window whose notch points at its middle), with nothing selected a search window at the caret or the pointer (both through `crate::placement`). One window and one page serve both; the window exists only while shown.
+//! Contents: on_press / start / cancel / escape / cancel_for / stopped — the shortcut starts a lookup or closes the window (`State::press` decides; the press's window-level target is taken at once), Escape drops a lookup or closes a card, each with its reason, and the waits of a read are woken; is_looking / card_up / dismiss_on_typing — what the other shortcuts and the keyboard hook ask; installed_book — the packs as one book; owns — whether a window label is the dictionary's.
+//! `flow` runs one lookup, `open` publishes its card or search window, `close` is every way a window ends (`dismiss`, `on_focus`, `forget`). `book` answers the two questions (a word's entry, the words that start with a prefix), `state` the session and handshake, `window` the webview window, `commands` what the page calls, `lookup` the selection read. The window is never built ahead and never kept: idle costs nothing. Packs are opened read-only (`pack`): an entry per question, the search of an open window on one connection kept until the window closes or a pack changes (`catalog` holds the gate between reads and a pack's swap or delete); every card lookup and every opened entry is recorded in `words` (`saved` has the Looked Up page's commands).
 
 pub mod book;
 pub mod catalog;
 mod close;
 pub mod commands;
-mod copied;
 mod decide;
 mod flow;
 mod label;
 mod lookup;
 mod open;
 mod pack;
-mod placement;
 pub mod saved;
 mod state;
 mod window;
@@ -22,8 +20,6 @@ mod words;
 
 #[cfg(test)]
 mod book_tests;
-#[cfg(test)]
-mod placement_tests;
 #[cfg(test)]
 mod tests;
 
@@ -34,15 +30,16 @@ pub(crate) fn serial_test() -> std::sync::MutexGuard<'static, ()> {
     lock(&LOCK)
 }
 
+use crate::input::{Press, Stop};
 use crate::lock::lock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 use tauri::AppHandle;
 
 use book::Book;
-use state::{Phase, Press, State};
+use state::{Phase, State};
 
 pub use close::{dismiss, forget, on_focus};
 use close::{dismiss_if, left};
@@ -56,6 +53,13 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 
 /// Whether a Card is up, mirrored from `STATE` on every release of its guard. The keyboard hook thread reads it through `card_up`, so the hook never takes the lock that publication holds across disk and event work.
 static CARD_UP: AtomicBool = AtomicBool::new(false);
+/// The wanted lookup's number, mirrored from `STATE` like `CARD_UP`, so a read's waits ask whether it was dropped without the lock.
+static CURRENT: AtomicU64 = AtomicU64::new(0);
+/// Why the last lookup was dropped: `REPRESS` for the shortcut pressed again, anything else Escape (or another feature taking over).
+static WHY: AtomicU8 = AtomicU8::new(0);
+const REPRESS: u8 = 2;
+/// A lookup's thread is alive, until it has cleaned up: a new lookup waits for it (`is_looking`), even after a cancel closed the window.
+static RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// The locked state; on drop it refreshes `CARD_UP` before the lock is released, so every mutation reaches the mirror.
 pub(crate) struct StateGuard(std::sync::MutexGuard<'static, State>);
@@ -77,9 +81,10 @@ impl std::ops::DerefMut for StateGuard {
 }
 
 impl Drop for StateGuard {
-    /// Publishes whether a Card is up while the lock is still held.
+    /// Publishes whether a Card is up, and the wanted lookup's number, while the lock is still held.
     fn drop(&mut self) {
         CARD_UP.store(self.0.is_card(), Ordering::Release);
+        CURRENT.store(self.0.current(), Ordering::Release);
     }
 }
 
@@ -98,48 +103,70 @@ fn since_press() -> u128 {
     state().since_press().map_or(0, |t| t.as_millis())
 }
 
-/// A lookup is running: the other shortcuts wait for it, or they would copy from the wrong place. A window that is up does not hold them back: they close it.
+/// A lookup is running, or a dropped one is still cleaning up: the other shortcuts wait for it, or they would copy from the wrong place. A window that is up does not hold them back: they close it.
 pub fn is_looking() -> bool {
-    state().phase() == Phase::Looking
+    RUNNING.load(Ordering::Acquire) || state().phase() == Phase::Looking
 }
 
-/// The shortcut starts a lookup; pressing it again (after a short debounce) closes the window or drops the lookup.
-pub fn on_press(app: &AppHandle) {
+/// The shortcut starts a lookup; pressing it again (after a short debounce) closes the window or drops the lookup (`cancelled:repress` while its read waits). The window-level target is taken here, on the input effects thread at the press. Input: the app and the press.
+pub fn on_press(app: &AppHandle, press: Press) {
+    let target = crate::platform::press_target();
     let action = state().press(Instant::now());
     match action {
-        Press::Ignore => crate::log::note("dictionary: press ignored, within the debounce of the one that started the lookup"),
-        Press::Close => cancel(),
-        Press::Start => start(app),
+        state::Press::Ignore => crate::log::note("dictionary: press ignored, within the debounce of the one that started the lookup"),
+        state::Press::Close => cancel_for(REPRESS),
+        state::Press::Start => start(app, target, press),
     }
 }
 
-/// Starts a lookup on its own thread, unless one is up or dictation or a palette has the keyboard (dictation owns the overlay and the keyboard while it records; an open palette has the focus, so copying would read from it). The thread is its own because copying waits for the app and for the shortcut's keys to be released, which must not hold up the hotkey thread. Input: the app. Return: none.
-fn start(app: &AppHandle) {
+/// Starts a lookup on its own thread, unless one is up or still cleaning up, or dictation or a palette has the keyboard (dictation owns the overlay and the keyboard while it records; an open palette has the focus, so copying would read from it). The thread is its own because copying waits for the app, which must not hold up the hotkey thread. The thread first samples whether a menu bar had the focus (`menu_open_at_press`: a sample begun after the release counts as open, so a user's menu is never left), runs the lookup, settles it and frees `RUNNING`, and only then drops the read's grace (at most 1 s), so another shortcut is not held back by it; a new read ends that grace. Where the selection is on the screen is asked here too (`anchor::start`), on its own thread while the text is copied. Input: the app, the press target and the press. Return: none.
+fn start(app: &AppHandle, target: crate::platform::Target, press: Press) {
     if crate::busy::busy(app) {
         return crate::log::note("dictionary: press ignored, another feature is busy");
     }
     let _ = APP.set(app.clone());
-    let Some(id) = state().begin(Instant::now()) else { return crate::log::note("dictionary: press ignored, a lookup is already up") };
+    let Some(id) = state().begin(press.at) else { return crate::log::note("dictionary: press ignored, a lookup is already up") };
+    RUNNING.store(true, Ordering::Release);
     let app_for_run = app.clone();
+    let place = crate::anchor::start(&target, press.at);
     let spawned = crate::guard::spawn("define", 512 * 1024, move || {
-        let _settle = flow::Settle(id, app_for_run.clone());
-        flow::run(&app_for_run, id);
+        let running = crate::guard::Release(&RUNNING);
+        let settle = flow::Settle(id, app_for_run.clone());
+        let target = crate::platform::Target { menu_open: crate::platform::menu_open_at_press(&press), ..target };
+        let cancel = move || stopped(id);
+        let grace = flow::run(&app_for_run, id, &target, (press, place), &cancel);
+        drop(settle);
+        drop(running);
+        drop(grace);
     });
     if let Err(e) = spawned {
+        RUNNING.store(false, Ordering::Release);
         state().close_if(id, |_| true);
         crate::log::note(&format!("dictionary: could not start the flow: {e}"));
         crate::status::report(app, "Could not look the word up. Try again.");
     }
 }
 
-/// A later press, another shortcut or a dictation: drop a lookup in flight and close the window. Runs on the hotkey thread, so an idle window costs one lock.
+/// Another shortcut, a dictation, Escape or typing: drop a lookup in flight and close the window. Runs on the input effects thread, so an idle window costs one lock.
 pub fn cancel() {
+    cancel_for(0);
+}
+
+/// Drops a lookup in flight for reason `why` (`REPRESS`, else Escape), closes the window and wakes the waits of its read. Input: the reason code.
+fn cancel_for(why: u8) {
     if state().phase() == Phase::Idle {
         return;
     }
+    WHY.store(why, Ordering::Release);
     if let Some(app) = APP.get() {
         dismiss(app);
     }
+    crate::input::wake_waiters();
+}
+
+/// Why lookup `id` was dropped, None while it is wanted. Atomics only (asked under the gate's lock). Input: the number. Return: the reason.
+fn stopped(id: u64) -> Option<Stop> {
+    (CURRENT.load(Ordering::Acquire) != id).then(|| if WHY.load(Ordering::Acquire) == REPRESS { Stop::Repress } else { Stop::Escape })
 }
 
 /// Escape: closes a lookup or a card; the search window handles Escape itself (back to the results, then close), because it has the keyboard.

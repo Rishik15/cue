@@ -69,7 +69,7 @@ fn ctrl_alt_o_opens_the_settings() {
     let specs = crate::input::CATALOG.specs;
     let idx = specs.iter().position(|s| s.id == crate::input::catalog::SETTINGS).expect("settings row");
     assert_eq!(specs[idx].default, (CA, Key::O));
-    let on_press: fn(&tauri::AppHandle) = crate::tray::on_press;
+    let on_press: fn(&tauri::AppHandle, crate::input::Press) = crate::tray::on_press;
     assert!(
         matches!(specs[idx].run, crate::input::catalog::Run::Press(f) if std::ptr::fn_addr_eq(f, on_press)),
         "the row runs tray::on_press"

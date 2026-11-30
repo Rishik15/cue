@@ -1,8 +1,12 @@
 //! File: dictionary/flow.rs
 //! Purpose: One lookup from the press to the window: build the hidden window, read the selection, decide what the selection opens and open it, unless the user moved on.
-//! Contents: Settle — ends a lookup that shows nothing; run — the lookup's thread; note_front — logs a foreground check that dropped it; show — opens what `decide` chose; say — a Notice for a lookup still wanted; proceed — whether a read selection still opens a window.
+//! Contents: Settle — ends a lookup that shows nothing; run — the lookup, returning its read's grace; note_front — logs a foreground check that dropped it; show — opens what `decide` chose; say — a Notice for a lookup still wanted; proceed — whether a read selection still opens a window.
 
 use tauri::AppHandle;
+
+use crate::anchor::Pending;
+use crate::input::{Press, Stop};
+use crate::platform::{Grace, Target};
 
 use super::decide::{decide, Decision};
 use super::lookup::{notice, pick, Picked};
@@ -22,23 +26,30 @@ impl Drop for Settle {
     }
 }
 
-/// One lookup: builds the hidden window, reads the selection and opens the card for a word or the search window for nothing. A lookup nobody cancelled in the meantime, whose window the shortcut was pressed in is still in front, is the only one that opens anything. Input: the app and the lookup's number.
-pub(super) fn run(app: &AppHandle, id: u64) {
-    let target = crate::platform::capture_target();
+/// One lookup: builds the hidden window, reads the selection (`pick`) and opens the card for a word or the search window for nothing, on the anchor asked at the press. A lookup nobody cancelled in the meantime, whose window the shortcut was pressed in is still in front, is the only one that opens anything. Input: the app, the lookup's number, the window-level target taken at the press (with `menu_open` set), the press (its moment starts the read line's total) with its anchor question, and the cancel. Return: the read's grace, which the caller drops once the lookup has settled (None when no read happened).
+pub(super) fn run<'a>(
+    app: &AppHandle,
+    id: u64,
+    target: &'a Target,
+    (press, place): (Press, Pending),
+    cancel: &'a dyn Fn() -> Option<Stop>,
+) -> Option<Grace<'a>> {
     let source = target.window;
     if !window::warm(app, id) {
-        return crate::log::note("dictionary: stopped, the window could not be built");
+        crate::log::note("dictionary: stopped, the window could not be built");
+        return None;
     }
-    let wanted = || state().wanted(id);
-    let picked = pick(app, &target, &wanted);
-    if matches!(picked, Picked::Stop) {
-        return crate::log::note("dictionary: stopped, the selection read was cancelled or refused");
+    let (picked, grace) = pick(target, press, cancel);
+    if picked == Picked::Stop {
+        crate::log::note("dictionary: stopped, the selection read was cancelled or refused");
+        return Some(grace);
     }
-    let still = wanted();
+    let still = state().wanted(id);
     match proceed(picked, still, crate::platform::in_front(source)) {
-        Some(picked) => show(app, id, source, picked),
+        Some(picked) => show(app, id, (source, place), picked),
         None => note_front("before-publish", source, still),
     }
+    Some(grace)
 }
 
 /// Logs a lookup dropped at a foreground check: the stage, whether it was still wanted, the captured window with its root, the root in front now, both roots' window classes and whether the front one is Cue's own (handles and classes only, never text). Input: the stage, the word's window and whether the lookup is still wanted.
@@ -51,10 +62,10 @@ pub(super) fn note_front(stage: &str, source: isize, wanted: bool) {
     ));
 }
 
-/// Shows what `decide` chose for what was read: the Card, the Search window, a Notice or a reported failure. Input: the app, the lookup's number, the word's window and what was read.
-fn show(app: &AppHandle, id: u64, source: isize, picked: Picked) {
+/// Shows what `decide` chose for what was read: the Card, the Search window, a Notice or a reported failure. Input: the app, the lookup's number, the word's window with the anchor question, and what was read.
+fn show(app: &AppHandle, id: u64, at: (isize, Pending), picked: Picked) {
     let selected = match picked {
-        Picked::Word(selected) => Some(selected),
+        Picked::Word(text) => Some(text),
         Picked::Nothing | Picked::Stop => None,
     };
     let decision = {
@@ -69,8 +80,8 @@ fn show(app: &AppHandle, id: u64, source: isize, picked: Picked) {
     };
     crate::log::note(&format!("dictionary: decided {name}"));
     match decision {
-        Decision::Card(selected, entry) => open_card(app, id, source, &selected, entry),
-        Decision::Search => open_search(app, id, source),
+        Decision::Card(text, entry) => open_card(app, id, at, &text, entry),
+        Decision::Search => open_search(app, id, at),
         Decision::Notice(text) => say(id, &text),
         Decision::Failed(why) => crate::status::report(app, &why),
     }

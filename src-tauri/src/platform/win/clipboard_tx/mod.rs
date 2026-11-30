@@ -1,6 +1,6 @@
 //! File: mod.rs
 //! Purpose: The clipboard transaction coordinator. One gate covers every Cue clipboard write and every injected input: a selection copy, a delivery, a rescue copy and a dictation copy each hold a `Tx`, so none can empty, restore or type over another's. Lock order: this gate first, the input lift second, never reversed.
-//! Contents: written_or_refused — an unconditional copy that was refused is an error; stage / write_once — one copy attempt with its formats prepared once; enter / Tx — take the gate (5 s, then Busy) and write plain text for the user through a real owner window, rolled back on failure and retried through `retry` only at the sequence its failed attempt left (copy_text, copy_text_unless_newer — the same only while no newer copy exists); owner — the clipboard owner window and the delayed-render offer; retry — the one paced retry; snapshot — all-or-refuse clipboard admission; staged — formats prepared before the clipboard is touched; gate — the lock with a deadline.
+//! Contents: written_or_refused — an unconditional copy that was refused is an error; stage / write_once — one copy attempt with its formats prepared once; enter / enter_unless / Tx — take the gate (5 s, then Busy; a cancel ends the wait of `enter_unless`); wake_waits — a cancel wakes the gate's waiters; read_began / read_saw / read_ended / inside_read — the sequence numbers of a selection read's own copies, which Notes skips; Tx — write plain text for the user through a real owner window, rolled back on failure and retried through `retry` only at the sequence its failed attempt left (copy_text, copy_text_unless_newer — the same only while no newer copy exists); owner — the clipboard owner window and the delayed-render offer; retry — the one paced retry; snapshot — all-or-refuse clipboard admission; staged — formats prepared before the clipboard is touched; gate — the lock with a deadline.
 
 pub mod gate;
 pub mod origin;
@@ -11,6 +11,7 @@ pub mod snapshot;
 pub mod staged;
 
 use std::cell::Cell;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use windows::Win32::System::DataExchange::EmptyClipboard;
@@ -20,6 +21,8 @@ pub use owner::Owner;
 
 use super::borrow::Borrow;
 use super::clipboard::{sequence, utf16_bytes, with_clipboard_within};
+use crate::lock::lock;
+use crate::platform::text_read::Spans;
 use gate::{Gate, Held};
 use retry::retry_until;
 use snapshot::Snapshot;
@@ -27,6 +30,8 @@ use staged::Staged;
 
 /// The one gate of the process.
 static GATE: Gate = Gate::new();
+/// The selection reads whose copies may still be on the clipboard, with the sequence numbers of their own copies (`read_began`, `read_saw`, `read_ended`).
+static READING: Mutex<Spans> = Mutex::new(Spans::new());
 /// The longest a caller waits for the gate before it reports Cue busy.
 const ENTER_WITHIN: Duration = Duration::from_secs(5);
 /// The longest a plain copy waits for another program to let go of the clipboard, over all its attempts.
@@ -39,9 +44,39 @@ pub struct Tx {
 
 /// Takes the coordinator, waiting at most 5 s. Err with a user-readable line when another Cue clipboard operation kept it that long.
 pub fn enter() -> Result<Tx, String> {
-    GATE.enter(ENTER_WITHIN)
+    enter_unless(&|| false)
+}
+
+/// `enter` for a read a cancel may end: the wait stops as soon as `stop` says so (a cancel calls `wake_waits`). Input: the cancel question (atomics only). Err with the busy line; the caller asks `stop` to tell a cancel apart.
+pub fn enter_unless(stop: &dyn Fn() -> bool) -> Result<Tx, String> {
+    GATE.enter_unless(ENTER_WITHIN, stop)
         .map(|held| Tx { _held: held })
         .map_err(|_| "Cue is busy with another clipboard operation. Try again.".to_string())
+}
+
+/// A cancel happened: the gate's waiters ask their cancel question again at once. Safe on any thread, the hook's included (one short lock). The clipboard-update wait is not woken: once the copy keys are out, a copy that comes within its deadline must still be put back.
+pub fn wake_waits() {
+    GATE.wake();
+}
+
+/// Selection read `id` sends its copy keys at clipboard sequence `before`: updates after it are the read's own until `read_ended`. Input: the read's number and the sequence.
+pub fn read_began(id: u64, before: u32) {
+    lock(&READING).began(id, before);
+}
+
+/// Selection read `id` saw the clipboard at sequence `seq` (the update it heard, the copy it read, its restore), even when it could not read the clipboard after. Input: the read's number and the sequence.
+pub fn read_saw(id: u64, seq: u32) {
+    lock(&READING).saw(id, seq);
+}
+
+/// Selection read `id` has ended: its span closes at the last sequence it saw; other reads' spans are left alone. Input: the read's number.
+pub fn read_ended(id: u64) {
+    lock(&READING).ended(id);
+}
+
+/// Whether the clipboard update at sequence `seq` came from inside a Cue selection read (from its copy keys to the last sequence it saw,), so a note collecting copies skips it. Ask in the same clipboard open that read `seq`, so no later read can have moved past it. Input: the sequence. Return: the answer.
+pub fn inside_read(seq: u32) -> bool {
+    lock(&READING).covers(seq)
 }
 
 impl Tx {

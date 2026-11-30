@@ -37,7 +37,6 @@ export const SETTINGS = [
   { id: "overlay-show", page: "dictation", label: "Recording Overlay", words: "pill caption" },
   { id: "overlay-position", page: "dictation", label: "Overlay Position", words: "top bottom pill caption" },
   { id: "output-action", page: "dictation", label: "Send Text To", words: "insert copy clipboard paste both output" },
-  { id: "insert-method", page: "dictation", label: "Insert By", words: "type paste typing pasting always" },
   { id: "restore-clipboard", page: "dictation", label: "Restore Clipboard", words: "paste copy" },
   { id: "context-paste", page: "dictation", label: "Match Surrounding Text", words: "capitalization space cursor" },
   { id: "auto-submit", page: "dictation", label: "Submit After Inserting", words: "enter send submit" },

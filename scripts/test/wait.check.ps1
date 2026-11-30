@@ -16,8 +16,8 @@ Check "hook_installed matches its line" ("[1700000000] input: keyboard hook inst
 foreach ($line in @{ strip_result = "strip: result ready"; pasted = "preview: pasted"; note_focused = "notes: editor focused" }.GetEnumerator()) {
   Check "$($line.Key) matches its line" ("[1700000000] $($line.Value)" -match (Get-LogPattern $line.Key))
 }
-Check "copy_outcome captures the outcome word" ("[1700000000] selection: none in 2040 ms" -match (Get-LogPattern "copy_outcome") -and $Matches[1] -eq "none")
-Check "Test-LogText finds a line by name and first capture in text" ((Test-LogText "[1] selection: field Empty in notepad" "field_state" "Empty") -and -not (Test-LogText "[1] selection: field Other in notepad" "field_state" "Empty"))
+Check "a named slot captures its word" ("[1700000000] dictionary: decided card" -match (Get-LogPattern "dictionary_decided") -and $Matches[1] -eq "card")
+Check "Test-LogText finds a line by name and first capture in text" ((Test-LogText "[1] dictionary: decided card" "dictionary_decided" "card") -and -not (Test-LogText "[1] dictionary: decided search" "dictionary_decided" "card"))
 function Read-LogSince($mark) { "[1] dictionary: decided search`n[2] dictionary: decided card`n" }
 Check "Test-LogLine finds any line with the wanted capture" ((Test-LogLine 0 "dictionary_decided" "card") -and -not (Test-LogLine 0 "dictionary_decided" "nosuch") -and -not (Test-LogLine 0 "hook_installed"))
 . (Join-Path $PSScriptRoot "..\lib\win32.ps1")

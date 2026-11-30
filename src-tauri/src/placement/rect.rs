@@ -1,4 +1,4 @@
-//! File: dictionary/placement/rect.rs
+//! File: placement/rect.rs
 //! Purpose: Rectangle arithmetic for placement that cannot overflow: sizes and overlaps in 64 bits, saturating narrowing, the usable area inside a work area's edge margin.
 //! Contents: grown — a rectangle with a border added; sane / narrow — a safe scale and a saturating i32; width / height / solid / intersect / shared — measures of rectangles; inner — the work area less its margin; fitted — a size cut to an area.
 

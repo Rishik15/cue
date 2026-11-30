@@ -18,6 +18,12 @@ fn unknown_keys_are_refused_with_their_name() {
     assert_eq!(validate("__proto__", &json!(true)), Err("Unknown setting: __proto__".into()));
 }
 
+/// The removed Insert By choice is no longer a setting: dictation always pastes, so the page cannot write `insert_method`.
+#[test]
+fn the_removed_insert_method_is_refused() {
+    assert_eq!(validate("insert_method", &json!("Always Paste")), Err("Unknown setting: insert_method".into()));
+}
+
 /// On/off keys take only booleans; a string "true" or a number is wrong.
 #[test]
 fn toggles_take_only_booleans() {

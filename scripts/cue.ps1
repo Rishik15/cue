@@ -238,7 +238,7 @@ $modes = [ordered]@{
   "tray-release" = @{ Help = "the tray menu opens fast, stays open and looks right, on the release exe"; Run = { Need-Release; Invoke-Harness "verify/tray-smoke.ps1" @{ exe = (Resolve-Path $release).Path; shot = (Join-Path $scratch "menu.png") } } }
   "smoke-debug" = @{ Needs = $tools; Help = "smoke on a debug build (built first)"; Run = { Step "cargo build" { cargo build --manifest-path $manifest }; Invoke-Harness "verify/smoke.ps1" @{ exe = (Resolve-Path $debug).Path } } }
   "tray" = @{ Needs = $tools; Help = "the tray menu on a debug build (built first)"; Run = { Step "cargo build" { cargo build --manifest-path $manifest }; Invoke-Harness "verify/tray-smoke.ps1" @{ shot = (Join-Path $scratch "menu.png") } } }
-  "insert" = @{ Needs = $tools; Help = "text insertion into Notepad, typed and pasted, on a debug build (built first)"; Run = { Step "cargo build" { cargo build --manifest-path $manifest }; Invoke-Harness "verify/insert-check.ps1" } }
+  "insert" = @{ Needs = $tools; Help = "text insertion into Notepad, pasted, on a debug build (built first)"; Run = { Step "cargo build" { cargo build --manifest-path $manifest }; Invoke-Harness "verify/insert-check.ps1" } }
   "installer" = @{ Help = "install, run and uninstall the built installer; it deletes Cue's install and data, so use a VM or clean machine (-Force overrides)"; Run = { Invoke-Harness "verify/installer-check.ps1" } }
   "lab" = @{ Help = "lab <name>: maintainer experiments: models speech corpus textmodels texttasks textgolden textlatency textsecurity"; Run = { & (Join-Path $PSScriptRoot "lab/lab.ps1") -Name $Rest[0] -Rest ($Rest | Select-Object -Skip 1) -Scratch $scratch; if ($LASTEXITCODE) { exit $LASTEXITCODE } } }
 }

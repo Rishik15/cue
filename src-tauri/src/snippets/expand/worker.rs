@@ -95,7 +95,7 @@ fn declined(app: &AppHandle, index: &Index, hit: &Hit, window: isize) -> bool {
     own_window_declines(&exe, window, crate::notes::window_handle(app))
         || index.skip.iter().any(|a| program_matches(a, &exe))
         || !index.matcher.allows(hit.rule, &exe)
-        || platform::input_blocked()
+        || platform::target_blocks_input()
         || platform::focused_is_password()
 }
 

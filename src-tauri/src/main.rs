@@ -19,8 +19,7 @@ fn main() {
     }
     #[cfg(debug_assertions)]
     if let Some(at) = args.iter().position(|a| a == "--insert-test") {
-        let rest = &args[at + 1..];
-        std::process::exit(cue_lib::insert_test(rest.first().map_or("", String::as_str), rest.get(1).is_some_and(|a| a == "paste")));
+        std::process::exit(cue_lib::insert_test(args.get(at + 1).map_or("", String::as_str)));
     }
     cue_lib::run()
 }

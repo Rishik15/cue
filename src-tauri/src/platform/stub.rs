@@ -1,6 +1,6 @@
 //! File: stub.rs
 //! Purpose: Placeholder backend for non-Windows targets (macOS comes later); every call is a harmless no-op or error.
-//! Contents: the same surface as `win`, each call a harmless no-op or a user-readable error: insert / replace / replace_rich (the shared `InsertError`), clipboard, selection, overlay, popup menu, keyboard thread, process helpers, machine facts and the like. `unavailable` — the one insertion failure;
+//! Contents: the same surface as `win`, each call a harmless no-op or a user-readable error: insert / replace / replace_rich (the shared `InsertError`), paste_over / copy_over_read / target_blocks_input (a strip replace), clipboard, selection, overlay, popup menu, keyboard thread, process helpers, machine facts and the like. `unavailable` — the one insertion failure;
 
 use super::{InsertError, InsertOptions, MenuEntry, Point, Theme};
 
@@ -70,6 +70,11 @@ pub fn foreground_window() -> isize {
 /// Twin of the Windows `raise_window`: no window is raised.
 pub fn raise_window(_window: isize) {}
 
+/// Twin of the Windows `raise_and_confirm`: false, no window is brought to the front.
+pub fn raise_and_confirm(_window: isize, _limit: std::time::Duration) -> bool {
+    false
+}
+
 /// Twin of the Windows `window_owner`: the window alone, no process or thread is known.
 pub fn window_owner(window: isize) -> super::Target {
     super::Target::window_only(window)
@@ -105,14 +110,50 @@ pub fn foreground_app() -> String {
     String::new()
 }
 
-/// Twin of the Windows `capture`: reading a selection is refused.
-pub fn capture(_target: super::Target, _believe_empty: bool, _cancelled: &dyn Fn() -> bool) -> super::Capture {
-    super::Capture::Refused("Reading the selection is not available on this platform yet.".into())
+/// Twin of the Windows `Grace`: nothing waits for a late copy.
+pub struct Grace<'a>(std::marker::PhantomData<&'a ()>);
+
+/// Twin of the Windows `read`: reading a selection is refused. Return: the refusal and an empty grace.
+pub fn read<'a>(
+    _target: &'a super::Target,
+    _press: crate::input::Press,
+    _cancel: &'a dyn Fn() -> Option<crate::input::Stop>,
+) -> (super::Read, Grace<'a>) {
+    let why = "Reading the selection is not available on this platform yet.".into();
+    (super::Read::Refused(super::Refusal::Failed(why)), Grace(std::marker::PhantomData))
 }
+
+/// Twin of the Windows `press_target`: a token for no window.
+pub fn press_target() -> super::Target {
+    super::Target::default()
+}
+
+/// Twin of the Windows `menu_open_at_press`: no menu is known.
+pub fn menu_open_at_press(_press: &crate::input::Press) -> bool {
+    false
+}
+
+/// Twin of the Windows `wake_clipboard_waits`: there are no clipboard waits.
+pub fn wake_clipboard_waits() {}
 
 /// Twin of the Windows `capture_target`: a token for no window.
 pub fn capture_target() -> super::Target {
     super::Target::default()
+}
+
+/// Twin of the Windows `paste_over`: nothing is pasted, nothing copied.
+pub fn paste_over(_text: &str, _options: InsertOptions) -> super::Receipt {
+    super::Receipt { failure: Some(super::Failure::Other(unavailable().to_string())), ..super::Receipt::nothing() }
+}
+
+/// Twin of the Windows `copy_over_read`: fails, there is no clipboard.
+pub fn copy_over_read(_text: &str) -> Result<bool, String> {
+    Err("The clipboard is not available on this platform yet.".into())
+}
+
+/// Twin of the Windows `target_blocks_input`: no app is known to run as administrator.
+pub fn target_blocks_input() -> bool {
+    false
 }
 
 /// Twin of the Windows `copy_text`: always fails, there is no clipboard.
@@ -136,11 +177,6 @@ pub fn weak_machine() -> bool {
 /// Twin of the Windows `machine_summary`: empty.
 pub fn machine_summary() -> String {
     String::new()
-}
-
-/// Twin of the Windows `selection_anchor`: no selection is located.
-pub fn selection_anchor(_selected: Option<super::Rect>) -> Option<(super::Rect, super::Rect, f32)> {
-    None
 }
 
 /// Twin of the Windows `extract_zip`: always fails.
@@ -267,28 +303,13 @@ pub fn watch_clipboard(_handler: Box<dyn Fn(String) + Send + Sync>) -> Result<()
 /// Twin of the Windows `stop_clipboard_watch`: nothing runs.
 pub fn stop_clipboard_watch() {}
 
-/// Twin of the Windows `uia_selection`: no selection is known.
-pub fn uia_selection(_limit: usize) -> Option<super::UiaSelection> {
+/// Twin of the Windows `pointer_geometry`: no pointer.
+pub fn pointer_geometry() -> Option<super::Geometry> {
     None
 }
 
-/// Twin of the Windows `uia_selection_for`: no selection is known.
-pub fn uia_selection_for(_target: &super::Target, _limit: usize) -> Option<super::UiaSelection> {
-    None
-}
-
-/// Twin of the Windows `displays`: no monitor is known.
-pub fn displays() -> Vec<(super::Rect, f32)> {
-    Vec::new()
-}
-
-/// Twin of the Windows `caret_in`: no caret.
-pub fn caret_in(_window: isize) -> Option<super::Rect> {
-    None
-}
-
-/// Twin of the Windows `pointer_box`: no pointer.
-pub fn pointer_box() -> Option<super::Rect> {
+/// Twin of the Windows `selection_geometry`: no place is known.
+pub fn selection_geometry(_target: &super::Target, _deadline: std::time::Instant) -> Option<super::Geometry> {
     None
 }
 
@@ -320,11 +341,6 @@ pub fn focused_is_password() -> bool {
     false
 }
 
-/// Twin of the Windows `input_blocked`: false.
-pub fn input_blocked() -> bool {
-    false
-}
-
 /// Twin of the Windows `clipboard_text`: no text.
 pub fn clipboard_text() -> Option<String> {
     None
@@ -343,6 +359,9 @@ pub fn float_window(_window: isize) {}
 
 /// Twin of the Windows `place_window`: the window is left alone.
 pub fn place_window(_window: isize, _bounds: super::Rect) {}
+
+/// Twin of the Windows `hide_window`: the window is left alone.
+pub fn hide_window(_window: isize) {}
 
 /// Twin of the Windows `local_time`: 1970-01-01 until this platform has a clock, so placeholders still work, with that date.
 pub fn local_time() -> super::LocalTime {

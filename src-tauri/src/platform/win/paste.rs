@@ -2,13 +2,13 @@
 //! Purpose: Clipboard paste in espanso's flow (write the text, Ctrl+V, restore after the app has read it) with delayed rendering on top: Cue owns a hidden window and supplies the text only when the target asks for it, so the original clipboard is restored right after the app has actually read it, and no wait comes before Ctrl+V (that gap let typed keys land between an erase and the paste).
 //! A render request counts as the target's only when the program that has the clipboard open is the target's (same top-level window or process); a history tool, a VM clipboard agent or a reader that cannot be named, reading first at any speed, is not a paste. After an agent has taken the text the target may never ask, so the paste counts as done and the old clipboard is not put back (ADR 0014).
 //! The old clipboard is read and replaced in one open of the clipboard, so nothing can be copied between the two; a clipboard that cannot be kept whole is not restored and the receipt says why.
-//! Contents: paste — borrow, publish, validate the target (a cancel gives the clipboard back), send erase + Ctrl+V as one batch, wait for the read, restore; publish — snapshot and replace in one open; await_read — wait for the target's render receipt (running `on_sent`) and the quiet period; restore_clipboard / give_back — conditional put-back.
+//! Contents: paste — borrow, publish, validate the target (a cancel gives the clipboard back), send erase + Ctrl+V as one batch (`paste_keys`), wait for the read, restore; publish — snapshot and replace in one open; await_read — wait for the target's render receipt (running `on_sent`) and the quiet period; restore_clipboard / give_back — conditional put-back.
 
 use std::time::{Duration, Instant};
 
 use windows::Win32::System::DataExchange::EmptyClipboard;
 use windows::Win32::System::Ole::CF_UNICODETEXT;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_CONTROL, VK_V};
+use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, VK_BACK, VK_CONTROL, VK_V};
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 use super::borrow::{Borrow, Ours};
@@ -72,9 +72,7 @@ pub fn paste(
         receipt.newer_copy = true;
         return failed(receipt, Failure::Other("the clipboard changed just before the paste".into()));
     }
-    let mut keys = taps(VK_BACK, erase);
-    keys.extend(key_chord(VK_CONTROL, VK_V));
-    if let Err(short) = try_send(&keys) {
+    if let Err(short) = try_send(&paste_keys(erase)) {
         keep_text(&owner, &mut receipt);
         receipt.placement = if short.sent > 0 { Placement::Uncertain } else { Placement::NotDone };
         receipt.failure = Some(Failure::Other(short.to_string()));
@@ -94,6 +92,13 @@ pub fn paste(
     receipt.placement = Placement::Sent;
     restore_clipboard(&mut receipt, borrow, &owner, &payload);
     receipt
+}
+
+/// The one batch a paste sends: `erase` Backspaces for a typed trigger, then Ctrl+V. No text is ever typed as keys. Input: the characters to erase. Return: the inputs.
+fn paste_keys(erase: usize) -> Vec<INPUT> {
+    let mut keys = taps(VK_BACK, erase);
+    keys.extend(key_chord(VK_CONTROL, VK_V));
+    keys
 }
 
 /// The receipt of a delivery that sent nothing, with its reason.
@@ -206,7 +211,7 @@ fn restore_clipboard(receipt: &mut Receipt, borrow: Option<Borrow>, owner: &Owne
 /// Puts the old clipboard back while it still holds Cue's offer (a newer copy is kept). Input: the borrow, the owner window and the text to leave when the restore never completes (none for a cancelled delivery). Returns what became of the clipboard.
 fn give_back(borrow: Borrow, owner: &Owner, payload: Option<&[u8]>) -> ClipboardEnd {
     match borrow.finish(Ours::Owner(owner.hwnd()), owner, payload) {
-        Ok(super::borrow::Restored::Back) => ClipboardEnd::Restored,
+        Ok(super::borrow::Restored::Back(_)) => ClipboardEnd::Restored,
         Ok(super::borrow::Restored::NewerCopy) => ClipboardEnd::Kept,
         Err(why) => ClipboardEnd::LeftBehind(why),
     }
@@ -223,7 +228,25 @@ fn keep_text(owner: &Owner, receipt: &mut Receipt) {
 
 #[cfg(test)]
 mod tests {
-    use super::{quiet_for, PublishFailed, HTML_QUIET, QUIET};
+    use super::{paste_keys, quiet_for, PublishFailed, HTML_QUIET, QUIET};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_BACK, VK_CONTROL, VK_V};
+
+    /// Every insertion is a paste: a short single-line text sends no character of its own, only the erase of the typed trigger and Ctrl+V, as one batch; with nothing to erase it is Ctrl+V alone.
+    #[test]
+    fn a_paste_sends_only_the_erase_and_ctrl_v() {
+        let shape = |erase| {
+            paste_keys(erase)
+                .iter()
+                .map(|i| unsafe { i.Anonymous.ki })
+                .map(|k| (k.wVk.0, k.dwFlags.contains(KEYEVENTF_KEYUP), k.dwFlags.contains(KEYEVENTF_UNICODE)))
+                .collect::<Vec<_>>()
+        };
+        let ctrl_v = [(VK_CONTROL.0, false, false), (VK_V.0, false, false), (VK_V.0, true, false), (VK_CONTROL.0, true, false)];
+        assert_eq!(shape(0), ctrl_v.to_vec());
+        let mut erased = [(VK_BACK.0, false, false), (VK_BACK.0, true, false)].repeat(3);
+        erased.extend(ctrl_v);
+        assert_eq!(shape(3), erased);
+    }
 
     /// A reader that took the text and has not yet asked for the offered HTML gets the longer quiet time before the old clipboard goes back.
     #[test]

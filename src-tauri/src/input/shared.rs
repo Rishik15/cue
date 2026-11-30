@@ -1,11 +1,12 @@
 //! File: input/shared.rs
-//! Purpose: The few facts other threads may read without asking the input thread: the modifiers physically held, an epoch that changes when the key state was lost, and a count of unmarked physical key edges. All atomics, so reading never blocks the hook.
-//! Contents: Shared — the three atomics with their readers and writers; Mark — a point in the activity count; install_global / global / activity_mark — the process-wide copy other modules read.
+//! Purpose: The few facts other threads may read without asking the input thread: the modifiers physically held, an epoch that changes when the key state was lost, a count of unmarked physical key edges, and the board of press ends workers read. The atomics never block the hook; the board is one short lock.
+//! Contents: Shared — the three atomics with their readers and writers, and the press board (`press::Board`); Mark — a point in the activity count; install_global / global / activity_mark — the process-wide copy other modules read.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use super::key::Mods;
+use super::press::Board;
 
 /// State published by the input thread for every other thread.
 #[derive(Default)]
@@ -13,6 +14,7 @@ pub struct Shared {
     held: AtomicU32,
     epoch: AtomicU64,
     activity: AtomicU64,
+    pub board: Board,
 }
 
 impl Shared {

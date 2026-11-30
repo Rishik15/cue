@@ -1,6 +1,6 @@
 //! File: input/core.rs
 //! Purpose: The reducer behind the keyboard: one owner of every physical edge. It routes each press once, to the tray popup, the recorder, a global shortcut or nobody, and its repeats and release follow. It never touches the OS, the UI or a feature; it only returns pass or swallow and queues effects, so the same code runs under the Windows hook and under the scripted fake.
-//! Contents: Origin / Edge / Verdict — an edge in, a decision out; Core — all state, with `edge`, `session`, `overflow`, `tick` and the views. Commands live in `commands`, the recording lease in `recording`.
+//! Contents: Origin / Edge / Verdict — an edge in, a decision out; Core — all state, with `edge`, `session`, `overflow`, `tick` and the views. Commands live in `commands`, the recording lease in `recording`, the press numbers and release marks in `release`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -78,6 +78,9 @@ pub struct Core {
     pub(super) mask_due: bool,
     pub(super) in_flight: Option<u64>,
     pub(super) writes_due: bool,
+    pub(super) presses: u64,
+    pub(super) holding: Vec<(u64, Option<Key>, Mods)>,
+    pub(super) phantom: Mods,
     pub(super) recover_reply: Option<std::sync::mpsc::Sender<Result<(), super::error::InputError>>>,
     pub out: Vec<Effect>,
 }
@@ -120,6 +123,9 @@ impl Core {
             mask_due: false,
             in_flight: None,
             writes_due: false,
+            presses: 0,
+            holding: Vec::new(),
+            phantom: Mods::NONE,
             recover_reply: None,
             out: Vec::new(),
         };
@@ -130,6 +136,9 @@ impl Core {
     /// Takes one edge and says whether the keyboard passes it on.
     pub fn edge(&mut self, e: Edge, now: Instant) -> Verdict {
         self.now = now;
+        if e.origin == Origin::Phantom {
+            self.phantom_edge(e.slot, e.down);
+        }
         if e.origin != Origin::Physical {
             return Verdict::Pass;
         }
@@ -159,6 +168,7 @@ impl Core {
             self.mask_sent &= self.ledger.held_mods().any(MENU_MODS);
             self.mask_owed &= self.mask_sent;
             self.follow(e, owner, false);
+            self.after_up();
             owner
         };
         if owner.captured() {
@@ -270,6 +280,7 @@ impl Core {
     pub fn session(&mut self, now: Instant) {
         self.now = now;
         self.shared.new_epoch();
+        self.forget_presses();
         self.retire_all();
         self.ledger.forget_all();
         self.shared.set_held(Mods::NONE);
@@ -281,6 +292,7 @@ impl Core {
     pub fn overflow(&mut self, now: Instant) {
         self.now = now;
         self.ledger.uncapture_all();
+        self.forget_presses();
         self.retire_all();
         self.end_lease(super::view::Event::Failed { message: super::error::InputError::Overloaded.to_string() }, true, now);
         self.dismiss_popup();

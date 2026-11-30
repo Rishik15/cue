@@ -13,17 +13,25 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::palette::{self, Item};
 use crate::platform::Target;
-use crate::rules::{self, model::Output};
+use crate::rules;
 use crate::status;
 use crate::window_guard;
 
-use deliver::{copy, copy_dictated, copy_with_notice, notice, paste};
+use deliver::{copy_dictated, notice, App};
+use route::{route, Action};
 use window::{take_focus, FOCUS, OWNER, WINDOW};
 
 mod deliver;
+mod replace;
+#[cfg(test)]
+mod replace_tests;
+mod route;
+#[cfg(test)]
+mod route_tests;
 mod window;
 
 pub use deliver::window_gone;
+pub use route::Handed;
 pub use window::warm;
 
 /// What the window holds: the text, a dictation result or the grab palette's rows, where the result goes and how.
@@ -273,35 +281,33 @@ pub fn preview_apply(app: AppHandle, text: Option<String>, id: Option<String>, s
     let session = session.unwrap_or(0);
     let Some(Some(p)) = close(&app, |p| applicable(p, text.is_some(), session)) else { return };
     let Some(result) = text.or_else(|| p.result.clone()) else { return };
-    if p.copy {
-        return copy_with_notice(&app, &result);
-    }
-    deliver_as(&app, id.as_deref(), &p.app, p.target, result, p.keep);
+    deliver_as(&app, (id.as_deref(), &p.app, p.copy), p.target, result, p.keep, None);
 }
 
-/// A result the user chose from the selection strip: delivered like the palette's (`deliver_as`). Input: the app, the row id, the program the text came from, the field token and the text.
-pub fn deliver(app: &AppHandle, id: &str, program: &str, target: Target, text: String) {
-    deliver_as(app, Some(id), program, target, text, false);
+/// A result the user chose from the selection strip, delivered like the palette's (`deliver_as`) into the app the strip handed the foreground back to; its `text: replace` line is logged and its end run when delivery ends. Called on the strip's Paste thread. Input: the app, the row id, the program the text came from, the field token, the text and the strip Paste.
+pub fn deliver(app: &AppHandle, id: &str, program: &str, target: Target, text: String, strip: Handed) {
+    deliver_as(app, (Some(id), program, false), target, text, false, Some(strip));
 }
 
-/// Delivers a chosen result: a saved action's run is recorded, its result copied when its output is Copy, otherwise pasted into `target` (copied when the field changed, see `paste`). `keep` marks dictated text, which is never lost. Input: the app, the row id, the program, the field token, the text and `keep`.
-fn deliver_as(app: &AppHandle, id: Option<&str>, program: &str, target: Target, result: String, keep: bool) {
-    let tail = id.and_then(|i| i.strip_prefix("rule:"));
-    let chosen = tail.and_then(rules::choose);
-    if tail.is_some() && chosen.is_none() {
-        return copy(app, &result, "Your saved actions changed while this was open, so the result was copied instead of pasted.");
-    }
-    if let Some(c) = &chosen {
-        c.record(program);
-    }
-    if chosen.is_some_and(|c| c.output() == Output::Copy) {
-        return if keep {
-            copy_dictated(app, &result, "The result was copied to the clipboard.")
-        } else {
-            copy(app, &result, "The result was copied to the clipboard.")
-        };
-    }
-    paste(app, target, result, keep);
+/// Delivers a chosen result along its route (`deliver::route`): the grab palette copies with the pill; a saved action's run is recorded, and its result copied when its output is Copy or the actions changed meanwhile; everything else is pasted into `target`. `keep` marks dictated text, which is never lost. Input: the app, the row id, the program and whether it is the grab palette, the field token, the text, `keep` and the strip Paste, which logs how it ended.
+fn deliver_as(
+    app: &AppHandle,
+    (id, program, grab): (Option<&str>, &str, bool),
+    target: Target,
+    result: String,
+    keep: bool,
+    strip: Option<Handed>,
+) {
+    let action = if grab { Action::Plain } else { action_of(id, program) };
+    deliver::deliver(App { app: app.clone(), target, result, keep }, route(grab, action), strip);
+}
+
+/// Which saved action row `id` is, recording its run for `program` when it is one. Input: the row id and the program. Return: the action.
+fn action_of(id: Option<&str>, program: &str) -> Action {
+    let Some(tail) = id.and_then(|i| i.strip_prefix("rule:")) else { return Action::Plain };
+    let Some(chosen) = rules::choose(tail) else { return Action::Gone };
+    chosen.record(program);
+    Action::Saved(chosen.output())
 }
 
 /// An empty result of `session` is never pasted: the window closes with a notice, and dictated text is copied so it is not lost; another session's empty request does nothing.
@@ -313,7 +319,7 @@ fn refuse_empty(app: &AppHandle, session: u64) {
     notice("Error pasting empty text");
 }
 
-/// Cancel: also stops the selection flow, so a result that arrives later opens nothing. A close of another session (a page whose text was replaced) does nothing; session 0 (a page still loading) closes its window (`closes`). Input: the app, the session the page shows and the box's text.
+/// Cancel: also stops the selection flow, so a result that arrives later opens nothing. A close of another session (a page whose text was replaced) does nothing; session 0 (a page still loading) closes its window (`closes`). Dictated text is in no document, so closing copies it (the box's text first: it may hold the user's edits). Input: the app, the session the page shows and the box's text.
 #[tauri::command]
 pub fn preview_close(app: AppHandle, session: u64, text: Option<String>) {
     let Some((p, window)) = retire(
@@ -326,7 +332,6 @@ pub fn preview_close(app: AppHandle, session: u64, text: Option<String>) {
         return;
     };
     finish(window);
-    // Dictated text is not in any document, so closing the window must not lose it (the box may hold the user's edits).
     if let Some(saved) = p.filter(|p| p.keep).and_then(|p| text.filter(|t| !t.is_empty()).or(p.result)) {
         copy_dictated(&app, &saved, "The dictated text was copied to the clipboard. Paste it with Ctrl+V.");
     }

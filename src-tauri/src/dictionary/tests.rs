@@ -110,8 +110,8 @@ fn the_lookup_list_keeps_only_the_newest_five_hundred() {
 #[test]
 fn a_lookup_whose_window_left_the_front_opens_nothing() {
     use super::flow::proceed;
-    use super::lookup::{Picked, Selected};
-    let word = || Picked::Word(Selected { text: "serene".into(), lines: Vec::new() });
+    use super::lookup::Picked;
+    let word = || Picked::Word("serene".into());
     assert!(proceed(Picked::Nothing, true, false).is_none());
     assert!(proceed(word(), true, false).is_none());
     assert!(proceed(Picked::Nothing, false, true).is_none());
@@ -251,9 +251,8 @@ fn a_stale_pages_seen_leaves_the_held_entry_for_the_open_window() {
         let session = super::state::Session {
             id,
             mode: super::state::Mode::Card,
-            anchor: None,
-            work,
-            scale: 1.0,
+            anchor: crate::placement::Anchor { lines: Vec::new(), work, scale: 1.0, source: "none", ms: 0 },
+            rtl: false,
             source: 0,
             placed: None,
             open: None,
@@ -279,7 +278,15 @@ fn card_up_does_not_wait_for_the_state_lock() {
         let mut state = super::state();
         let id = state.begin(std::time::Instant::now()).expect("idle");
         let work = crate::platform::Rect { left: 0, top: 0, right: 100, bottom: 100 };
-        let session = Session { id, mode, anchor: None, work, scale: 1.0, source: 0, placed: None, open: None };
+        let session = Session {
+            id,
+            mode,
+            anchor: crate::placement::Anchor { lines: Vec::new(), work, scale: 1.0, source: "none", ms: 0 },
+            rtl: false,
+            source: 0,
+            placed: None,
+            open: None,
+        };
         assert!(state.publish(id, session).is_some());
     };
     open(Mode::Search);

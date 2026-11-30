@@ -35,8 +35,8 @@ pub fn is_busy() -> bool {
     BUSY.load(Ordering::Acquire)
 }
 
-/// The shortcut was pressed: a grab starts unless one runs, or an earlier read has not exited (then the user is told once). Once the screen picture is freed its pages are given back. A dictionary card that is up gives way.
-pub fn on_press(app: &AppHandle) {
+/// The shortcut was pressed: a grab starts unless one runs, or an earlier read has not exited (then the user is told once). Once the screen picture is freed its pages are given back. A dictionary card that is up gives way. Input: the app and the press (unused: a grab reads the screen, not the selection).
+pub fn on_press(app: &AppHandle, _press: crate::input::Press) {
     crate::dictionary::cancel();
     if crate::busy::busy(app) || BUSY.swap(true, Ordering::AcqRel) {
         return;

@@ -1,6 +1,6 @@
 //! File: borrow.rs
 //! Purpose: Borrow the clipboard for a moment (a selection copy, a paste) and give it back as one transaction: admitted whole or refused, and put back only while it still holds Cue's own temporary value, so a newer copy by the user is never overwritten.
-//! Contents: Ours — the proof that the clipboard is still Cue's; Restored — how finishing ended; Borrow — begin (admit the clipboard, see `clipboard_tx::snapshot`) and finish (conditional restore through a real owner window, retried through `clipboard_tx::retry` while the clipboard is busy; when it finally fails the payload is left on the clipboard).
+//! Contents: Ours — the proof that the clipboard is still Cue's; Restored — how finishing ended (with the sequence a restore left); Borrow — begin (admit the clipboard, see `clipboard_tx::snapshot`) and finish (conditional restore through a real owner window, retried through `clipboard_tx::retry` while the clipboard is busy; when it finally fails the payload is left on the clipboard).
 
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -40,8 +40,8 @@ impl Ours {
 /// How a finished borrow ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Restored {
-    /// The old clipboard is back (or it was empty and is empty again).
-    Back,
+    /// The old clipboard is back (or it was empty and is empty again), at this sequence: Cue's own write.
+    Back(u32),
     /// The user copied something newer meanwhile; it was left alone.
     NewerCopy,
 }
@@ -112,8 +112,9 @@ impl Borrow {
                 return Ok(Restored::NewerCopy);
             }
             let done = unsafe { EmptyClipboard() }.map_err(|e| e.to_string()).and_then(|()| staged.write_all());
-            partial.set(Some(sequence()));
-            done.map(|()| Restored::Back)
+            let left = sequence();
+            partial.set(Some(left));
+            done.map(|()| Restored::Back(left))
         })
     }
 }

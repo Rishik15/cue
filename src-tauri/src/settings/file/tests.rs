@@ -48,6 +48,17 @@ fn a_good_file_is_read() {
     assert_eq!(loaded.map["theme_mode"], "Dark");
 }
 
+/// A file written before Insert By was removed still loads whole: its `insert_method` is a plain key nobody reads, never a reason to set the file aside.
+#[test]
+fn a_file_with_the_removed_insert_method_loads() {
+    let dir = Scratch::new("insert-method");
+    std::fs::write(dir.file(), r#"{"insert_method":"Always Paste","theme_mode":"Dark","settings_version":1}"#).unwrap();
+    let loaded = load(&dir.file());
+    assert_eq!(loaded.mode, Mode::Ready);
+    assert!(loaded.notice.is_none());
+    assert_eq!(loaded.map["theme_mode"], "Dark");
+}
+
 /// Syntax errors and any JSON that is not an object are set aside with a notice, and the damaged file is kept under its new name.
 #[test]
 fn a_damaged_file_is_set_aside() {

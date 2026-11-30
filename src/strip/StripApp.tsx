@@ -1,13 +1,13 @@
 /**
  * File: strip/StripApp.tsx
- * Purpose: The Transform Text window's page: one floating card near the selected text that is the strip, then the command list, then the result. The side (below or above the text) is chosen once per open; the card is pinned to the window's corner next to the text, and the window never moves that corner, so the card stays put and grows away from the text. Each time the view, its outcome or its size changes the new view is simply there and the card eases to its size (`useMorph`). The list and result code load after the strip is laid out, through each lazy view's `preload`, so a view's first render is synchronous and its size is measured in the same turn.
+ * Purpose: The Transform Text window's page: one floating card at the mouse pointer that is the strip, then the command list, then the result. Rust chooses the side (below or above the pointer) once per open at the first placement (`useMorph`); the card is pinned to the window's corner next to the pointer, and the window never moves that corner, so the card stays put and grows away from the pointer. Each time the view, its outcome or its size changes the new view is simply there and the card eases to its size (`useMorph`). The list and result code load after the strip is laid out, through each lazy view's `preload`, so a view's first render is synchronous and its size is measured in the same turn.
  * Contents: StripApp — waits for the open event; Stage — the card and its placement; Views — the content of each view.
  */
 import { createEffect, createMemo, lazy, Match, on, Show, Suspense, Switch, untrack } from "solid-js";
 import { CardView, FloatingCard } from "../ui/FloatingCard";
 import { StripBar } from "../ui/Strip";
 import { key, query, type View } from "./flow";
-import { MARGIN, room, side } from "./place";
+import { MARGIN } from "./place";
 import type { Open } from "./payload";
 import { useMorph } from "./useMorph";
 import { useStrip, type Strip } from "./useStrip";
@@ -20,8 +20,11 @@ const SIZE = { strip: "fit", list: "list", result: "panel" } as const;
 
 /** The card and its views for one open strip. Input: the open payload and the page state. */
 function Stage(p: { open: Open; s: Strip }) {
-  const where = untrack(() => side(p.open.anchor, p.open.work));
-  const m = untrack(() => useMorph(p.open, where));
+  const m = untrack(() => useMorph(p.open));
+  /** The side of the pointer the card is on. */
+  const where = () => m.side();
+  /** The most height a view may take, once Rust has said. */
+  const room = () => m.room();
   /** The flow, if the open event has started one. */
   const flow = () => p.s.flow();
   /** What decides the card's size: the view, the outcome and the row. */
@@ -34,11 +37,11 @@ function Stage(p: { open: Open; s: Strip }) {
   const view = () => flow()?.view ?? "strip";
   return (
     <div class="h-full w-full" onMouseDown={(e) => e.target === e.currentTarget && p.s.close()}>
-      <div class="absolute" style={{ left: `${MARGIN}px`, top: where === "below" ? `${MARGIN}px` : undefined, bottom: where === "above" ? `${MARGIN}px` : undefined, "--room": `${room(p.open.anchor, p.open.work, where)}px`, "--panel": `${m.panel()}px` }}>
-        <FloatingCard side={where} box={m.box()} hidden={m.hidden()} closing={p.s.closing()} label="Transform text">
+      <div class="absolute" style={{ left: `${MARGIN}px`, top: where() === "below" ? `${MARGIN}px` : undefined, bottom: where() === "above" ? `${MARGIN}px` : undefined, "--room": room() === undefined ? undefined : `${room()}px`, "--panel": `${m.panel()}px` }}>
+        <FloatingCard side={where()} box={m.box()} hidden={m.hidden()} closing={p.s.closing()} label="Transform text">
           <Show when={view()} keyed>
             {(v) => (
-              <CardView size={SIZE[v]} side={where} morph ref={m.content}>
+              <CardView size={SIZE[v]} side={where()} morph ref={m.content}>
                 <Views s={p.s} view={v} />
               </CardView>
             )}

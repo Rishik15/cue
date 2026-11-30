@@ -8,6 +8,7 @@
 //! - `insert_test` — debug-only text insertion for `scripts/verify/insert-check.ps1`
 
 mod actions;
+mod anchor;
 mod audio;
 mod busy;
 mod data;
@@ -24,6 +25,7 @@ mod mem;
 mod model_download;
 mod notes;
 mod palette;
+mod placement;
 mod platform;
 mod prefs;
 mod preview;
@@ -41,6 +43,7 @@ mod stats;
 mod status;
 mod strip;
 mod text;
+mod text_log;
 mod tray;
 mod update;
 mod weblinks;
@@ -70,9 +73,9 @@ pub fn run_cleanup(args: &[String]) -> Option<i32> {
     platform::run_cleanup_job(args)
 }
 
-/// Entry for `cue --insert-test <text> [paste]` (debug builds): starts input with no shortcuts, so held keys are lifted as in the app, inserts the text into the focused window like a finished dictation, then stops input. Returns the exit code: 0 inserted, 1 with the reason on stderr.
+/// Entry for `cue --insert-test <text>` (debug builds): starts input with no shortcuts, so held keys are lifted as in the app, pastes the text into the focused window like a finished dictation, then stops input. Returns the exit code: 0 inserted, 1 with the reason on stderr.
 #[cfg(debug_assertions)]
-pub fn insert_test(text: &str, always_paste: bool) -> i32 {
+pub fn insert_test(text: &str) -> i32 {
     let input = match input::start_bare() {
         Ok(input) => input,
         Err(e) => {
@@ -80,8 +83,7 @@ pub fn insert_test(text: &str, always_paste: bool) -> i32 {
             return 1;
         }
     };
-    let options = platform::InsertOptions { always_paste, ..Default::default() };
-    let result = platform::insert(text, &options);
+    let result = platform::insert(text, &platform::InsertOptions::default());
     input.shutdown();
     match result {
         Ok(()) => 0,
@@ -156,7 +158,7 @@ fn start_snippet_expansion(app: &tauri::AppHandle) {
     });
 }
 
-/// Reacts to window events: tells the tray, closes the preview palette, the strip and the dictionary's search window when they lose the keyboard, and on a close hands the pages back to Windows and drops what the window owned (a preview's pending text, a strip's text and model run, an open question, the clipboard collection of the notes window, a shortcut recording of the settings window), because a window closed by any means leaves nothing using them; a preview or strip close also wakes a paste waiting for it (`preview::window_gone`). Input: the window and the event.
+/// Reacts to window events: tells the tray, closes the preview palette, the strip and the dictionary's search window when they lose the keyboard, and on a close hands the pages back to Windows and drops what the window owned (a preview's pending text, a strip's text and model run, an open question, the clipboard collection of the notes window, a shortcut recording of the settings window), because a window closed by any means leaves nothing using them; a preview close also wakes a paste waiting for it (`preview::window_gone`). Input: the window and the event.
 fn on_window_event(window: &Window, event: &WindowEvent) {
     tray::note_window_event(tauri::Manager::app_handle(window), window.label(), event);
     if let (WindowEvent::Focused(focused), label) = (event, window.label()) {
@@ -173,10 +175,7 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
                 preview::forget(tauri::Manager::app_handle(window));
                 preview::window_gone();
             }
-            "strip" => {
-                strip::forget(tauri::Manager::app_handle(window));
-                preview::window_gone();
-            }
+            "strip" => strip::forget(tauri::Manager::app_handle(window)),
             label if dictionary::owns(label) => dictionary::forget(tauri::Manager::app_handle(window), label),
             "ask" => snippets::ask::cancel(tauri::Manager::app_handle(window)),
             "notes" => platform::stop_clipboard_watch(),

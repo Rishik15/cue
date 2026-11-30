@@ -101,6 +101,7 @@ impl Store for FakeStore {
 #[derive(Default)]
 pub struct Log {
     pub actions: Vec<(u8, bool)>,
+    pub presses: Vec<super::press::Press>,
     pub active: BTreeSet<u8>,
     pub escapes: u32,
     pub typing: u32,
@@ -138,9 +139,10 @@ impl Sink for TestSink {
             return false;
         }
         match effect {
-            Effect::Action { idx, down, gen } => {
+            Effect::Action { idx, down, gen, press } => {
                 if self.gate.admit(idx as usize, down, gen) {
                     log.actions.push((idx, down));
+                    log.presses.extend(press);
                     if down {
                         log.active.insert(idx)
                     } else {

@@ -128,8 +128,8 @@ pub fn open_settings(app: &AppHandle) {
     open_settings_at(app, crate::update::ready_version(app).is_some().then_some("about"));
 }
 
-/// The Settings shortcut: opens the window, or focuses it when open, on its own thread so a slow first build or a close being waited out never holds up the input effects thread. Input: the app.
-pub fn on_press(app: &AppHandle) {
+/// The Settings shortcut: opens the window, or focuses it when open, on its own thread so a slow first build or a close being waited out never holds up the input effects thread. Input: the app and the press (unused).
+pub fn on_press(app: &AppHandle, _press: crate::input::Press) {
     let handle = app.clone();
     crate::guard::spawn_or_report(app, "open-settings", 512 * 1024, "Settings", move || open_settings(&handle));
 }

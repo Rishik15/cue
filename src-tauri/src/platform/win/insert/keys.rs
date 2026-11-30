@@ -73,12 +73,12 @@ pub fn try_send(inputs: &[INPUT]) -> Result<(), Short> {
     Err(Short { sent, total: inputs.len() })
 }
 
-/// The key-ups that balance the first `sent` inputs: every key pressed there and not released, latest first. A key is the same virtual key, scan code and unicode/extended flags.
+/// The key-ups that balance the first `sent` inputs: every key pressed there and not released, latest first. A key is the same virtual key, scan code and extended flag.
 fn unreleased(inputs: &[INPUT], sent: usize) -> Vec<INPUT> {
     let mut down: Vec<(VIRTUAL_KEY, u16, KEYBD_EVENT_FLAGS)> = Vec::new();
     for input in inputs.iter().take(sent) {
         let ki = unsafe { input.Anonymous.ki };
-        let flags = ki.dwFlags & (KEYEVENTF_UNICODE | KEYEVENTF_EXTENDEDKEY);
+        let flags = ki.dwFlags & KEYEVENTF_EXTENDEDKEY;
         let id = (ki.wVk, ki.wScan, flags);
         if ki.dwFlags.contains(KEYEVENTF_KEYUP) {
             if let Some(at) = down.iter().rposition(|d| *d == id) {

@@ -1,14 +1,13 @@
 //! File: dictionary/state.rs
 //! Purpose: The dictionary window's lifecycle with no app handle, so its rules are tested without the OS: which lookup owns the window (a number carried by the session, the page's readiness and every close, so a cancelled or replaced lookup can change nothing), the ready/open handshake that sends the open event exactly once whichever side comes first, and the session check that makes a late or foreign command change nothing.
-//! Contents: Phase / Press — what the window is doing and what a shortcut press does about it; Download — what the no-pack button leads to; Anchor — what a card points at; Mode — card or search window, the one record of it; Session — one open window; State — the lifecycle (`begin`, `publish`, `settle`, `close`, `close_if`), the handshake (`page_ready`, `claim`, `unsent`) `session`, `caller` (which lookup a calling window speaks for), and `download` (what the no-pack button does).
+//! Contents: Phase / Press — what the window is doing and what a shortcut press does about it; Download — what the no-pack button leads to; Mode — card or search window, the one record of it; Session — one open window; State — the lifecycle (`begin`, `publish`, `settle`, `close`, `close_if`), the handshake (`page_ready`, `claim`, `unsent`) `session`, `caller` (which lookup a calling window speaks for), and `download` (what the no-pack button does).
 
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use super::label::id_of;
-use super::placement::{Kind, Placed};
-use crate::platform::Rect;
+use crate::placement::{Anchor, Kind, Placed};
 
 /// A second press this soon after the one that started the lookup is a double tap, not a request to close.
 const DEBOUNCE: Duration = Duration::from_millis(300);
@@ -40,13 +39,6 @@ pub enum Download {
     OpenSettings(u64),
 }
 
-/// What a window points at: the selection's visible lines (never their union) or the box round the pointer (the search window), what they are and the reading direction.
-pub struct Anchor {
-    pub lines: Vec<Rect>,
-    pub kind: Kind,
-    pub rtl: bool,
-}
-
 /// What an open window is: a word's card (never takes the keyboard, closes when the user leaves the word) or the search window (has the keyboard, handles Escape itself). Kept only in the session, so every lifecycle rule reads the same answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -54,13 +46,22 @@ pub enum Mode {
     Search,
 }
 
-/// One open window: its number (never reused; the window's label carries it, so a command learns its caller from the label), its mode, what it points at, the work area and scale of its monitor, the window the word is in and where the card is once placed.
+impl Mode {
+    /// How a window of this mode is placed: a Card with its notch, the Search window without one. Return: the kind.
+    pub fn kind(self) -> Kind {
+        match self {
+            Mode::Card => Kind::Card,
+            Mode::Search => Kind::Search,
+        }
+    }
+}
+
+/// One open window: its number (never reused; the window's label carries it, so a command learns its caller from the label), its mode, what it points at (the selection's place with its monitor, `anchor::Pending::take`) and the word's reading direction, the window the word is in and where the card is once placed.
 pub struct Session {
     pub id: u64,
     pub mode: Mode,
-    pub anchor: Option<Anchor>,
-    pub work: Rect,
-    pub scale: f32,
+    pub anchor: Anchor,
+    pub rtl: bool,
     pub source: isize,
     pub placed: Option<Placed>,
     /// The open event's payload, kept until it is sent.
@@ -90,11 +91,12 @@ impl State {
         self.phase
     }
 
-    /// What a press does now: starts a Lookup when none is up, else is ignored as a double tap within the debounce of the press that started the Lookup, else closes. Input: the press time. Return: the action; nothing changes until the caller acts on it.
+    /// What a press does now: starts a Lookup when none is up; drops a Lookup that is still reading at once (the input module gives one press per physical press, so a second one is the user's, and it must end a read that waits for the keys or the copy); an open window ignores a double tap within the debounce of the press that started the Lookup, else closes. Input: the press time. Return: the action; nothing changes until the caller acts on it.
     pub fn press(&self, now: Instant) -> Press {
         let since = self.started.map_or(Duration::MAX, |t| now.saturating_duration_since(t));
         match self.phase {
             Phase::Idle => Press::Start,
+            Phase::Looking => Press::Close,
             _ if since < DEBOUNCE => Press::Ignore,
             _ => Press::Close,
         }
@@ -129,6 +131,11 @@ impl State {
         self.current += 1;
         self.started = Some(now);
         Some(self.current)
+    }
+
+    /// The number of the wanted lookup (mirrored into an atomic for waits that may not take this lock). Return: the number.
+    pub fn current(&self) -> u64 {
+        self.current
     }
 
     /// Whether lookup `id` is still the wanted one. Input: the number. Return: the answer.
@@ -236,7 +243,15 @@ mod tests {
     /// A session numbered `id` in `mode` with a payload.
     fn session_in(id: u64, mode: Mode) -> Session {
         let work = Rect { left: 0, top: 0, right: 100, bottom: 100 };
-        Session { id, mode, anchor: None, work, scale: 1.0, source: 0, placed: None, open: Some(json!({ "session": id })) }
+        Session {
+            id,
+            mode,
+            anchor: crate::placement::Anchor { lines: Vec::new(), work, scale: 1.0, source: "none", ms: 0 },
+            rtl: false,
+            source: 0,
+            placed: None,
+            open: Some(json!({ "session": id })),
+        }
     }
 
     /// A card session numbered `id`.
@@ -461,15 +476,15 @@ mod tests {
         assert!(!s.is_card() && !s.is_search());
     }
 
-    /// A press starts a Lookup when idle, is ignored as a double tap right after, and closes the Card or Search window later.
+    /// A press starts a Lookup when idle; any second press while it still reads cancels it (`cancelled:repress`), even 100 ms later; an open Card or Search window ignores a double tap right after the press and closes later.
     #[test]
-    fn a_press_starts_ignores_a_double_tap_or_closes() {
+    fn a_press_starts_cancels_a_read_ignores_a_double_tap_or_closes() {
         let t0 = Instant::now();
         let (soon, later) = (t0 + Duration::from_millis(100), t0 + Duration::from_millis(900));
         let mut s = State::CLOSED;
         assert_eq!(s.press(t0), Press::Start);
         let id = s.begin(t0).unwrap();
-        assert_eq!(s.press(soon), Press::Ignore);
+        assert_eq!(s.press(soon), Press::Close);
         assert_eq!(s.press(later), Press::Close);
         s.publish(id, session(id));
         assert_eq!(s.press(soon), Press::Ignore);

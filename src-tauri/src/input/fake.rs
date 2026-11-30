@@ -31,6 +31,7 @@ pub struct Fake {
     pub fail_arm: Arc<AtomicBool>,
     pub auto_pump: Arc<AtomicBool>,
     pub os_mods: Arc<AtomicU32>,
+    pub shared: Arc<Shared>,
     rt: Arc<Mutex<Runtime<TestSink>>>,
     clock: Arc<Mutex<(Instant, Duration)>>,
 }
@@ -101,7 +102,7 @@ impl Fake {
         let _ = slot.set(Arc::downgrade(&rt));
         let input = Input::new(mailbox, hub, catalog, Box::new(|| {}));
         rt.lock().unwrap().process(clock.lock().unwrap().0);
-        Fake { input, store, log, downstream, hold_arm, fail_arm, auto_pump, os_mods, rt, clock }
+        Fake { input, store, log, downstream, hold_arm, fail_arm, auto_pump, os_mods, shared, rt, clock }
     }
 
     /// The virtual time now.

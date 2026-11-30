@@ -1,15 +1,16 @@
 //! File: selection.rs
 //! Purpose: The selection shortcut: copy the selected text and open the Transform Text strip beside it (`strip`), a few chips and a command list of every action that changes it; what the user pastes goes back into the field.
-//! Contents: on_press — shortcut pressed, run the flow on its own thread (one at a time; a press while the strip is up closes it), logging the press and why one is ignored; gate — what a press does; cancel — Escape drops a flow still running; run — build the strip window, copy the selection, build the rows, open the strip (cancellation is checked before the copy, after it and right before the strip opens); same_selection — whether two readings are one selection; anchor — where the selection is on the screen; notice — log and show a pill line; selected_text_for — the copied selection or why there is none.
-//! Escape bumps `CURRENT`, so a cancelled flow opens nothing.
+//! Contents: on_press — shortcut pressed: take the window-level target at once (`platform::press_target`), ask where the selection is (`anchor::start`, in parallel with the copy), run the flow on its own thread (one at a time; a press while the strip is up closes it, a press while a flow runs cancels it), logging the press and why one is ignored; gate — what a press does; cancel / stop_flow / stopped — Escape or a second press drops a flow still running, with its reason, and wakes its waits; flow — the thread: the flow under `BUSY`, then the read's grace after it; run — build the strip window, read the selection (`platform::read`), build the rows, take the anchor, open the strip (cancellation is checked after the read and right before the strip opens); notice — log and show a pill line; selected — what a read means: the cleaned and the raw text, or the sentence saying why there is none.
+//! Escape and a second press bump `CURRENT` (`WHY` says which), so a cancelled flow opens nothing; `BUSY` stays held until the cancelled flow has cleaned up.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
 use tauri::AppHandle;
 
 use crate::actions::Source;
-use crate::platform::{self, overlay, Capture, Rect, Target};
+use crate::anchor::{self, Pending};
+use crate::input::{Press, Stop};
+use crate::platform::{self, overlay, Grace, Read, Refusal, Target};
 use crate::prefs::Prefs;
 use crate::rules::{self, model::Trigger};
 use crate::{palette, status, strip, text};
@@ -19,8 +20,11 @@ const MAX_SELECTION_CHARS: usize = 200_000;
 
 /// Counts flows and cancellations: a flow whose id is no longer current was cancelled.
 static CURRENT: AtomicU64 = AtomicU64::new(0);
-/// A flow is running. A second press meanwhile is ignored: two flows would both send Ctrl+C and fight over the clipboard.
+/// A flow is running, until it has cleaned up. A second press meanwhile cancels it and starts nothing: two flows would both send Ctrl+C and fight over the clipboard.
 static BUSY: AtomicBool = AtomicBool::new(false);
+/// Why the last cancel happened: `REPRESS` for a second press, anything else Escape.
+static WHY: AtomicU8 = AtomicU8::new(0);
+const REPRESS: u8 = 2;
 
 /// A selection is being read or its strip is being built.
 pub fn is_busy() -> bool {
@@ -28,15 +32,20 @@ pub fn is_busy() -> bool {
 }
 
 /// The selection shortcut was pressed. A card that is up gives way, and a strip that is up closes (a second press is a way out). Dictation owns the overlay and the keyboard while it records, so copying then would put Ctrl+C into the middle of it; an open preview has the focus, so copying would read from it, not from the user's app.
-/// The flow runs on its own thread, because copying waits for the app and for the shortcut's keys to be released, which must not hold up the hotkey thread. A flow that panics closes its strip at once, so the next press is not spent closing it.
-/// Every press logs `selection: press`, and every press that starts no flow logs one `selection: press ignored: <reason>` line, so a missed press says where it stopped.
-pub fn on_press(app: &AppHandle) {
+/// The window-level target is taken here, on the input effects thread at the press, so a later change of the foreground does not change it; the question of where the selection is starts here too, on its own thread, so it runs while the text is copied. The flow runs on its own thread, because copying waits for the app, which must not hold up the hotkey thread. A flow that panics closes its strip at once, so the next press is not spent closing it.
+/// Every press logs `selection: press`, and every press that starts no flow logs one `selection: press ignored: <reason>` line, so a missed press says where it stopped. Input: the app and the press.
+pub fn on_press(app: &AppHandle, press: Press) {
+    let target = platform::press_target();
     crate::dictionary::cancel();
     crate::log::note("selection: press");
     match gate(strip::is_open(app), BUSY.load(Ordering::Acquire), crate::busy::busy_with(app)) {
         Gate::Close => {
             ignored("the strip was open, closed it");
             return strip::close(app);
+        }
+        Gate::Cancel => {
+            ignored("a selection flow was running, cancelled it");
+            return stop_flow(REPRESS);
         }
         Gate::Ignore(by) => return ignored(&format!("busy with {by}")),
         Gate::Run => {}
@@ -47,13 +56,9 @@ pub fn on_press(app: &AppHandle) {
     let id = CURRENT.fetch_add(1, Ordering::AcqRel) + 1;
     text::Cancel::ring();
     let handle = app.clone();
-    let started = crate::guard::spawn_or_report(app, "selection", 512 * 1024, "The selection flow", move || {
-        let _release = crate::guard::Release(&BUSY);
-        if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&handle, id))) {
-            strip::dismiss(&handle);
-            std::panic::resume_unwind(panic);
-        }
-    });
+    let place = anchor::start(&target, press.at);
+    let started =
+        crate::guard::spawn_or_report(app, "selection", 512 * 1024, "The selection flow", move || flow(&handle, id, target, press, place));
     if !started {
         BUSY.store(false, Ordering::Release);
         ignored("the selection thread could not start");
@@ -65,16 +70,19 @@ pub fn on_press(app: &AppHandle) {
 enum Gate {
     /// Close the open strip (a second press is a way out).
     Close,
+    /// Cancel the running flow (a second press while it waits for the clipboard or the copy).
+    Cancel,
     /// Do nothing: the named feature already uses the screen or keyboard.
     Ignore(&'static str),
     /// Start a flow.
     Run,
 }
 
-/// Decides a press. Input: whether the strip is open, whether a selection flow runs, and the feature that is busy (`busy::busy_with`). Return: the decision; an open strip closes only when no flow is still building it.
+/// Decides a press. Input: whether the strip is open, whether a selection flow runs, and the feature that is busy (`busy::busy_with`). Return: the decision; an open strip closes only when no flow is still building it, and a running flow is cancelled whatever else is busy.
 fn gate(strip_open: bool, running: bool, busy_with: Option<&'static str>) -> Gate {
     match busy_with {
         _ if strip_open && !running => Gate::Close,
+        _ if running => Gate::Cancel,
         Some(by) => Gate::Ignore(by),
         None => Gate::Run,
     }
@@ -87,8 +95,20 @@ fn ignored(why: &str) {
 
 /// Escape: drops a flow that is still running.
 pub fn cancel() {
+    stop_flow(0);
+}
+
+/// Drops the running flow for reason `why` (`REPRESS`, else Escape) and wakes every wait it may be in (the clipboard gate and update). Input: the reason code.
+fn stop_flow(why: u8) {
+    WHY.store(why, Ordering::Release);
     CURRENT.fetch_add(1, Ordering::AcqRel);
     text::Cancel::ring();
+    crate::input::wake_waiters();
+}
+
+/// Why flow `id` was dropped, None while it is current. Atomics only (asked under the gate's lock). Input: the flow's number. Return: the reason.
+fn stopped(id: u64) -> Option<Stop> {
+    (CURRENT.load(Ordering::Acquire) != id).then(|| if WHY.load(Ordering::Acquire) == REPRESS { Stop::Repress } else { Stop::Escape })
 }
 
 /// Logs the line and shows it on the pill.
@@ -98,66 +118,80 @@ fn notice(text: &str) {
     overlay::notice(text, prefs.overlay_top, prefs.theme());
 }
 
-/// One flow. The strip window is built first thing, hidden and unfocusable (it must never take the focus, or Ctrl+C would go to it instead of the user's app), so its page loads while the selection is copied; focus is handed back to the app as a second guard. A saved action that uses the text model loads it meanwhile.
-fn run(app: &AppHandle, id: u64) {
-    let pressed = Instant::now();
-    let token = platform::capture_target();
+/// The flow's thread: samples whether a menu bar had the focus (`menu_open_at_press`: a sample begun after the release counts as open, so a user's menu is never left), runs the flow with `BUSY` held, then frees `BUSY` before the read's grace runs (`platform::Grace`, at most 1 s), so a new press can start a new read meanwhile; that read ends the grace. A flow that panics closes its strip at once. Input: the app, the flow's number, the press target, the press and the anchor question.
+fn flow(app: &AppHandle, id: u64, target: Target, press: Press, place: Pending) {
+    let token = Target { menu_open: platform::menu_open_at_press(&press), ..target };
+    let cancel = move || stopped(id);
+    let grace = {
+        let _release = crate::guard::Release(&BUSY);
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(app, id, &token, (press, place), &cancel))) {
+            Ok(grace) => grace,
+            Err(panic) => {
+                strip::dismiss(app);
+                std::panic::resume_unwind(panic);
+            }
+        }
+    };
+    drop(grace);
+}
+
+/// One flow. The strip window is built first thing, hidden and unfocusable (it must never take the focus, or the copy keys would go to it instead of the user's app), so its page loads while the selection is read (`platform::read`, at the press). A saved action that uses the text model loads it meanwhile. The strip opens on the anchor asked at the press (`Pending::take`). Input: the app, the flow's number, the window-level press target, the press with its anchor question, and the cancel. Return: the read's grace, for the caller to run after `BUSY` is freed (None when no read happened).
+fn run<'a>(
+    app: &AppHandle,
+    id: u64,
+    token: &'a Target,
+    (press, place): (Press, Pending),
+    cancel: &'a dyn Fn() -> Option<Stop>,
+) -> Option<Grace<'a>> {
     if !strip::warm(app) {
-        return crate::log::note("selection: stopped: the strip window could not be built");
-    }
-    if platform::foreground_window() != token.window {
-        platform::focus_window(token.window);
+        crate::log::note("selection: stopped: the strip window could not be built");
+        return None;
     }
     if let Some(task) = rules::model_task_for(Trigger::Selection) {
         text::prepare(task, text::Cancel::new(move || CURRENT.load(Ordering::Acquire) != id));
     }
     let cancelled = || CURRENT.load(Ordering::Acquire) != id;
-    let Some((text, html, token)) = selected_text_for(app, token, &cancelled).filter(|_| !cancelled()) else { return strip::dismiss(app) };
-    let program = platform::foreground_app();
+    let (found, grace) = platform::read(token, press, cancel);
+    let Some((text, raw, html)) = selected(app, found).filter(|_| !cancelled()) else {
+        strip::dismiss(app);
+        return Some(grace);
+    };
+    let program = token.exe.clone();
     let items = palette::build(&text, &program, html.as_deref(), Source::Selection);
     if items.is_empty() {
         strip::dismiss(app);
-        return notice("No action changes this text");
+        notice("No action changes this text");
+        return Some(grace);
     }
-    let Some(place) = anchor(&text) else {
+    let Some(place) = place.take() else {
         strip::dismiss(app);
-        return notice("Could not find the selection on the screen");
+        notice("Could not find the screen");
+        return Some(grace);
     };
     if cancelled() {
-        return strip::dismiss(app);
+        strip::dismiss(app);
+        return Some(grace);
     }
-    strip::open(app, items, (text, program), token, place, pressed);
+    strip::open(app, items, (text, raw, program), token.clone(), place, press.at);
+    Some(grace)
 }
 
-/// Whether two readings of one selection are the same text: the first 32 characters with all whitespace removed, so a copy and a UI Automation read that differ in line breaks or length still match. Input: the two texts. Return: the answer.
-pub(crate) fn same_selection(a: &str, b: &str) -> bool {
-    let start = |t: &str| t.split_whitespace().flat_map(str::chars).take(32).collect::<String>();
-    start(a) == start(b)
-}
-
-/// Where the selection is, with the work area and scale of the one monitor it is on: the rectangle UI Automation gives for the selection when it reads the same text, else the caret, else the pointer. Input: the copied text. Return: None when nothing can be placed.
-fn anchor(text: &str) -> Option<(Rect, Rect, f32)> {
-    let rect = platform::uia_selection(64).filter(|found| same_selection(&found.text, text)).and_then(|found| found.rect);
-    platform::selection_anchor(rect)
-}
-
-/// The selected text and its HTML (when the program offered any) for the place named by `token`, or None after saying why there is none; the token is taken before anything slow happened; the third value is the token of the field the text was copied from, which delivery checks.
-fn selected_text_for(app: &AppHandle, token: Target, cancelled: &dyn Fn() -> bool) -> Option<(String, Option<String>, Target)> {
-    match platform::capture(Target { runtime_id: None, key: String::new(), ..token }, false, cancelled) {
-        Capture::Text(copied) if copied.text.chars().count() > MAX_SELECTION_CHARS => notice("Selection is too long"),
-        Capture::Text(copied) => match crate::sanitize::clean_selection(&copied.text) {
-            clean if clean.is_empty() => notice("Nothing selected, or Cue cannot see it"),
-            clean => {
-                if !copied.restored {
-                    status::report(app, "Cue could not put your previous clipboard back after reading the selection.");
-                }
-                return Some((clean, copied.html, copied.target));
-            }
+/// What a read means for Transform Text: the cleaned text (for the palette), the raw text exactly as copied (for the Paste re-read's comparison) and the HTML, or None after showing why there is none. A password field and a focus that moved show nothing (both are logged), a cancel shows nothing. Input: the app and the read. Return: the texts.
+fn selected(app: &AppHandle, found: Read) -> Option<(String, String, Option<String>)> {
+    match found {
+        Read::Text { text, .. } if text.chars().count() > MAX_SELECTION_CHARS => notice("Selection is too long"),
+        Read::Text { text, html, .. } => match crate::sanitize::clean_selection(&text) {
+            clean if clean.is_empty() => notice("Nothing selected"),
+            clean => return Some((clean, text, html)),
         },
-        Capture::Empty => notice("Nothing selected, or Cue cannot see it"),
-        Capture::Unknown => notice("Cue could not tell what was selected, so it used nothing"),
-        Capture::Cancelled => crate::log::note("selection: cancelled before the copy was used"),
-        Capture::Refused(why) => status::report(app, &why),
+        Read::Nothing => notice("Nothing selected"),
+        Read::Refused(Refusal::Password) => crate::log::note("selection: stopped: a password field, nothing was read"),
+        Read::Refused(Refusal::FocusMoved) => {}
+        Read::Refused(refusal @ (Refusal::Unproved | Refusal::ForeignBeforeSend | Refusal::SendFailed | Refusal::TooLong)) => {
+            notice(refusal.sentence().unwrap_or_default());
+        }
+        Read::Refused(refusal) => status::report(app, refusal.sentence().unwrap_or_default()),
+        Read::Cancelled(_) => crate::log::note("selection: cancelled before the copy was used"),
     }
     None
 }
@@ -166,13 +200,26 @@ fn selected_text_for(app: &AppHandle, token: Target, cancelled: &dyn Fn() -> boo
 mod tests {
     use super::{gate, Gate};
 
-    /// An open strip with no flow building it closes; a busy feature names itself; an idle app runs; a strip still being built by a running flow is busy, not closed.
+    /// An open strip with no flow building it closes; a busy feature names itself (a selection press while dictation records is ignored, as before); an idle app runs; a second press while a flow runs (waiting for the clipboard or the copy, or building a strip) cancels it, whatever else is busy.
     #[test]
     fn a_press_is_gated_with_a_reason() {
         assert_eq!(gate(true, false, Some("strip")), Gate::Close);
         assert_eq!(gate(false, false, Some("dictation")), Gate::Ignore("dictation"));
-        assert_eq!(gate(true, true, Some("strip")), Gate::Ignore("strip"));
-        assert_eq!(gate(false, true, Some("selection")), Gate::Ignore("selection"));
+        assert_eq!(gate(false, false, Some("lookup")), Gate::Ignore("lookup"));
+        assert_eq!(gate(true, true, Some("strip")), Gate::Cancel);
+        assert_eq!(gate(false, true, Some("selection")), Gate::Cancel);
+        assert_eq!(gate(false, true, Some("dictation")), Gate::Cancel);
         assert_eq!(gate(false, false, None), Gate::Run);
+    }
+
+    /// A flow is dropped with the reason of the last cancel: a second press is `Repress`, Escape is `Escape`; the current flow is not dropped.
+    #[test]
+    fn a_dropped_flow_names_why() {
+        let id = super::CURRENT.load(std::sync::atomic::Ordering::Acquire);
+        assert_eq!(super::stopped(id), None);
+        super::stop_flow(super::REPRESS);
+        assert_eq!(super::stopped(id), Some(crate::input::Stop::Repress));
+        super::cancel();
+        assert_eq!(super::stopped(id), Some(crate::input::Stop::Escape));
     }
 }

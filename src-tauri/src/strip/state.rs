@@ -1,19 +1,20 @@
 //! File: strip/state.rs
-//! Purpose: The open strip's state with no app handle, so its rules are tested without the OS: the ready/open handshake that sends the open event exactly once whichever side comes first, the session check every command makes, the window place the page may ask for, and the result Paste may deliver (that of the run the page accepted).
-//! Contents: Session — one open strip; State — the window's number, the page's readiness, the session and the window to return to, with `owns`, `retire`, the handshake, the session check, cancel's new run session and the first placement; Session::publish — keep a run's result only while the run is current; hands_back — whether a close gives the app the foreground; Row — a row as the open event carries it; rows — the rows to send, results only for a text under `EXACT_LIMIT`.
+//! Purpose: The open strip's state with no app handle, so its rules are tested without the OS: the ready/open handshake that sends the open event exactly once whichever side comes first, the session check every command makes, the window round each card the page measures, and the result Paste may deliver (that of the run the page accepted).
+//! Contents: Session — one open strip; State — the window's number, the page's readiness, the session and the window to return to, with `owns`, `retire`, `live`, Paste's retirement (`paste`), the handshake, the session check, cancel's new run session and the first placement; Session::publish — keep a run's result only while the run is current; hands_back — whether a close gives the app the foreground; Row — a row as the open event carries it; rows — the rows to send, results only for a text under `EXACT_LIMIT`.
 
 use std::time::Instant;
 
 use serde::Serialize;
 
-use super::bounds::{self, Dip};
+use super::bounds::{self, Card, Frame};
 use crate::palette::{Group, Item};
+use crate::placement::{self, to_px, Anchor, Placed};
 use crate::platform::{Rect, Target};
 
 /// The longest text, in chars, whose exact results travel with the open event; a longer one's results are asked for row by row (`strip_run`), so a huge selection does not make the first event megabytes long.
 pub const EXACT_LIMIT: usize = 20_000;
 
-/// One open strip: the copied text and its rows, where the result goes, and where the selection is.
+/// One open strip: the copied text and its rows, where the result goes, and the selection's place at open and the card's place.
 pub struct Session {
     /// The number the page carries on every command; never reused.
     pub id: u64,
@@ -22,11 +23,14 @@ pub struct Session {
     pub items: Vec<Item>,
     pub chips: Vec<usize>,
     pub text: String,
+    /// The text exactly as copied at the press, before cleaning: the Paste re-read must find it again.
+    pub raw: String,
     pub program: String,
     pub target: Target,
-    pub work: Rect,
-    pub scale: f32,
-    pub anchor: Rect,
+    /// The selection's place at open (`anchor::Pending::take`), with its monitor; no lines when nothing was found (the card is centred).
+    pub anchor: Anchor,
+    /// The card's place, fixed by the first placement (`bounds::plan`).
+    pub frame: Option<Placed>,
     /// Text-model results as (row id, run number, text), so Paste delivers what Rust computed for the run the page accepted, never text the page sent.
     pub results: Vec<(String, u64, String)>,
     /// When the shortcut was pressed, for the timing log.
@@ -90,6 +94,19 @@ impl State {
         owned
     }
 
+    /// Whether a window is built and not yet retired by Paste; a close from a pasted strip's page must not destroy it before its delivery ends. Return: the answer.
+    pub fn live(&self) -> bool {
+        self.window != 0
+    }
+
+    /// Paste of run `seq` of row `id` in session `session`: takes the session and retires the window's number in one step under the caller's lock, so every later command, blur and watchdog of that strip finds nothing while a strip built afterwards keeps its own. An empty or missing result changes nothing, so the strip stays. Input: the session number, the row id and the run number. Return: the session, the result and the retired window's number; Err with the sentence for the page.
+    pub fn paste(&mut self, session: u64, id: &str, seq: u64) -> Result<(Session, String, u64), &'static str> {
+        let found = self.session(session).and_then(|x| x.result_of(id, seq));
+        let text = found.filter(|t| !t.trim().is_empty()).ok_or("There is no result to paste.")?;
+        let taken = self.session.take().ok_or("This strip is closed.")?;
+        Ok((taken, text, std::mem::take(&mut self.window)))
+    }
+
     /// Claims the open event when both the page and a session are there and it is not sent yet. Return: whether the caller must send it now.
     fn claim(&mut self) -> bool {
         let due = self.ready && !self.sent && self.session.is_some();
@@ -127,12 +144,21 @@ impl State {
         self.session(id).map(|s| s.epoch = epoch).is_some()
     }
 
-    /// The page of session `id` asks for the window `rect`: the physical bounds, whether this is the first placement (which shows the window) and when the shortcut was pressed. A bad rectangle changes nothing, so a corrected request still shows the window. Input: the number and the rectangle. Return: None for another session or a bad rectangle.
-    pub fn place(&mut self, id: u64, rect: Dip) -> Option<(Rect, bool, Instant)> {
+    /// The page of session `id` measured a card of `card` size: the window round it at the card's place (planned at the first placement, `bounds::plan`, and moved left only for a wider card), what the page learns, whether this is the first placement (which shows the window) and when the shortcut was pressed. A bad size changes nothing, so a corrected request still shows the window. Input: the number and the card. Return: None for another session, a size that is not a finite length of at least 1 dip, or an empty work area.
+    pub fn place(&mut self, id: u64, card: Card) -> Option<(Rect, Frame, bool, Instant)> {
         let s = self.session(id)?;
-        let physical = bounds::to_physical(rect, s.work, s.scale)?;
+        let (work, scale) = (s.anchor.work, s.anchor.scale);
+        let size = (to_px(card.w, f64::from(scale))?, to_px(card.h, f64::from(scale))?);
+        let planned = match s.frame {
+            Some(at) => at,
+            None => bounds::plan(&s.anchor.lines, work, scale, size)?,
+        };
+        let at = bounds::widen(&planned, size.0, work, scale)?;
+        s.frame = Some(at);
+        let win = bounds::window(&at, size, scale);
         let first = !std::mem::replace(&mut s.shown, true);
-        Some((physical, first, s.pressed))
+        crate::log::note(&placement::line("strip", first, &s.anchor, size, &at));
+        Some((win, bounds::frame(&at, win, scale), first, s.pressed))
     }
 }
 

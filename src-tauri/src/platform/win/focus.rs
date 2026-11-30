@@ -1,6 +1,6 @@
 //! File: focus.rs
 //! Purpose: Which window has the keyboard, and bringing one back to the front before text is sent to it.
-//! Contents: target_now / foreground / capture_target — the window, process, thread and focused element keys would go to; window_owner — the process and thread that own a window now; foreground_window — identifies the window that has focus; raise_window — ask once for a window to be the foreground, without waiting on it; focus_window — bring a window to the front and wait until its control holds the keyboard (logged in `cue.log`).
+//! Contents: press_target — the window-level token of a shortcut press, cheap enough for the effects thread; target_now / foreground / capture_target — the window, process, thread and focused element keys would go to; window_owner / described — the process and thread that own a window now (and its class); foreground_window — identifies the window that has focus; raise_window — ask once for a window to be the foreground, without waiting on it; raise_and_confirm / woke — ask once and wait, woken by the foreground-change event, until it took or a short limit passed; focus_window — bring a window to the front and wait until its control holds the keyboard (logged in `cue.log`).
 
 use std::mem::size_of;
 use std::time::{Duration, Instant};
@@ -8,9 +8,11 @@ use std::time::{Duration, Instant};
 use crate::platform::Target;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, IsIconic, SetForegroundWindow, SetWindowPos,
-    ShowWindowAsync, GUITHREADINFO, HWND_TOP, SWP_ASYNCWINDOWPOS, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE,
+    GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, IsIconic, MsgWaitForMultipleObjects, PeekMessageW,
+    SetForegroundWindow, SetWindowPos, ShowWindowAsync, EVENT_SYSTEM_FOREGROUND, GUITHREADINFO, HWND_TOP, MSG, PM_NOREMOVE, PM_REMOVE,
+    QS_ALLINPUT, SWP_ASYNCWINDOWPOS, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE, WINEVENT_OUTOFCONTEXT, WM_USER,
 };
 
 /// How long a window gets to become the foreground (a busy machine activates slowly) and then to have a focused control, before text is sent to it.
@@ -53,6 +55,33 @@ fn force_foreground(window: HWND) {
 pub fn raise_window(window: isize) {
     force_foreground(HWND(window as _));
 }
+
+/// Asks once for `window` to become the foreground and confirms it took: Windows may apply the switch a moment after the request returns, so the thread waits, woken by the system's foreground-change event (`EVENT_SYSTEM_FOREGROUND`, delivered through this thread's message queue; no polling, and the request is never repeated), until `window` is in front or `limit` passed. The hook is set before the request, so the event cannot come before it listens; a hook that cannot be set leaves one check. Run it on a worker thread, never on the window event loop: it pumps this thread's messages. Input: the window handle and the limit. Return: whether `window` is in front.
+/// Safety: the hook and the message calls belong to this thread, and the hook is removed before it returns.
+pub fn raise_and_confirm(window: isize, limit: Duration) -> bool {
+    let start = Instant::now();
+    let mut message = MSG::default();
+    unsafe {
+        let _ = PeekMessageW(&mut message, None, WM_USER, WM_USER, PM_NOREMOVE);
+        let hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(woke), 0, 0, WINEVENT_OUTOFCONTEXT);
+        force_foreground(HWND(window as _));
+        while !hook.is_invalid() && foreground_window() != window {
+            let left = limit.saturating_sub(start.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            MsgWaitForMultipleObjects(None, false, u32::try_from(left.as_millis()).unwrap_or(u32::MAX), QS_ALLINPUT);
+            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {}
+        }
+        if !hook.is_invalid() {
+            let _ = UnhookWinEvent(hook);
+        }
+    }
+    foreground_window() == window
+}
+
+/// The foreground-change callback of `raise_and_confirm`: its only job is to wake the wait, which then reads the foreground itself.
+unsafe extern "system" fn woke(_hook: HWINEVENTHOOK, _event: u32, _hwnd: HWND, _object: i32, _child: i32, _thread: u32, _time: u32) {}
 
 /// Brings `window` to the front, gives it the keyboard focus and waits until Windows has done it (used to return to the app text was taken from, and to put the preview in front). The first request can be swallowed while the other window is still closing, so it is repeated every 300 ms. True when the window is in front.
 /// shortcut: polls the foreground every 10 ms for at most `FOCUS_WAIT` (1.5 s), only while a paste returns focus; upgrade to an `EVENT_SYSTEM_FOREGROUND` hook if that wait ever shows in a bench.
@@ -106,9 +135,14 @@ pub fn foreground() -> Target {
     if window.is_invalid() {
         return Target::default();
     }
+    described(window.0 as isize)
+}
+
+/// `window_owner` with the window's class (empty, and process and thread 0, when it no longer exists). Input: the window handle. Return: the window. Safety: plain window queries; the class buffer is a local array; a stale handle only returns 0.
+pub fn described(window: isize) -> Target {
     let mut buffer = [0u16; 128];
-    let len = unsafe { GetClassNameW(window, &mut buffer) }.max(0) as usize;
-    Target { class: String::from_utf16_lossy(&buffer[..len]), ..window_owner(window.0 as isize) }
+    let len = unsafe { GetClassNameW(HWND(window as _), &mut buffer) }.max(0) as usize;
+    Target { class: String::from_utf16_lossy(&buffer[..len]), ..window_owner(window) }
 }
 
 /// The window with the process and thread that own it now, so a kept handle can be checked before use (Windows reuses the handles of closed windows). Input: the window handle. Return: the window, and process and thread 0 when it no longer exists. Safety: a plain handle query; a stale handle only returns 0.
@@ -118,7 +152,16 @@ pub fn window_owner(window: isize) -> Target {
     Target { window, pid, thread, ..Target::default() }
 }
 
-/// The token for the place the text is for, taken at the start of a flow, before any wait: window, class, process, thread and the focused element's runtime id when UI Automation gives one, whether that element was already a menu-bar item, and the moment (`menu::leave_for` needs both).
+/// The window-level token of a shortcut press, taken on the input effects thread at the press with cheap window queries only (never UI Automation, so it cannot stall the next shortcut): the foreground window, its class, process and thread, the program and the window that has the keyboard in that thread, and the moment. Later changes of the foreground do not change it. Return: the token (window 0 when nothing is in front).
+pub fn press_target() -> Target {
+    let front = foreground();
+    let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    let focus =
+        if front.thread != 0 && unsafe { GetGUIThreadInfo(front.thread, &mut info) }.is_ok() { info.hwndFocus.0 as isize } else { 0 };
+    Target { exe: super::app_name::app_of_window(front.window), focus, pressed: Some(Instant::now()), ..front }
+}
+
+/// The token for the place the text is for, taken at the start of a flow, before any wait: window, class, process, thread and the focused element's runtime id when UI Automation gives one, whether that element was already a menu-bar item, and the moment (`menu::leave_held` needs both).
 pub fn capture_target() -> Target {
     let now = target_now(true);
     Target { menu_open: super::menu::is_bar_item(&now.key), pressed: Some(Instant::now()), ..now }

@@ -1,15 +1,16 @@
 //! File: input/catalog.rs
 //! Purpose: The one place every Cue shortcut is defined. A new shortcut is one `Spec` row here and one row on the Shortcuts page, which draws from the catalog snapshot.
-//! Contents: Run — what a shortcut does (Press on key down, or Hold on both edges); Spec — id, label, default and action; Catalog — the specs plus the observers of global Escape and typing; SPECS / CATALOG — Cue's six shortcuts.
+//! Contents: Run — what a shortcut does (Press on key down, with its `Press`, or Hold on both edges); Spec — id, label, default and action; Catalog — the specs plus the observers of global Escape and typing; SPECS / CATALOG — Cue's six shortcuts.
 
 use tauri::AppHandle;
 
 use super::key::{Key, Mods};
+use super::press::Press;
 
 /// How a shortcut's feature is driven.
 #[derive(Clone, Copy)]
 pub enum Run {
-    Press(fn(&AppHandle)),
+    Press(fn(&AppHandle, Press)),
     Hold(fn(&AppHandle, bool)),
 }
 
@@ -22,8 +23,8 @@ pub struct Spec {
 }
 
 impl Spec {
-    /// A shortcut whose feature runs once on key down.
-    pub const fn press(id: &'static str, label: &'static str, default: (Mods, Key), run: fn(&AppHandle)) -> Spec {
+    /// A shortcut whose feature runs once on key down, with its numbered press (a feature that reads the selection waits on its release).
+    pub const fn press(id: &'static str, label: &'static str, default: (Mods, Key), run: fn(&AppHandle, Press)) -> Spec {
         Spec { id, label, default, run: Run::Press(run) }
     }
 

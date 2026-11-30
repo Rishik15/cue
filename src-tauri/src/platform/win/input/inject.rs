@@ -77,11 +77,6 @@ impl Lift {
     pub fn new() -> Result<Lift, String> {
         crate::input::lift().map(|guard| Lift(Some(guard))).map_err(|e| format!("Cue could not release your held keys first: {e}"))
     }
-
-    /// The modifiers this lift released.
-    pub fn lifted(&self) -> Mods {
-        self.0.as_ref().map_or(Mods::NONE, |guard| guard.lifted())
-    }
 }
 
 impl Drop for Lift {

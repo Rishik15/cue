@@ -76,7 +76,6 @@ pub fn validate(key: &str, value: &Value) -> Result<(), String> {
         k if boolean_key(k) => value.is_boolean(),
         "auto_submit" => one_of(value, &["Disabled", "Enter", "Ctrl+Enter"]),
         "dictation_mode" => one_of(value, &["Hold", "Toggle", "Hold or Toggle"]),
-        "insert_method" => one_of(value, &["Auto", "Always Paste"]),
         "output_action" => one_of(value, &["Insert", "Copy", "Insert and Copy"]),
         "overlay_position" => one_of(value, &["Bottom", "Top"]),
         "theme_mode" => one_of(value, &["System", "Light", "Dark"]),

@@ -1,85 +1,156 @@
 //! File: strip/tests.rs
-//! Purpose: Protect the window geometry that crosses the page boundary (dip and physical pixels, refusing a bad or far request, keeping the card on the work area, a negative work-area origin, windows that share a corner sharing it in pixels) and the session state (the open event sent exactly once, another session's command finding nothing, cancel renewing the epoch, the first good placement showing, Paste delivering Rust's text of the run it names, a late run never replacing the accepted one, results left out for a long text, the app window to return to outliving the session, and handing the foreground back only from the strip in front to the same app window, process and thread).
-//! Contents: tests of `bounds::to_dip`, `bounds::to_physical` and `state`.
+//! Purpose: Protect where the strip's window goes, through the path `strip_place` takes (`State::place`: the page's measured card in dip, the window in physical pixels): at the pointer's box near every edge and corner of a monitor with a negative origin at every common scale, flipped left at the right edge, the card never moving while the views change, below the last line of a wrapped selection (above its first without room) and never over a line, centred without an anchor, a bad size refused; and the session state (the open event sent exactly once, another session's command finding nothing, cancel renewing the epoch, the first good placement showing, Paste delivering Rust's text of the run it names, a late run never replacing the accepted one, results left out for a long text, the app window to return to outliving the session, and handing the foreground back only from the strip in front to the same app window, process and thread).
+//! Contents: tests of `State::place` (with `bounds`) and the rest of `state`.
 
 use std::time::Instant;
 
-use super::bounds::{to_dip, to_physical, Dip, MAX_OFFSET, MAX_SIDE};
+use super::bounds::{Card, Frame, MARGIN};
 use super::state::{hands_back, rows as open_rows, Session, State, EXACT_LIMIT};
 use crate::palette::{Group, Item};
-use crate::platform::{Rect, Target};
+use crate::placement::Anchor;
+use crate::platform::{Geometry, Rect, Source, Target};
+use crate::window_guard::Focus;
 
 /// A work area at (100, 50), 1000 by 800 physical pixels.
 const WORK: Rect = Rect { left: 100, top: 50, right: 1100, bottom: 850 };
 
-/// The four sides of a rectangle, to compare.
-fn sides(r: Rect) -> (i32, i32, i32, i32) {
-    (r.left, r.top, r.right, r.bottom)
+/// A rectangle from its four sides.
+const fn r(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
+    Rect { left, top, right, bottom }
 }
 
-/// A selection is handed over in dip relative to the work area, and a window asked for in dip comes back in physical pixels at the same place.
-#[test]
-fn geometry_round_trips_through_dip() {
-    let selection = Rect { left: 400, top: 350, right: 700, bottom: 380 };
-    assert_eq!(to_dip(selection, WORK, 1.5), Dip { x: 200.0, y: 200.0, w: 200.0, h: 20.0 });
-    let window = to_physical(Dip { x: 200.0, y: 200.0, w: 200.0, h: 20.0 }, WORK, 1.5).unwrap();
-    assert_eq!(sides(window), sides(selection));
+/// The card sizes in dip one open asks for as the views go strip, list, result, list, strip: each new card after the larger of it and the one before (the window while the card eases).
+const VIEWS: [(f64, f64); 9] = [
+    (300.0, 36.0),
+    (380.0, 360.0),
+    (380.0, 360.0),
+    (380.0, 360.0),
+    (380.0, 200.0),
+    (380.0, 360.0),
+    (380.0, 360.0),
+    (380.0, 360.0),
+    (300.0, 36.0),
+];
+
+/// The card inside a placed window, as the page draws it: `MARGIN` from the window's left, and from its top below the text or its bottom above it. Input: the window, what the page learned and the card's size in physical pixels. Return: the card.
+fn card_in(win: Rect, frame: &Frame, (w, h): (i32, i32), m: i32) -> Rect {
+    let top = if frame.side == "above" { win.bottom - m - h } else { win.top + m };
+    r(win.left + m, top, win.left + m + w, top + h)
 }
 
-/// A request that is not finite, empty, negative or larger than `MAX_SIDE` is refused.
-#[test]
-fn a_bad_request_is_refused() {
-    for bad in [f64::NAN, f64::INFINITY, 0.0, -4.0, MAX_SIDE + 1.0] {
-        assert!(to_physical(Dip { x: 0.0, y: 0.0, w: bad, h: 40.0 }, WORK, 1.0).is_none(), "{bad}");
-        assert!(to_physical(Dip { x: 0.0, y: 0.0, w: 40.0, h: bad }, WORK, 1.0).is_none(), "{bad}");
-    }
-    assert!(to_physical(Dip { x: f64::NAN, y: 0.0, w: 40.0, h: 40.0 }, WORK, 1.0).is_none());
+/// One open on a 1920 by 1080 dip monitor left of and above the primary at `scale`, the pointer `(x, y)` dip from its corner (None: unknown), replaying `VIEWS` through `State::place`. Input: the pointer and the scale. Return: the work area, the pointer's box and each request's window, what the page learned and the card (cut to the room the page is told, as its CSS does) in physical pixels.
+fn replay(at: Option<(f64, f64)>, scale: f32) -> (Rect, Option<Rect>, Vec<(Rect, Frame, Rect)>) {
+    let px = |v: f64| (v * f64::from(scale)).round() as i32;
+    let work = r(-px(1920.0), -px(100.0), 0, px(980.0));
+    let found = at.map(|(x, y)| {
+        let (cx, cy) = (px(x - 1920.0), px(y - 100.0));
+        let lines = vec![r(cx - px(12.0), cy - px(10.0), cx + px(12.0), cy + px(10.0))];
+        Geometry { source: Source::Pointer, lines, work, scale }
+    });
+    let anchor = crate::placement::anchor(found, 0, Some((work, scale))).expect("a monitor");
+    let pointer = anchor.lines.first().copied();
+    let placed = views(anchor, scale);
+    (work, pointer, placed)
 }
 
-/// A window asked for far off the work area is moved back until its middle is on it, keeping its size; one inside it is left alone.
-#[test]
-fn the_window_stays_on_the_work_area() {
-    let far = to_physical(Dip { x: 5000.0, y: -5000.0, w: 400.0, h: 200.0 }, WORK, 1.0).unwrap();
-    assert_eq!(sides(far), (1100 - 200, 50 - 100, 1100 + 200, 50 + 100));
-    let inside = to_physical(Dip { x: 10.0, y: 20.0, w: 400.0, h: 200.0 }, WORK, 1.0).unwrap();
-    assert_eq!(sides(inside), (110, 70, 510, 270));
+/// `VIEWS` replayed through `State::place` for one open on `anchor`. Input: the anchor and the scale. Return: each request's window, what the page learned and the card (cut to the room the page is told, as its CSS does) in physical pixels.
+fn views(anchor: Anchor, scale: f32) -> Vec<(Rect, Frame, Rect)> {
+    let px = |v: f64| (v * f64::from(scale)).round() as i32;
+    let mut s = State::CLOSED;
+    s.store(Session { anchor, ..session(1, &[], "a") });
+    VIEWS
+        .iter()
+        .map(|&(w, h)| {
+            let (win, frame, _, _) = s.place(1, Card { w, h }).expect("placed");
+            let card = card_in(win, &frame, (px(w), px(h.min(frame.tall))), px(MARGIN));
+            (win, frame, card)
+        })
+        .collect()
 }
 
-/// A corner far past any screen is refused instead of overflowing the physical sums.
+/// At the pointer in the middle, near and at each edge and in each corner of a monitor with a negative origin, at every common scale, through the whole view sequence: the window keeps its corner and the card its edge next to the pointer (it never moves), the card stays inside the work area's 8 dip margin and off the pointer's box, it is below the pointer unless the pointer is at the bottom edge (then above), and its left edge is the pointer box's start, or, with no room on the right, the planned 380 dip card ends at the box (flipped, as the Search window).
 #[test]
-fn a_far_corner_is_refused() {
-    for far in [1e12, -1e12, MAX_OFFSET + 1.0] {
-        assert!(to_physical(Dip { x: far, y: 0.0, w: 40.0, h: 40.0 }, WORK, 2.0).is_none(), "{far}");
-        assert!(to_physical(Dip { x: 0.0, y: far, w: 40.0, h: 40.0 }, WORK, 2.0).is_none(), "{far}");
-    }
-    assert!(to_physical(Dip { x: MAX_OFFSET, y: -MAX_OFFSET, w: MAX_SIDE, h: MAX_SIDE }, WORK, 4.0).is_some());
-}
-
-/// A work area left of and above the primary monitor (negative origin) hands the selection over relative to itself.
-#[test]
-fn a_negative_work_area_is_measured_from_its_corner() {
-    let work = Rect { left: -1920, top: -200, right: 0, bottom: 880 };
-    let at = Rect { left: -1720, top: 100, right: -1520, bottom: 130 };
-    assert_eq!(to_dip(at, work, 2.0), Dip { x: 100.0, y: 150.0, w: 100.0, h: 15.0 });
-    let back = to_physical(Dip { x: 100.0, y: 150.0, w: 100.0, h: 15.0 }, work, 2.0).unwrap();
-    assert_eq!(sides(back), sides(at));
-}
-
-/// The page replays strip, list, result, list, strip as windows that share one corner in dip and differ only in size (the larger card while easing, then the trim); at every common scale, on a monitor with a negative origin and from a selection whose dip corner is fractional (a physical pixel over the scale, as `to_dip` sends it, less the 4 dip margin), every window keeps the same physical corner and its own rounded size, so the card inside it never moves by a rounding pixel.
-#[test]
-fn windows_sharing_a_corner_share_it_in_pixels() {
-    let work = Rect { left: -2400, top: -300, right: 0, bottom: 1000 };
-    let sizes = [(438.0, 44.0), (438.0, 368.0), (388.0, 368.0), (388.0, 188.0), (388.0, 368.0), (438.0, 368.0), (438.0, 44.0)];
+fn the_strip_opens_at_the_pointer_near_every_edge_and_corner() {
     for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
-        let s = f64::from(scale);
-        let (x, y) = (1723.0 / s - 4.0, 517.0 / s - 4.0);
-        let first = to_physical(Dip { x, y, w: sizes[0].0, h: sizes[0].1 }, work, scale).unwrap();
-        for (w, h) in sizes {
-            let r = to_physical(Dip { x, y, w, h }, work, scale).unwrap();
-            assert_eq!((r.left, r.top), (first.left, first.top), "scale {scale} size {w}x{h}");
-            assert_eq!((r.right - r.left, r.bottom - r.top), ((w * s).round() as i32, (h * s).round() as i32), "scale {scale}");
+        let px = |v: f64| (v * f64::from(scale)).round() as i32;
+        for (x, y) in [5.0, 960.0, 1800.0, 1915.0].into_iter().flat_map(|x| [5.0, 540.0, 1075.0].map(|y| (x, y))) {
+            let (work, pointer, placed) = replay(Some((x, y)), scale);
+            let at = pointer.expect("the box");
+            let area = r(work.left + px(8.0), work.top + px(8.0), work.right - px(8.0), work.bottom - px(8.0));
+            let (first, frame, card) = placed[0];
+            let case = format!("{x},{y} at {scale}");
+            assert_eq!(frame.side, if y > 1000.0 { "above" } else { "below" }, "{case}");
+            let start = if x > 1500.0 { at.right.min(area.right) - px(380.0) } else { at.left.max(area.left) };
+            assert_eq!(card.left, start, "{case}");
+            for (win, f, c) in &placed {
+                assert_eq!((win.left, win.top, f.side), (first.left, first.top, frame.side), "{case}");
+                assert_eq!(
+                    if f.side == "above" { c.bottom } else { c.top },
+                    if f.side == "above" { card.bottom } else { card.top },
+                    "{case}"
+                );
+                let inside = c.left >= area.left && c.top >= area.top && c.right <= area.right && c.bottom <= area.bottom;
+                let over = c.left < at.right && at.left < c.right && c.top < at.bottom && at.top < c.bottom;
+                assert!(inside && !over, "{case} {c:?} {at:?}");
+            }
         }
     }
+}
+
+/// A wrapped selection of two lines puts the strip below its last line from that line's start, and above its first line when the last is near the bottom; through every view the card never covers a selected line and never moves.
+#[test]
+fn a_wrapped_selection_puts_the_strip_below_its_last_line_and_never_over_it() {
+    for scale in [1.0_f32, 1.5, 2.0] {
+        let px = |v: f64| (v * f64::from(scale)).round() as i32;
+        let work = r(0, 0, px(1920.0), px(1040.0));
+        for (top, side) in [(300.0, "below"), (900.0, "above")] {
+            let lines = vec![r(px(600.0), px(top), px(1400.0), px(top + 24.0)), r(px(200.0), px(top + 24.0), px(700.0), px(top + 48.0))];
+            let anchor = Anchor { lines: lines.clone(), work, scale, source: "uia", ms: 0 };
+            let placed = views(anchor, scale);
+            let (_, frame, card) = placed[0];
+            let case = format!("{top} at {scale}");
+            assert_eq!(frame.side, side, "{case}");
+            assert_eq!(card.left, if side == "below" { px(200.0) } else { px(600.0) }, "{case}");
+            for (_, _, c) in &placed {
+                assert_eq!(
+                    (c.left, if side == "below" { c.top } else { c.bottom }),
+                    (card.left, if side == "below" { card.top } else { card.bottom }),
+                    "{case}"
+                );
+                assert!(
+                    lines.iter().all(|l| !(c.left < l.right && l.left < c.right && c.top < l.bottom && l.top < c.bottom)),
+                    "{case} {c:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Without an anchor the strip, as first measured, is in the middle of the work area at every scale, and later views grow down from it without moving it.
+#[test]
+fn without_an_anchor_the_strip_is_centred() {
+    for scale in [1.0_f32, 1.5, 2.0] {
+        let (work, _, placed) = replay(None, scale);
+        let (_, frame, card) = placed[0];
+        let middle = |a: i32, b: i32| (i64::from(a) + i64::from(b)) / 2;
+        assert!((middle(card.left, card.right) - middle(work.left, work.right)).abs() <= 1, "{scale} {card:?}");
+        assert!((middle(card.top, card.bottom) - middle(work.top, work.bottom)).abs() <= 1, "{scale} {card:?}");
+        assert_eq!(frame.side, "below");
+        assert!(placed.iter().all(|(_, _, c)| (c.left, c.top) == (card.left, card.top)), "{scale}");
+    }
+}
+
+/// A card wider than planned moves the card left just enough to stay on the work area, and never back to the right.
+#[test]
+fn a_wider_card_moves_left_only_as_far_as_it_must() {
+    let work = r(0, 0, 1920, 1080);
+    let mut s = State::CLOSED;
+    let anchor = Anchor { lines: vec![r(1400, 300, 1424, 320)], work, scale: 1.0, source: "pointer", ms: 0 };
+    s.store(Session { anchor, ..session(2, &[], "a") });
+    let left = |s: &mut State, w: f64| s.place(2, Card { w, h: 36.0 }).expect("placed").0.left + 16;
+    assert_eq!(left(&mut s, 300.0), 1400);
+    assert_eq!(left(&mut s, 600.0), 1912 - 600);
+    assert_eq!(left(&mut s, 300.0), 1912 - 600);
 }
 
 /// A session numbered `id` over rows with these (id, exact result) pairs.
@@ -102,11 +173,11 @@ fn session(id: u64, rows: &[(&str, Option<&str>)], text: &str) -> Session {
         items,
         chips: Vec::new(),
         text: text.to_string(),
+        raw: text.to_string(),
         program: String::new(),
         target: Target::default(),
-        work: WORK,
-        scale: 1.0,
-        anchor: WORK,
+        anchor: Anchor { lines: Vec::new(), work: WORK, scale: 1.0, source: "none", ms: 0 },
+        frame: None,
         results: Vec::new(),
         pressed: Instant::now(),
         shown: false,
@@ -174,7 +245,7 @@ fn another_sessions_command_finds_nothing() {
     s.store(session(7, &[("action:a", Some("A"))], "a"));
     assert!(s.session(8).is_none());
     assert!(!s.renew(8, 99));
-    assert!(s.place(8, Dip { x: 0.0, y: 0.0, w: 40.0, h: 40.0 }).is_none());
+    assert!(s.place(8, Card { w: 40.0, h: 40.0 }).is_none());
     assert_eq!(s.session(7).map(|x| x.epoch), Some(7));
     assert_eq!(s.session(7).and_then(|x| x.result_of("action:a", 0)), Some("A".into()));
     assert!(s.session(7).is_some_and(|x| !x.has_row("action:other")));
@@ -189,14 +260,17 @@ fn cancel_renews_the_epoch() {
     assert_eq!(s.session(3).map(|x| x.epoch), Some(40));
 }
 
-/// Only the first good placement shows the window; a bad rectangle before it does not use it up.
+/// Only the first good placement shows the window; a card size that is not a finite length of at least 1 dip is refused and does not use it up.
 #[test]
 fn only_the_first_good_placement_shows() {
     let mut s = State::CLOSED;
     s.store(session(5, &[], "a"));
-    assert!(s.place(5, Dip { x: 0.0, y: 0.0, w: f64::NAN, h: 40.0 }).is_none());
-    assert!(s.place(5, Dip { x: 0.0, y: 0.0, w: 40.0, h: 40.0 }).is_some_and(|(_, first, _)| first));
-    assert!(s.place(5, Dip { x: 0.0, y: 0.0, w: 40.0, h: 40.0 }).is_some_and(|(_, first, _)| !first));
+    for bad in [f64::NAN, f64::INFINITY, 0.0, -4.0] {
+        assert!(s.place(5, Card { w: bad, h: 40.0 }).is_none(), "{bad}");
+        assert!(s.place(5, Card { w: 40.0, h: bad }).is_none(), "{bad}");
+    }
+    assert!(s.place(5, Card { w: 40.0, h: 40.0 }).is_some_and(|(_, _, first, _)| first));
+    assert!(s.place(5, Card { w: 40.0, h: 40.0 }).is_some_and(|(_, _, first, _)| !first));
 }
 
 /// A model result is kept per row and run, Paste finds only the run it names, and an exact result wins over it.
@@ -263,4 +337,50 @@ fn a_late_retire_keeps_the_replacements_session() {
     s.session = Some(session(2, &[], ""));
     assert!(!s.retire(1));
     assert!(s.session.is_some());
+}
+
+/// Paste takes the session and retires its window's number once: an empty result changes nothing, and after the Paste a second Paste, a run, a placement, a cancel and the old window's watchdog all find nothing.
+#[test]
+fn paste_retires_the_session_once() {
+    let mut s = State::CLOSED;
+    s.window = 3;
+    s.store(Session { target: app(0x2a), ..session(1, &[("action:a", Some("A")), ("action:blank", Some("  "))], "a") });
+    assert_eq!(s.paste(1, "action:blank", 0).err(), Some("There is no result to paste."));
+    assert!(s.session(1).is_some(), "an empty result keeps the strip");
+    let (taken, text, owner) = s.paste(1, "action:a", 0).expect("pasted");
+    assert_eq!((taken.id, text.as_str(), owner), (1, "A", 3));
+    assert_eq!(taken.target, app(0x2a), "the press-time target travels with the Paste");
+    assert!(s.paste(1, "action:a", 0).is_err(), "a second Paste finds nothing");
+    assert!(s.session(1).is_none());
+    assert!(s.place(1, Card { w: 40.0, h: 40.0 }).is_none());
+    assert!(!s.renew(1, 9));
+    assert!(!s.owns(3) && !s.retire(3), "the old window's watchdog owns nothing");
+    assert!(!s.live(), "a close from the pasted strip's page is ignored");
+}
+
+/// The pasted strip loses the keyboard when its app takes the foreground back: that blur names the retired number, so it closes nothing.
+#[test]
+fn a_late_blur_of_the_pasted_strip_closes_nothing() {
+    let focus = Focus::new();
+    let mut s = State::CLOSED;
+    s.window = 3;
+    s.store(session(1, &[("action:a", Some("A"))], "a"));
+    focus.gained(s.window);
+    assert!(s.paste(1, "action:a", 0).is_ok());
+    assert!(!focus.lost(s.window, false));
+}
+
+/// A strip built while the pasted one is still delivering keeps its own session and window: the old session's commands and the old window's watchdog change nothing.
+#[test]
+fn a_strip_opened_during_delivery_keeps_its_own_state() {
+    let mut s = State::CLOSED;
+    s.window = 3;
+    s.store(session(1, &[("action:a", Some("A"))], "a"));
+    assert!(s.paste(1, "action:a", 0).is_ok());
+    s.window = 4;
+    s.store(session(2, &[("action:a", Some("B"))], "b"));
+    assert!(s.paste(1, "action:a", 0).is_err());
+    assert!(!s.retire(3));
+    assert!(s.live() && s.owns(4));
+    assert_eq!(s.session(2).and_then(|x| x.result_of("action:a", 0)), Some("B".into()));
 }
