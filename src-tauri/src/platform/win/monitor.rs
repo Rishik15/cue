@@ -1,10 +1,10 @@
 //! File: monitor.rs
 //! Purpose: The one place that answers "which screen is this on": the work area (the screen minus the taskbar, physical pixels) and the DPI scale of the monitor under a point, a window or the pointer. The pill, the popup menu and every window at the pointer place themselves from it.
-//! Contents: Display — a monitor's work area and scale; at_point / under_cursor / of_window — find one; work_area_of — the same as a (Rect, scale) pair for one.
+//! Contents: Display — a monitor's work area and scale; at_point / on_monitor / under_cursor / of_window — find one (on_monitor: only a monitor that holds the point); work_area_of — the same as a (Rect, scale) pair for one.
 
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
@@ -36,6 +36,12 @@ fn describe(monitor: HMONITOR) -> Option<Display> {
 /// The monitor nearest the screen point `(x, y)`. Safety: A plain query; the nearest monitor is always found.
 pub fn at_point(x: i32, y: i32) -> Option<Display> {
     describe(unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) })
+}
+
+/// The monitor that holds the screen point `(x, y)`, None when no monitor does (a rectangle an app reported off every screen). Safety: a plain query; a null monitor is never described.
+pub fn on_monitor(x: i32, y: i32) -> Option<Display> {
+    let monitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL) };
+    (!monitor.is_invalid()).then(|| describe(monitor)).flatten()
 }
 
 /// The monitor under the pointer, where a pill or a menu appears. Safety: `at` is a correctly sized out-parameter.

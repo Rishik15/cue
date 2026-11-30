@@ -1,11 +1,11 @@
 //! File: context.rs
-//! Purpose: Ask the focused text field about itself through Windows UI Automation: its identity, the few characters before the cursor (so a dictation can be fitted to them), and whether it is a password field.
+//! Purpose: Ask the focused text field about itself through Windows UI Automation: its identity, where its selection is on the screen, the few characters before the cursor (so a dictation can be fitted to them), and whether it is a password field.
 //! Every question uses one `Session` (COM, one automation object with a short timeout, the focused element), so a flow pays for UI Automation once and a hung target cannot hold it for seconds. Only the text pattern of the focused element is asked for; the element tree is never walked.
-//! Contents: focused_field / field_of — the focused element's runtime id and rebuild-proof key (own segment plus its ancestors'); Session — COM plus the automation object (released in that order), opened once per question; focused_is_password; text_before_cursor — up to `LOOKBACK` characters before the caret or the start of the selection.
+//! Contents: focused_field / field_of — the focused element's runtime id and rebuild-proof key (own segment plus its ancestors'); Session — COM plus the automation object (released in that order), opened once per question with a short timeout (`open`, or `within` a budget); selected_lines / rects_of — one screen rectangle per visible line of the selection (no text read); focused_is_password; text_before_cursor — up to `LOOKBACK` characters before the caret or the start of the selection.
 //! All of them return None / false when the app does not expose its text (many do not), the field is a password field, or anything fails. Call from a worker thread: they talk to another process.
 
 use windows::core::Interface;
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER, SAFEARRAY};
 use windows::Win32::System::Ole::{SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetLBound, SafeArrayGetUBound, SafeArrayUnaccessData};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomation2, IUIAutomationElement, IUIAutomationTextPattern, IUIAutomationTextRange,
@@ -13,6 +13,7 @@ use windows::Win32::UI::Accessibility::{
 };
 
 use super::com::Com;
+use crate::platform::Rect;
 
 /// How many characters before the caret `text_before_cursor` reads.
 const LOOKBACK: i32 = 3;
@@ -28,16 +29,21 @@ pub struct Session {
 impl Session {
     /// Opens a session on this thread; None when UI Automation is not available. Safety: creates an automation object on this thread.
     pub fn open() -> Option<Session> {
-        unsafe { Session::new() }
+        Session::within(TIMEOUT_MS)
+    }
+
+    /// Opens a session whose questions to another process each give up after `ms` (at least 1, at most `TIMEOUT_MS`). Input: the budget in ms. Return: the session; None when UI Automation is not available. Safety: creates an automation object on this thread.
+    pub fn within(ms: u32) -> Option<Session> {
+        unsafe { Session::new(ms.clamp(1, TIMEOUT_MS)) }
     }
 
     /// Safety: COM is initialised on this thread by the `Com` guard kept in the session.
-    unsafe fn new() -> Option<Session> {
+    unsafe fn new(timeout_ms: u32) -> Option<Session> {
         let com = Com::init();
         let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
         if let Ok(more) = automation.cast::<IUIAutomation2>() {
-            let _ = more.SetConnectionTimeout(TIMEOUT_MS);
-            let _ = more.SetTransactionTimeout(TIMEOUT_MS);
+            let _ = more.SetConnectionTimeout(timeout_ms);
+            let _ = more.SetTransactionTimeout(timeout_ms);
         }
         Some(Session { automation, _com: com })
     }
@@ -69,7 +75,7 @@ unsafe fn selection_range(element: &IUIAutomationElement) -> Option<IUIAutomatio
 /// Up to `LOOKBACK` characters before the caret or the start of the selection (typing replaces a selection); `Some("")` is the start of the field. Safety: UI Automation calls on objects made here.
 pub fn text_before_cursor() -> Option<String> {
     unsafe {
-        let session = Session::new()?;
+        let session = Session::new(TIMEOUT_MS)?;
         let range = session.first_selection()?.Clone().ok()?;
         range.MoveEndpointByRange(TextPatternRangeEndpoint_End, &range, TextPatternRangeEndpoint_Start).ok()?;
         range.MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -LOOKBACK).ok()?;
@@ -77,10 +83,46 @@ pub fn text_before_cursor() -> Option<String> {
     }
 }
 
+/// One screen rectangle per visible line of the focused field's first selected range (`GetBoundingRectangles`, which leaves out lines scrolled off and gives nothing for a collapsed range), in the order the app gave them; empty for a password field, no text pattern, no selection or any failure. No text is read. Input: the budget in ms for each question. Return: the rectangles, unchecked (see `geometry::usable`). Safety: UI Automation calls on objects made here; the array is destroyed after it is read.
+pub fn selected_lines(ms: u32) -> Vec<Rect> {
+    unsafe {
+        let Some(session) = Session::within(ms) else { return Vec::new() };
+        let Some(array) = session.first_selection().and_then(|range| range.GetBoundingRectangles().ok()) else { return Vec::new() };
+        let lines = lines_in(array);
+        let _ = SafeArrayDestroy(array);
+        lines
+    }
+}
+
+/// The rectangles of a UI Automation bounding-rectangle array (doubles: left, top, width, height per line). Safety: `array` is a valid SAFEARRAY of doubles, locked here and unlocked before returning.
+unsafe fn lines_in(array: *const SAFEARRAY) -> Vec<Rect> {
+    let (Ok(high), Ok(low)) = (SafeArrayGetUBound(array, 1), SafeArrayGetLBound(array, 1)) else { return Vec::new() };
+    let count = high - low + 1;
+    let mut data = std::ptr::null_mut();
+    if count < 4 || SafeArrayAccessData(array, &mut data).is_err() {
+        return Vec::new();
+    }
+    let lines = rects_of(std::slice::from_raw_parts(data as *const f64, count as usize));
+    let _ = SafeArrayUnaccessData(array);
+    lines
+}
+
+/// The rectangles of a flat list of left, top, width, height groups, rounded to whole pixels; a group that is not finite or has no size, and a trailing partial group, are left out. Input: the values. Return: the rectangles.
+fn rects_of(values: &[f64]) -> Vec<Rect> {
+    let whole = |v: f64| v.round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
+    values
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|[left, top, w, h]| left.is_finite() && top.is_finite() && w.is_finite() && h.is_finite() && *w >= 1.0 && *h >= 1.0)
+        .map(|&[left, top, w, h]| Rect { left: whole(left), top: whole(top), right: whole(left + w), bottom: whole(top + h) })
+        .collect()
+}
+
 /// Whether the focused field is a password field. False when the app does not say, so only a field that declares itself a password is skipped. Safety: UI Automation calls on objects made here.
 pub fn focused_is_password() -> bool {
     unsafe {
-        let session = Session::new();
+        let session = Session::new(TIMEOUT_MS);
         let element = session.as_ref().and_then(|s| s.focused());
         element.and_then(|e| e.CurrentIsPassword().ok()).is_some_and(|p| p.as_bool())
     }
@@ -142,4 +184,19 @@ unsafe fn field_of(session: &Session, element: &IUIAutomationElement) -> Option<
     let _ = SafeArrayDestroy(array);
     let runtime_id = id.filter(|ids| !ids.is_empty())?;
     Some(Field { runtime_id, key: field_key(session, element) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rects_of;
+    use crate::platform::Rect;
+
+    /// Each left, top, width, height group is one rectangle; an empty, a non-finite and a trailing partial group are left out.
+    #[test]
+    fn bounding_rectangles_are_one_rectangle_per_line() {
+        let values = [100.0, 200.0, 300.5, 20.0, 40.0, 220.0, 480.0, 20.0, 0.0, 0.0, 0.0, 0.0, f64::NAN, 1.0, 5.0, 5.0, 1.0, 2.0];
+        let r = |left, top, right, bottom| Rect { left, top, right, bottom };
+        assert_eq!(rects_of(&values), [r(100, 200, 401, 220), r(40, 220, 520, 240)]);
+        assert!(rects_of(&[]).is_empty());
+    }
 }
