@@ -6,7 +6,7 @@ use super::rect::{fitted, height, inner, narrow, sane, shared, solid, width};
 use super::{Kind, Placed, Request, Side, ARROW_OFFSET};
 use crate::platform::Rect;
 
-/// The gap between the anchor and a Card in dip, with the arrow in it: the native card's 8 dip arrow and the 3 dip left between its tip and the pointer's box.
+/// The gap between the anchor and a Card in dip, with the arrow in it: the native card's 8 dip arrow and the 3 dip left between its tip and the line.
 const GAP_CARD: f64 = 11.0;
 /// The gap between the anchor and the Search window or the strip in dip.
 const GAP_SEARCH: f64 = 4.0;
@@ -26,7 +26,7 @@ fn ends(lines: &[Rect]) -> Option<(Rect, Rect)> {
     Some((*first, *last))
 }
 
-/// The ideal top-left of the card on `side`: below the last line, above the first, or beside the first. A Card (`offset` is the arrow's place in px) puts its arrow on the line's middle at that offset from its start edge (left, or right when right to left, for below and above; top beside), so it extends away from the arrow; the Search window (no arrow) has its left edge on the line's start (its right edge on the line's end when right to left) and its top on the line's top. Input: the side, the first and last lines, the card's size, the gap, the arrow's offset (None without an arrow) and the direction. Return: the corner and the arrow's coordinate on the anchor.
+/// The ideal top-left of the card on `side`: below the last of `ends` (the Card and the Search window pass their first line as both ends, so they sit below or above the first line), above the first, or beside the first. A Card (`offset` is the arrow's place in px) puts its arrow on the line's middle at that offset from its start edge (left, or right when right to left, for below and above; top beside), so it extends away from the arrow; the Search window (no arrow) has its left edge on the line's start (its right edge on the line's end when right to left) and its top on the line's top. Input: the side, the first and last lines, the card's size, the gap, the arrow's offset (None without an arrow) and the direction. Return: the corner and the arrow's coordinate on the anchor.
 fn ideal(side: Side, (first, last): (Rect, Rect), size: (i64, i64), gap: i64, offset: Option<i64>, rtl: bool) -> (i64, i64, i64) {
     let line = if side == Side::Below { last } else { first };
     let centre_x = (i64::from(line.left) + i64::from(line.right)) / 2;
@@ -46,9 +46,10 @@ fn ideal(side: Side, (first, last): (Rect, Rect), size: (i64, i64), gap: i64, of
     }
 }
 
-/// Scores one side: moves the ideal corner into `area` and compares. Only a move toward or away from the anchor counts against it; sliding along the anchor (a card near the screen's edge, whose arrow then slides along its edge) is free, as on the native card.
+/// Scores one side: moves the ideal corner into `area` and compares. Covering a selected line loses to anything that does not; only a move toward or away from the anchor counts against it; sliding along the anchor (a card near the screen's edge, whose arrow then slides along its edge) is free, as on the native card. The Card and the Search window are anchored on the first line only; the strip goes below the last.
 fn candidate(order: i64, side: Side, req: &Request, area: &Rect, ends: (Rect, Rect), size: (i64, i64)) -> Candidate {
     let card = req.kind == Kind::Card;
+    let ends = if req.kind == Kind::Strip { ends } else { (ends.0, ends.0) };
     let scale = sane(req.scale);
     let gap = (if card { GAP_CARD } else { GAP_SEARCH } * scale).round() as i64;
     let offset = card.then(|| (ARROW_OFFSET * scale).round() as i64);
@@ -62,7 +63,7 @@ fn candidate(order: i64, side: Side, req: &Request, area: &Rect, ends: (Rect, Re
         _ => left - x,
     };
     let covers = req.lines.iter().any(|l| shared(l, &rect) > 0);
-    Candidate { side, rect, target, score: (pushed == 0 && h == size.1, !covers, shared(&rect, area), -pushed.abs(), -order) }
+    Candidate { side, rect, target, score: (!covers, pushed == 0 && h == size.1, shared(&rect, area), -pushed.abs(), -order) }
 }
 
 /// The top and height of a window on `side` whose ideal top is `y`: a Card or the Search window keeps its height and is moved into the area; the strip keeps its edge next to the anchor and its height is cut to the room there (at least 1 px), so the roomier side wins when its tallest view fits on neither. Input: the window, the side, the ideal top, the height and the usable area. Return: the top and the height.
@@ -82,12 +83,12 @@ fn vertical(kind: Kind, side: Side, y: i64, h: i64, area: &Rect) -> (i64, i64) {
     }
 }
 
-/// Whether a window anchored at the pointer extends left of it: a pointer's window starts at the pointer and runs right, unless the work area has no room for it there, when its right edge sits at the pointer instead (as a right-to-left window does). Input: the request, the first line, the usable area and the window's size. Return: the direction to align with.
+/// Whether a window extends left of its anchor: the Search window and the strip start at the line's start and run right, unless the work area has no room for them there, when their right edge sits at the line's end instead (as a right-to-left window does). Input: the request, the first line, the usable area and the window's size. Return: the direction to align with.
 fn flipped(req: &Request, first: &Rect, area: &Rect, size: (i64, i64)) -> bool {
     req.rtl || (req.kind != Kind::Card && i64::from(first.left) + size.0 > i64::from(area.right))
 }
 
-/// Places a Card, the Search window or the strip beside the pointer's box: below it, the Card's notch on its middle and the other two to its right, above or (not the strip) to its left when there is no room. Input: the request. Return: None when the work area is empty or no line is valid; otherwise the best side, always inside the work area, never larger than it.
+/// Places a Card, the Search window or the strip beside the selection's lines: the Card below its first line with the notch on that line's middle, the Search window below its first line from the line's start, the strip below its last line from that line's start; above (the first line), or (not the strip) right or left, when there is no room, never over a selected line when any side avoids them. Input: the request. Return: None when the work area is empty or no line is valid; otherwise the best side, always inside the work area, never larger than it.
 pub fn place(req: &Request) -> Option<Placed> {
     let area = inner(req.work, sane(req.scale))?;
     let valid: Vec<Rect> = req.lines.iter().copied().filter(solid).collect();
@@ -101,7 +102,7 @@ pub fn place(req: &Request) -> Option<Placed> {
     Some(Placed { rect: best.rect, side: best.side, target: (req.kind == Kind::Card).then(|| narrow(best.target)), rtl: req.rtl })
 }
 
-/// Places a window with no anchor (the pointer could not be read) in the middle of the work area. Input: the work area, the wanted size and the scale. Return: None for an empty work area; the window is shrunk to the area when it is larger.
+/// Places a window with no anchor (no selection, caret or pointer was found) in the middle of the work area. Input: the work area, the wanted size and the scale. Return: None for an empty work area; the window is shrunk to the area when it is larger.
 pub fn centred(work: Rect, size: (i32, i32), scale: f64) -> Option<Placed> {
     let area = inner(work, sane(scale))?;
     let (w, h) = fitted(size, &area);

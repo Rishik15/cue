@@ -1,46 +1,41 @@
 //! File: dictionary/open.rs
-//! Purpose: Opening the window for a decided lookup: the Card and the search window beside the pointer, and handing the session and the open event to the window.
-//! Contents: RECENT / OPEN_EVENT — the words the search lists and the page's event; open_card / open_search — build the session; at_pointer — where either window opens; no_screen — the notice when no monitor is known; publish — stores the session and sends the event once the page is ready; send — the event itself.
+//! Purpose: Opening the window for a decided lookup: the Card and the search window beside the selected text (or the caret, or the pointer at the press), and handing the session and the open event to the window.
+//! Contents: RECENT / OPEN_EVENT — the words the search lists and the page's event; open_card / open_search — build the session on the anchor asked at the press; no_screen — the notice when no monitor is known; publish — stores the session and sends the event once the page is ready; send — the event itself.
 
 use serde_json::json;
 use tauri::AppHandle;
 
 use super::book::Entry;
 use super::flow::say;
-use super::state::{Anchor, Mode, Session, State};
+use super::state::{Mode, Session, State};
 use super::{installed_book, label, saved, state};
-use crate::placement::{self, Kind};
-use crate::platform::{self, Rect};
+use crate::anchor::Pending;
+use crate::placement;
 
 /// The open event the page receives.
 const OPEN_EVENT: &str = "dict-open";
 /// How many recent words the empty search window lists.
 const RECENT: usize = 8;
 
-/// Opens the Card for a selected word beside the pointer, its notch pointing at it (centred when the pointer cannot be read): its Entry, one session; the Entry is recorded in Looked Up once the Card is published. Input: the app, the lookup's number, the word's window, the selected text and its Entry.
-pub(super) fn open_card(app: &AppHandle, id: u64, source: isize, text: &str, entry: Entry) {
-    let Some((anchor, work, scale)) = at_pointer(source, Kind::Card, placement::is_rtl(text)) else { return no_screen(id) };
+/// Opens the Card for a selected word below (or above) its first line, its notch pointing at the middle of the word (`anchor`: the selection asked at the press; a caret or the pointer when the app gives no selection, centred when nothing is known): its Entry, one session; the Entry is recorded in Looked Up once the Card is published. Input: the app, the lookup's number, the word's window, the anchor question, the selected text and its Entry.
+pub(super) fn open_card(app: &AppHandle, id: u64, (source, place): (isize, Pending), text: &str, entry: Entry) {
+    let Some(anchor) = place.take() else { return no_screen(id) };
     let open = json!({ "session": id, "mode": "card", "theme": crate::settings::get_theme(), "entry": entry });
-    let session = Session { id, mode: Mode::Card, anchor, work, scale, source, placed: None, open: Some(open) };
+    let rtl = placement::is_rtl(text);
+    let session = Session { id, mode: Mode::Card, anchor, rtl, source, placed: None, open: Some(open) };
     if publish(app, id, session) {
         saved::record(app, &entry);
     }
 }
 
-/// Opens the search window next to the pointer, listing the words looked up lately: below and to the right of it (above or to its left when there is no room) on the pointer's monitor, with no notch; in the middle of the monitor the user is working on only when the pointer cannot be read. Input: the app, the lookup's number and the window the shortcut was pressed in.
-pub(super) fn open_search(app: &AppHandle, id: u64, source: isize) {
-    let Some((anchor, work, scale)) = at_pointer(source, Kind::Search, false) else { return no_screen(id) };
+/// Opens the search window on the Card's anchor (the caret, or the pointer at the press, when nothing is selected), listing the words looked up lately: below and to the right of it (above or to its left when there is no room), with no notch; in the middle of the monitor the user is working on only when nothing is known. Input: the app, the lookup's number, the window the shortcut was pressed in and the anchor question.
+pub(super) fn open_search(app: &AppHandle, id: u64, (source, place): (isize, Pending)) {
+    let Some(anchor) = place.take() else { return no_screen(id) };
     let pack = !installed_book(app).is_empty();
     let recent = saved::recent(app, RECENT);
     let open = json!({ "session": id, "mode": "search", "theme": crate::settings::get_theme(), "recent": recent, "pack": pack });
-    let session = Session { id, mode: Mode::Search, anchor, work, scale, source, placed: None, open: Some(open) };
+    let session = Session { id, mode: Mode::Search, anchor, rtl: false, source, placed: None, open: Some(open) };
     publish(app, id, session);
-}
-
-/// Where a window of `kind` opens (`placement::at_pointer`): the pointer's box as its anchor on the pointer's monitor, read once; else no anchor (centred) on the monitor of the shortcut's window. Input: the window the shortcut was pressed in, the window placed and the reading direction. Return: the anchor, the work area and the scale; None when Windows lists no monitor.
-fn at_pointer(source: isize, kind: Kind, rtl: bool) -> Option<(Option<Anchor>, Rect, f32)> {
-    let (pointer, work, scale) = placement::at_pointer(platform::pointer_box(), platform::work_area_of(source))?;
-    Some((pointer.map(|at| Anchor { lines: vec![at], kind, rtl }), work, scale))
 }
 
 /// Logs and says that no monitor was found to open on. Input: the lookup's number.

@@ -8,6 +8,7 @@
 //! - `insert_test` — debug-only text insertion for `scripts/verify/insert-check.ps1`
 
 mod actions;
+mod anchor;
 mod audio;
 mod busy;
 mod data;

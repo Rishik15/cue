@@ -303,8 +303,13 @@ pub fn watch_clipboard(_handler: Box<dyn Fn(String) + Send + Sync>) -> Result<()
 /// Twin of the Windows `stop_clipboard_watch`: nothing runs.
 pub fn stop_clipboard_watch() {}
 
-/// Twin of the Windows `pointer_box`: no pointer.
-pub fn pointer_box() -> Option<(super::Rect, super::Rect, f32)> {
+/// Twin of the Windows `pointer`: no pointer.
+pub fn pointer() -> Option<Point> {
+    None
+}
+
+/// Twin of the Windows `selection_geometry`: no place is known.
+pub fn selection_geometry(_target: &super::Target, _pointer: Option<Point>, _budget: std::time::Duration) -> Option<super::Geometry> {
     None
 }
 

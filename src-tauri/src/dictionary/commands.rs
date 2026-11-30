@@ -116,17 +116,20 @@ struct Plan {
 fn plan(id: u64, w: f64, h: f64) -> Result<Plan, String> {
     let mut s = state();
     let Some(open) = s.session(id) else { return Err(CLOSED.into()) };
-    let scale = f64::from(open.scale);
+    let (a, scale) = (&open.anchor, f64::from(open.anchor.scale));
     let (Some(pw), Some(ph)) = (placement::to_px(w, scale), placement::to_px(h, scale)) else {
         return Err("The size is not valid.".into());
     };
-    let placed = match (&open.placed, &open.anchor) {
-        (Some(prev), _) => placement::resize(prev, (pw, ph), open.work, scale),
-        (None, Some(a)) => placement::place(&Request { lines: &a.lines, kind: a.kind, work: open.work, size: (pw, ph), scale, rtl: a.rtl }),
-        (None, None) => placement::centred(open.work, (pw, ph), scale),
+    let request = Request { lines: &a.lines, kind: open.mode.kind(), work: a.work, size: (pw, ph), scale, rtl: open.rtl };
+    let placed = match &open.placed {
+        Some(prev) => placement::resize(prev, (pw, ph), a.work, scale),
+        None if a.lines.is_empty() => placement::centred(a.work, (pw, ph), scale),
+        None => placement::place(&request),
     };
     let first = open.placed.is_none();
     let placed = placed.ok_or("There is no room on the screen.")?;
+    let window = if open.mode == Mode::Card { "card" } else { "search" };
+    crate::log::note(&placement::line(window, first, a, (pw, ph), &placed));
     open.placed = Some(placed);
     Ok(Plan { placed, first, card: open.mode == Mode::Card, source: open.source, scale })
 }

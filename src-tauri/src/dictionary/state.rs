@@ -1,14 +1,13 @@
 //! File: dictionary/state.rs
 //! Purpose: The dictionary window's lifecycle with no app handle, so its rules are tested without the OS: which lookup owns the window (a number carried by the session, the page's readiness and every close, so a cancelled or replaced lookup can change nothing), the ready/open handshake that sends the open event exactly once whichever side comes first, and the session check that makes a late or foreign command change nothing.
-//! Contents: Phase / Press — what the window is doing and what a shortcut press does about it; Download — what the no-pack button leads to; Anchor — what a card points at; Mode — card or search window, the one record of it; Session — one open window; State — the lifecycle (`begin`, `publish`, `settle`, `close`, `close_if`), the handshake (`page_ready`, `claim`, `unsent`) `session`, `caller` (which lookup a calling window speaks for), and `download` (what the no-pack button does).
+//! Contents: Phase / Press — what the window is doing and what a shortcut press does about it; Download — what the no-pack button leads to; Mode — card or search window, the one record of it; Session — one open window; State — the lifecycle (`begin`, `publish`, `settle`, `close`, `close_if`), the handshake (`page_ready`, `claim`, `unsent`) `session`, `caller` (which lookup a calling window speaks for), and `download` (what the no-pack button does).
 
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use super::label::id_of;
-use crate::placement::{Kind, Placed};
-use crate::platform::Rect;
+use crate::placement::{Anchor, Kind, Placed};
 
 /// A second press this soon after the one that started the lookup is a double tap, not a request to close.
 const DEBOUNCE: Duration = Duration::from_millis(300);
@@ -40,13 +39,6 @@ pub enum Download {
     OpenSettings(u64),
 }
 
-/// What a window points at: the box round the pointer, which window it is (a Card points its notch at it) and the reading direction.
-pub struct Anchor {
-    pub lines: Vec<Rect>,
-    pub kind: Kind,
-    pub rtl: bool,
-}
-
 /// What an open window is: a word's card (never takes the keyboard, closes when the user leaves the word) or the search window (has the keyboard, handles Escape itself). Kept only in the session, so every lifecycle rule reads the same answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -54,13 +46,22 @@ pub enum Mode {
     Search,
 }
 
-/// One open window: its number (never reused; the window's label carries it, so a command learns its caller from the label), its mode, what it points at, the work area and scale of its monitor, the window the word is in and where the card is once placed.
+impl Mode {
+    /// How a window of this mode is placed: a Card with its notch, the Search window without one. Return: the kind.
+    pub fn kind(self) -> Kind {
+        match self {
+            Mode::Card => Kind::Card,
+            Mode::Search => Kind::Search,
+        }
+    }
+}
+
+/// One open window: its number (never reused; the window's label carries it, so a command learns its caller from the label), its mode, what it points at (the selection's place with its monitor, `anchor::Pending::take`) and the word's reading direction, the window the word is in and where the card is once placed.
 pub struct Session {
     pub id: u64,
     pub mode: Mode,
-    pub anchor: Option<Anchor>,
-    pub work: Rect,
-    pub scale: f32,
+    pub anchor: Anchor,
+    pub rtl: bool,
     pub source: isize,
     pub placed: Option<Placed>,
     /// The open event's payload, kept until it is sent.
@@ -242,7 +243,15 @@ mod tests {
     /// A session numbered `id` in `mode` with a payload.
     fn session_in(id: u64, mode: Mode) -> Session {
         let work = Rect { left: 0, top: 0, right: 100, bottom: 100 };
-        Session { id, mode, anchor: None, work, scale: 1.0, source: 0, placed: None, open: Some(json!({ "session": id })) }
+        Session {
+            id,
+            mode,
+            anchor: crate::placement::Anchor { lines: Vec::new(), work, scale: 1.0, source: "none", ms: 0 },
+            rtl: false,
+            source: 0,
+            placed: None,
+            open: Some(json!({ "session": id })),
+        }
     }
 
     /// A card session numbered `id`.

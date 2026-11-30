@@ -1,5 +1,5 @@
 //! File: strip/tests.rs
-//! Purpose: Protect where the strip's window goes, through the path `strip_place` takes (`State::place`: the page's measured card in dip, the window in physical pixels): at the pointer near every edge and corner of a monitor with a negative origin at every common scale, flipped left at the right edge, the card never moving while the views change, centred without the pointer, a bad size refused; and the session state (the open event sent exactly once, another session's command finding nothing, cancel renewing the epoch, the first good placement showing, Paste delivering Rust's text of the run it names, a late run never replacing the accepted one, results left out for a long text, the app window to return to outliving the session, and handing the foreground back only from the strip in front to the same app window, process and thread).
+//! Purpose: Protect where the strip's window goes, through the path `strip_place` takes (`State::place`: the page's measured card in dip, the window in physical pixels): at the pointer's box near every edge and corner of a monitor with a negative origin at every common scale, flipped left at the right edge, the card never moving while the views change, below the last line of a wrapped selection (above its first without room) and never over a line, centred without an anchor, a bad size refused; and the session state (the open event sent exactly once, another session's command finding nothing, cancel renewing the epoch, the first good placement showing, Paste delivering Rust's text of the run it names, a late run never replacing the accepted one, results left out for a long text, the app window to return to outliving the session, and handing the foreground back only from the strip in front to the same app window, process and thread).
 //! Contents: tests of `State::place` (with `bounds`) and the rest of `state`.
 
 use std::time::Instant;
@@ -7,7 +7,8 @@ use std::time::Instant;
 use super::bounds::{Card, Frame, MARGIN};
 use super::state::{hands_back, rows as open_rows, Session, State, EXACT_LIMIT};
 use crate::palette::{Group, Item};
-use crate::platform::{Rect, Target};
+use crate::placement::Anchor;
+use crate::platform::{Geometry, Rect, Source, Target};
 use crate::window_guard::Focus;
 
 /// A work area at (100, 50), 1000 by 800 physical pixels.
@@ -31,7 +32,7 @@ const VIEWS: [(f64, f64); 9] = [
     (300.0, 36.0),
 ];
 
-/// The card inside a placed window, as the page draws it: `MARGIN` from the window's left, and from its top below the pointer or its bottom above it. Input: the window, what the page learned and the card's size in physical pixels. Return: the card.
+/// The card inside a placed window, as the page draws it: `MARGIN` from the window's left, and from its top below the text or its bottom above it. Input: the window, what the page learned and the card's size in physical pixels. Return: the card.
 fn card_in(win: Rect, frame: &Frame, (w, h): (i32, i32), m: i32) -> Rect {
     let top = if frame.side == "above" { win.bottom - m - h } else { win.top + m };
     r(win.left + m, top, win.left + m + w, top + h)
@@ -41,23 +42,30 @@ fn card_in(win: Rect, frame: &Frame, (w, h): (i32, i32), m: i32) -> Rect {
 fn replay(at: Option<(f64, f64)>, scale: f32) -> (Rect, Option<Rect>, Vec<(Rect, Frame, Rect)>) {
     let px = |v: f64| (v * f64::from(scale)).round() as i32;
     let work = r(-px(1920.0), -px(100.0), 0, px(980.0));
-    let pointer = at.map(|(x, y)| {
+    let found = at.map(|(x, y)| {
         let (cx, cy) = (px(x - 1920.0), px(y - 100.0));
-        crate::placement::at_pointer(Some((r(cx - px(12.0), cy - px(10.0), cx + px(12.0), cy + px(10.0)), work, scale)), None)
-            .and_then(|(at, _, _)| at)
-            .expect("the box")
+        let lines = vec![r(cx - px(12.0), cy - px(10.0), cx + px(12.0), cy + px(10.0))];
+        Geometry { source: Source::Pointer, lines, work, scale }
     });
+    let anchor = crate::placement::anchor(found, 0, Some((work, scale))).expect("a monitor");
+    let pointer = anchor.lines.first().copied();
+    let placed = views(anchor, scale);
+    (work, pointer, placed)
+}
+
+/// `VIEWS` replayed through `State::place` for one open on `anchor`. Input: the anchor and the scale. Return: each request's window, what the page learned and the card (cut to the room the page is told, as its CSS does) in physical pixels.
+fn views(anchor: Anchor, scale: f32) -> Vec<(Rect, Frame, Rect)> {
+    let px = |v: f64| (v * f64::from(scale)).round() as i32;
     let mut s = State::CLOSED;
-    s.store(Session { work, scale, pointer, ..session(1, &[], "a") });
-    let placed = VIEWS
+    s.store(Session { anchor, ..session(1, &[], "a") });
+    VIEWS
         .iter()
         .map(|&(w, h)| {
             let (win, frame, _, _) = s.place(1, Card { w, h }).expect("placed");
             let card = card_in(win, &frame, (px(w), px(h.min(frame.tall))), px(MARGIN));
             (win, frame, card)
         })
-        .collect();
-    (work, pointer, placed)
+        .collect()
 }
 
 /// At the pointer in the middle, near and at each edge and in each corner of a monitor with a negative origin, at every common scale, through the whole view sequence: the window keeps its corner and the card its edge next to the pointer (it never moves), the card stays inside the work area's 8 dip margin and off the pointer's box, it is below the pointer unless the pointer is at the bottom edge (then above), and its left edge is the pointer box's start, or, with no room on the right, the planned 380 dip card ends at the box (flipped, as the Search window).
@@ -89,9 +97,38 @@ fn the_strip_opens_at_the_pointer_near_every_edge_and_corner() {
     }
 }
 
-/// Without the pointer the strip, as first measured, is in the middle of the work area at every scale, and later views grow down from it without moving it.
+/// A wrapped selection of two lines puts the strip below its last line from that line's start, and above its first line when the last is near the bottom; through every view the card never covers a selected line and never moves.
 #[test]
-fn without_the_pointer_the_strip_is_centred() {
+fn a_wrapped_selection_puts_the_strip_below_its_last_line_and_never_over_it() {
+    for scale in [1.0_f32, 1.5, 2.0] {
+        let px = |v: f64| (v * f64::from(scale)).round() as i32;
+        let work = r(0, 0, px(1920.0), px(1040.0));
+        for (top, side) in [(300.0, "below"), (900.0, "above")] {
+            let lines = vec![r(px(600.0), px(top), px(1400.0), px(top + 24.0)), r(px(200.0), px(top + 24.0), px(700.0), px(top + 48.0))];
+            let anchor = Anchor { lines: lines.clone(), work, scale, source: "uia", ms: 0 };
+            let placed = views(anchor, scale);
+            let (_, frame, card) = placed[0];
+            let case = format!("{top} at {scale}");
+            assert_eq!(frame.side, side, "{case}");
+            assert_eq!(card.left, if side == "below" { px(200.0) } else { px(600.0) }, "{case}");
+            for (_, _, c) in &placed {
+                assert_eq!(
+                    (c.left, if side == "below" { c.top } else { c.bottom }),
+                    (card.left, if side == "below" { card.top } else { card.bottom }),
+                    "{case}"
+                );
+                assert!(
+                    lines.iter().all(|l| !(c.left < l.right && l.left < c.right && c.top < l.bottom && l.top < c.bottom)),
+                    "{case} {c:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Without an anchor the strip, as first measured, is in the middle of the work area at every scale, and later views grow down from it without moving it.
+#[test]
+fn without_an_anchor_the_strip_is_centred() {
     for scale in [1.0_f32, 1.5, 2.0] {
         let (work, _, placed) = replay(None, scale);
         let (_, frame, card) = placed[0];
@@ -108,7 +145,8 @@ fn without_the_pointer_the_strip_is_centred() {
 fn a_wider_card_moves_left_only_as_far_as_it_must() {
     let work = r(0, 0, 1920, 1080);
     let mut s = State::CLOSED;
-    s.store(Session { work, scale: 1.0, pointer: Some(r(1400, 300, 1424, 320)), ..session(2, &[], "a") });
+    let anchor = Anchor { lines: vec![r(1400, 300, 1424, 320)], work, scale: 1.0, source: "pointer", ms: 0 };
+    s.store(Session { anchor, ..session(2, &[], "a") });
     let left = |s: &mut State, w: f64| s.place(2, Card { w, h: 36.0 }).expect("placed").0.left + 16;
     assert_eq!(left(&mut s, 300.0), 1400);
     assert_eq!(left(&mut s, 600.0), 1912 - 600);
@@ -138,9 +176,7 @@ fn session(id: u64, rows: &[(&str, Option<&str>)], text: &str) -> Session {
         raw: text.to_string(),
         program: String::new(),
         target: Target::default(),
-        work: WORK,
-        scale: 1.0,
-        pointer: None,
+        anchor: Anchor { lines: Vec::new(), work: WORK, scale: 1.0, source: "none", ms: 0 },
         frame: None,
         results: Vec::new(),
         pressed: Instant::now(),

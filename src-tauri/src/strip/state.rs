@@ -8,13 +8,13 @@ use serde::Serialize;
 
 use super::bounds::{self, Card, Frame};
 use crate::palette::{Group, Item};
-use crate::placement::{to_px, Placed};
+use crate::placement::{self, to_px, Anchor, Placed};
 use crate::platform::{Rect, Target};
 
 /// The longest text, in chars, whose exact results travel with the open event; a longer one's results are asked for row by row (`strip_run`), so a huge selection does not make the first event megabytes long.
 pub const EXACT_LIMIT: usize = 20_000;
 
-/// One open strip: the copied text and its rows, where the result goes, and where the pointer was at open and the card's place.
+/// One open strip: the copied text and its rows, where the result goes, and the selection's place at open and the card's place.
 pub struct Session {
     /// The number the page carries on every command; never reused.
     pub id: u64,
@@ -27,10 +27,8 @@ pub struct Session {
     pub raw: String,
     pub program: String,
     pub target: Target,
-    pub work: Rect,
-    pub scale: f32,
-    /// The pointer's box at open (`placement::at_pointer`), None when it could not be read (the card is centred).
-    pub pointer: Option<Rect>,
+    /// The selection's place at open (`anchor::Pending::take`), with its monitor; no lines when nothing was found (the card is centred).
+    pub anchor: Anchor,
     /// The card's place, fixed by the first placement (`bounds::plan`).
     pub frame: Option<Placed>,
     /// Text-model results as (row id, run number, text), so Paste delivers what Rust computed for the run the page accepted, never text the page sent.
@@ -149,16 +147,18 @@ impl State {
     /// The page of session `id` measured a card of `card` size: the window round it at the card's place (planned at the first placement, `bounds::plan`, and moved left only for a wider card), what the page learns, whether this is the first placement (which shows the window) and when the shortcut was pressed. A bad size changes nothing, so a corrected request still shows the window. Input: the number and the card. Return: None for another session, a size that is not a finite length of at least 1 dip, or an empty work area.
     pub fn place(&mut self, id: u64, card: Card) -> Option<(Rect, Frame, bool, Instant)> {
         let s = self.session(id)?;
-        let size = (to_px(card.w, f64::from(s.scale))?, to_px(card.h, f64::from(s.scale))?);
+        let (work, scale) = (s.anchor.work, s.anchor.scale);
+        let size = (to_px(card.w, f64::from(scale))?, to_px(card.h, f64::from(scale))?);
         let planned = match s.frame {
             Some(at) => at,
-            None => bounds::plan(s.pointer, s.work, s.scale, size)?,
+            None => bounds::plan(&s.anchor.lines, work, scale, size)?,
         };
-        let at = bounds::widen(&planned, size.0, s.work, s.scale)?;
+        let at = bounds::widen(&planned, size.0, work, scale)?;
         s.frame = Some(at);
-        let win = bounds::window(&at, size, s.scale);
+        let win = bounds::window(&at, size, scale);
         let first = !std::mem::replace(&mut s.shown, true);
-        Some((win, bounds::frame(&at, win, s.scale), first, s.pressed))
+        crate::log::note(&placement::line("strip", first, &s.anchor, size, &at));
+        Some((win, bounds::frame(&at, win, scale), first, s.pressed))
     }
 }
 

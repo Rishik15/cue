@@ -1,5 +1,5 @@
 //! File: dictionary/mod.rs
-//! Purpose: The dictionary shortcut: with a word selected it opens a Card beside the mouse pointer (a webview window whose notch points at it), with nothing selected a search window there (both through `crate::placement`). One window and one page serve both; the window exists only while shown.
+//! Purpose: The dictionary shortcut: with a word selected it opens a Card below the word (a webview window whose notch points at its middle), with nothing selected a search window at the caret or the pointer (both through `crate::placement`). One window and one page serve both; the window exists only while shown.
 //! Contents: on_press / start / cancel / escape / cancel_for / stopped — the shortcut starts a lookup or closes the window (`State::press` decides; the press's window-level target is taken at once), Escape drops a lookup or closes a card, each with its reason, and the waits of a read are woken; is_looking / card_up / dismiss_on_typing — what the other shortcuts and the keyboard hook ask; installed_book — the packs as one book; owns — whether a window label is the dictionary's.
 //! `flow` runs one lookup, `open` publishes its card or search window, `close` is every way a window ends (`dismiss`, `on_focus`, `forget`). `book` answers the two questions (a word's entry, the words that start with a prefix), `state` the session and handshake, `window` the webview window, `commands` what the page calls, `lookup` the selection read. The window is never built ahead and never kept: idle costs nothing. Packs are opened read-only (`pack`): an entry per question, the search of an open window on one connection kept until the window closes or a pack changes (`catalog` holds the gate between reads and a pack's swap or delete); every card lookup and every opened entry is recorded in `words` (`saved` has the Looked Up page's commands).
 
@@ -119,7 +119,7 @@ pub fn on_press(app: &AppHandle, press: Press) {
     }
 }
 
-/// Starts a lookup on its own thread, unless one is up or still cleaning up, or dictation or a palette has the keyboard (dictation owns the overlay and the keyboard while it records; an open palette has the focus, so copying would read from it). The thread is its own because copying waits for the app, which must not hold up the hotkey thread. The thread first samples whether a menu bar had the focus (`menu_open_at_press`: a sample begun after the release counts as open, so a user's menu is never left), runs the lookup, settles it and frees `RUNNING`, and only then drops the read's grace (at most 1 s), so another shortcut is not held back by it; a new read ends that grace. Input: the app, the press target and the press. Return: none.
+/// Starts a lookup on its own thread, unless one is up or still cleaning up, or dictation or a palette has the keyboard (dictation owns the overlay and the keyboard while it records; an open palette has the focus, so copying would read from it). The thread is its own because copying waits for the app, which must not hold up the hotkey thread. The thread first samples whether a menu bar had the focus (`menu_open_at_press`: a sample begun after the release counts as open, so a user's menu is never left), runs the lookup, settles it and frees `RUNNING`, and only then drops the read's grace (at most 1 s), so another shortcut is not held back by it; a new read ends that grace. Where the selection is on the screen is asked here too (`anchor::start`), on its own thread while the text is copied. Input: the app, the press target and the press. Return: none.
 fn start(app: &AppHandle, target: crate::platform::Target, press: Press) {
     if crate::busy::busy(app) {
         return crate::log::note("dictionary: press ignored, another feature is busy");
@@ -128,12 +128,13 @@ fn start(app: &AppHandle, target: crate::platform::Target, press: Press) {
     let Some(id) = state().begin(press.at) else { return crate::log::note("dictionary: press ignored, a lookup is already up") };
     RUNNING.store(true, Ordering::Release);
     let app_for_run = app.clone();
+    let place = crate::anchor::start(&target, press.at);
     let spawned = crate::guard::spawn("define", 512 * 1024, move || {
         let running = crate::guard::Release(&RUNNING);
         let settle = flow::Settle(id, app_for_run.clone());
         let target = crate::platform::Target { menu_open: crate::platform::menu_open_at_press(&press), ..target };
         let cancel = move || stopped(id);
-        let grace = flow::run(&app_for_run, id, &target, press, &cancel);
+        let grace = flow::run(&app_for_run, id, &target, (press, place), &cancel);
         drop(settle);
         drop(running);
         drop(grace);
