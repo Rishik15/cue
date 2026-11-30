@@ -34,8 +34,8 @@ pub(crate) trait Desk {
     fn stopped(&mut self) -> Option<Stop>;
     /// Whether the clipboard is unchanged since the borrow and the foreground window and its focused control are still the target's. Err with what changed.
     fn unchanged(&mut self) -> Result<(), Miss>;
-    /// Sends the copy keys, with the shortcut's held modifiers lifted around them. Err with why it failed (a lift that cannot be made sends nothing).
-    fn send(&mut self) -> Result<(), String>;
+    /// Sends the copy keys, with the shortcut's held modifiers lifted around them, asking the stop again inside the lift right before the keys. Err(Some) for a stop found there, Err(None) when it failed (a lift that cannot be made sends nothing); no key goes out on either.
+    fn send(&mut self) -> Result<(), Option<Stop>>;
     /// Waits for a clipboard update until `until`; in the `grace` a new read ends the wait too (a stop does not: a late copy is still put back). Return: how it ended.
     fn wait(&mut self, until: Instant, grace: bool) -> Waited;
     /// Reads the clipboard after the update, with whether every sign proves it the target's copy (the foreground sign is `in_place`; `late` for a copy that came in the grace). Err with why it could not be read.
@@ -122,8 +122,10 @@ fn ready(desk: &mut impl Desk) -> Result<(), Halt> {
 
 /// Sends the copy keys and waits for the update until the deadline; no update (nothing or a cancel), or an update the busy clipboard kept from being read, holds the barrier for `grace`. Input: the desk, the target and the barrier. Return: the result.
 fn copy<'b>(desk: &mut impl Desk, target: &Target, barrier: &'b Barrier) -> Ended<'b> {
-    if desk.send().is_err() {
-        return end(desk, Read::Refused(Refusal::SendFailed), ReadOutcome::SendFailed);
+    match desk.send() {
+        Ok(()) => {}
+        Err(Some(stop)) => return end(desk, Read::Cancelled(stop), outcome_of_stop(stop)),
+        Err(None) => return end(desk, Read::Refused(Refusal::SendFailed), ReadOutcome::SendFailed),
     }
     let sent = desk.now();
     let Waited::Update(at) = desk.wait(sent + READ_DEADLINE, false) else {

@@ -26,7 +26,7 @@ struct Fake {
     busy: bool,
     borrow: Result<(), Refusal>,
     unchanged: Result<(), Miss>,
-    send: Result<(), String>,
+    send: Result<(), Option<Stop>>,
     /// The clipboard update, ms after the send.
     update: Option<u64>,
     /// A second update (a render of the same copy), ms after the send.
@@ -140,10 +140,10 @@ impl Desk for Fake {
         self.step("look");
         self.unchanged
     }
-    fn send(&mut self) -> Result<(), String> {
+    fn send(&mut self) -> Result<(), Option<Stop>> {
         self.step("send");
         self.sent = Some(self.now);
-        self.send.clone()
+        self.send
     }
     fn wait(&mut self, until: Instant, grace: bool) -> Waited {
         self.step(if grace { "grace" } else { "wait" });
@@ -350,9 +350,22 @@ fn each_pre_send_refusal_sends_no_key() {
 /// A failed send is its own refusal with its own sentence.
 #[test]
 fn a_failed_send_says_so() {
-    let (found, outcome, _, _) = run(Fake { send: Err("SendInput failed".into()), ..Fake::happy() });
+    let (found, outcome, _, _) = run(Fake { send: Err(None), ..Fake::happy() });
     assert_eq!((found, outcome), (Read::Refused(Refusal::SendFailed), ReadOutcome::SendFailed));
     assert_eq!(Refusal::SendFailed.sentence(), Some("Cue could not send the copy keys to the app."));
+}
+
+/// A stop the desk finds inside the lift, right before the copy keys (Escape, a second press or a reset that came while the held keys were lifted), ends the read with that stop's outcome and nothing after it: no wait, no clipboard read, no restore and no grace.
+#[test]
+fn a_stop_inside_the_lift_ends_the_read_before_the_keys() {
+    let stops = [(Stop::Escape, ReadOutcome::Escape), (Stop::Repress, ReadOutcome::Repress), (Stop::Reset, ReadOutcome::Reset)];
+    for (stop, word) in stops {
+        let mut fake = Fake { send: Err(Some(stop)), ..Fake::happy() };
+        let ended = go(&mut fake);
+        assert_eq!((&ended.read, ended.trace.outcome), (&Read::Cancelled(stop), word));
+        assert!(!ended.waits_for_late());
+        assert_eq!(fake.steps().last(), Some(&"send"), "{stop:?}");
+    }
 }
 
 /// An update whose proof fails is unproved, never nothing, and is not restored over; a too-long copy is refused; a copy with no text is nothing.

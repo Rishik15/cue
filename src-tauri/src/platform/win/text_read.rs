@@ -1,6 +1,6 @@
 //! File: win/text_read.rs
-//! Purpose: The Windows desk of the one selection read (`platform::text_read`), run at the press: the elevation and password checks, the clipboard gate, Notepad's menu, the borrow and change listener, the copy keys (Ctrl+Shift+C in a terminal) with the shortcut's held modifiers lifted around them (`Lift`, so the target sees a plain copy chord while the user's keys are still down) or, when a menu may have the focus over Notepad's edit control, a copy message to that control, the update wait on the clipboard owner window, the origin proofs (on a look taken again while the clipboard moves after it, so a program that writes its copy twice is judged on its last write) and the conditional restore. Writes the read's `text: read` line and the harness lines `selection: copied in`, `selection: no clipboard update`, `not provably` and `selection: the focus`.
-//! Contents: read — the read (after a press or a click), returning its result and its `Grace`; Grace — the wait for a late copy, run when dropped; wake — a cancel wakes the gate waiters (a grace runs on: restore wins over cancel); WinDesk — the desk; end_grace — a new read ends a grace still running and waits for it (`BARRIER`); wait_on — the update wait, queued updates first; settled_look — the look at the copy, taken again while the clipboard moved after it; copy_keys — the copy chord for a window; copy_way / copy_message / in_menu — keys or a copy message, the message itself, and whether Notepad's menu has the focus; baseline / copy_over_read — the clipboard the last read's restore left, and copy a result only over it.
+//! Purpose: The Windows desk of the one selection read (`platform::text_read`), run at the press: the elevation and password checks, the clipboard gate, Notepad's menu, the borrow and change listener, the copy keys (Ctrl+Shift+C in a terminal) with the shortcut's held modifiers lifted around them (`Lift`, so the target sees a plain copy chord while the user's keys are still down) or, to Notepad's edit control, always a copy message (no key, so no Alt release opens its menu), the update wait on the clipboard owner window, the origin proofs (on a look taken once the clipboard stayed quiet for `SETTLE` after the update, so a program that writes its copy twice is judged and restored on its last write) and the conditional restore. Writes the read's `text: read` line and the harness lines `selection: copied in`, `selection: no clipboard update`, `not provably` and `selection: the focus`.
+//! Contents: read — the read (after a press or a click), returning its result and its `Grace`; Grace — the wait for a late copy, run when dropped; wake — a cancel wakes the gate waiters (a grace runs on: restore wins over cancel); WinDesk — the desk; end_grace — a new read ends a grace still running and waits for it (`BARRIER`); wait_on — the update wait, queued updates first; settle — the wait for the clipboard to stay quiet after an update; keys_unless_stopped — the copy keys inside the lift, unless the read stopped; copy_keys — the copy chord for a window; copy_way / copy_message / in_menu — keys or a copy message, the message itself, and whether Notepad's menu has the focus; baseline / copy_over_read — the clipboard the last read's restore left, and copy a result only over it.
 
 use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -10,7 +10,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, VK_C, VK_CONTROL};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_COPY, WM_NULL};
 
 use super::borrow::{Borrow, Ours, Restored};
-use super::clipboard::{look_within, sequence, Looked, HTML_BYTES, TEXT_BYTES};
+use super::clipboard::{look_within, sequence, HTML_BYTES, TEXT_BYTES};
 use super::clipboard_tx::origin::{accepted, descends_from, Signs};
 use super::clipboard_tx::owner::Listening;
 use super::clipboard_tx::{self, Owner, Tx};
@@ -30,8 +30,10 @@ static GRACE_WINDOW: AtomicIsize = AtomicIsize::new(0);
 static LEFT: AtomicU64 = AtomicU64::new(NO_READ);
 /// `LEFT` before any read restored the clipboard (no clipboard sequence is this large).
 const NO_READ: u64 = u64::MAX;
-/// How many looks at a copy `settled_look` takes at most while the clipboard keeps moving after them.
-const LOOKS: usize = 3;
+/// How many more updates `settle` waits through at most before the look, while the clipboard keeps moving.
+const LOOKS: u32 = 3;
+/// How long the clipboard must stay quiet after an update before the copy is looked at (`settle`). Firefox and Zen write one copy in two updates from the same copy command, back to back on their UI thread; 30 ms covers about two frames of a busy UI thread between them, while costing every read at most 30 ms on top of the logged 40-60 ms copies, well inside `READ_DEADLINE`.
+const SETTLE: Duration = Duration::from_millis(30);
 
 /// Reads the selection of `target` at once, without waiting for the shortcut's release (`platform::text_read::read` gives the order and the rules). Logs its `text: read` line, at once or, after no update by the deadline ("nothing" or a cancel) or an update the busy clipboard kept unread, when the grace ends. Input: the window-level target taken at the press (with `menu_open` set), the press (`Press::now` for a click) and the cancel (atomics only). Return: the result and its `Grace`, which the caller drops once it has shown the result: dropping it waits up to 1 s more for a late copy and puts the user's clipboard back over it. After no update by the deadline the barrier is already held when this returns, so a flow the caller admits next waits in its own read until the grace is over; never start another read on this thread before dropping the grace.
 pub fn read<'a>(target: &'a Target, press: Press, cancel: &'a dyn Fn() -> Option<Stop>) -> (Read, Grace<'a>) {
@@ -50,6 +52,7 @@ pub fn read<'a>(target: &'a Target, press: Press, cancel: &'a dyn Fn() -> Option
         heard: 0,
         by: CopyBy::Keys,
         sent: false,
+        until: press.at,
     };
     let mut ended = core::read(&mut desk, target, &BARRIER);
     if let Some(left) = ended.left {
@@ -119,6 +122,8 @@ struct WinDesk<'a> {
     /// How the copy is asked for, decided again right before it goes out (`unchanged`).
     by: CopyBy,
     sent: bool,
+    /// The deadline of the last update wait, which bounds `settle`.
+    until: Instant,
 }
 
 impl Drop for WinDesk<'_> {
@@ -200,11 +205,14 @@ impl Desk for WinDesk<'_> {
         Err(Miss::FocusLeft)
     }
 
-    fn send(&mut self) -> Result<(), String> {
+    fn send(&mut self) -> Result<(), Option<Stop>> {
         clipboard_tx::read_began(self.id, self.before);
         self.sent = true;
         match self.by {
-            CopyBy::Keys => Lift::new().and_then(|_lift| send(&copy_keys(self.target))),
+            CopyBy::Keys => {
+                let _lift = Lift::new().map_err(|_| None)?;
+                keys_unless_stopped(self.press.stopped(self.cancel), || send(&copy_keys(self.target)))
+            }
             CopyBy::Message => {
                 copy_message(self.target.focus);
                 Ok(())
@@ -213,6 +221,7 @@ impl Desk for WinDesk<'_> {
     }
 
     fn wait(&mut self, until: Instant, grace: bool) -> Waited {
+        self.until = until;
         let Ok(owner) = self.owner() else { return Waited::Timeout };
         let sent = Instant::now();
         let waited = wait_on(owner, until, self.heard, &|| grace && BARRIER.newer(self.id));
@@ -235,17 +244,19 @@ impl Desk for WinDesk<'_> {
     }
 
     fn clip(&mut self, late: bool) -> Result<Clip, String> {
-        let Some(looked) = settled_look() else {
+        let owner = self.owner()?;
+        settle(owner, self.until);
+        let Some(looked) = look_within(TEXT_BYTES, HTML_BYTES) else {
             return Err("The clipboard is busy, so Cue could not read the selection.".to_string());
         };
-        let owner = self.owner()?;
         owner.drain();
+        let updates = owner.updates();
         let now = foreground();
         let target = self.target;
         let signs = Signs {
             before: self.before,
             after: looked.sequence,
-            updates: owner.updates(),
+            updates,
             still_there: core::in_place(target, &now, std::process::id(), late),
             owner_pid: looked.owner_pid,
             target_pid: target.pid,
@@ -256,6 +267,7 @@ impl Desk for WinDesk<'_> {
             crate::log::note(&format!("selection: the clipboard changed but not provably by the target, nothing used ({signs:?})"));
         }
         self.looked = looked.sequence;
+        self.heard = updates;
         clipboard_tx::read_saw(self.id, looked.sequence);
         Ok(Clip { proved, text: looked.text, html: looked.html, too_large: looked.too_large })
     }
@@ -293,17 +305,21 @@ fn wait_on(owner: &Owner, until: Instant, heard: u32, over: &dyn Fn() -> bool) -
     }
 }
 
-/// Looks at the copy (`look_within`), and again while the clipboard moved after the look, at most `LOOKS` times: Firefox writes one copy in two updates, and a look between them would read the first while the restore, conditional on that look's sequence, took the second for a newer copy and kept it over the user's clipboard. A look after a foreign write is refused by its owner. Return: the last look, None when the clipboard stayed busy.
-/// shortcut: a second write that lands after the last look and before the restore still reads as a newer copy (the user's clipboard is not put back); upgrade: wait for the clipboard to stay unchanged for a moment after an update, if `text-access` shows it.
-fn settled_look() -> Option<Looked> {
-    let mut looked = look_within(TEXT_BYTES, HTML_BYTES)?;
-    for _ in 1..LOOKS {
-        if sequence() == looked.sequence {
-            break;
-        }
-        looked = look_within(TEXT_BYTES, HTML_BYTES)?;
+/// Waits until the clipboard stayed quiet for `SETTLE` after the last update, so a copy written in two updates (Firefox, Zen) is looked at and restored on its second write; each update in the window starts it again, at most `LOOKS` times, and no window runs past `until` (the read's deadline, or the grace's). The updates it waits through count toward the proof (`Signs::updates`), so a second write by another program makes the final owner foreign and the copy is refused; a write after the window lands after the look and the restore keeps it as a newer copy. Input: the owner window and the deadline. Return: how many more updates came.
+fn settle(owner: &Owner, until: Instant) -> u32 {
+    let mut more = 0;
+    while more < LOOKS && matches!(wait_on(owner, (Instant::now() + SETTLE).min(until), owner.updates(), &|| false), Waited::Update(_)) {
+        more += 1;
     }
-    Some(looked)
+    more
+}
+
+/// Sends the copy keys inside an acquired lift unless the read stopped while the held keys were being lifted. Input: the stop asked inside the lift and the send. Return: Err(Some) with the stop and no key sent, Err(None) when the send failed.
+fn keys_unless_stopped(stop: Option<Stop>, keys: impl FnOnce() -> Result<(), String>) -> Result<(), Option<Stop>> {
+    if let Some(stop) = stop {
+        return Err(Some(stop));
+    }
+    keys().map_err(|_| None)
 }
 
 /// The keys that copy the selection: Ctrl+C everywhere, but Ctrl+Shift+C in a terminal (`Target::is_terminal`), where Ctrl+C interrupts the running program when nothing is selected and Ctrl+Shift+C copies the selection and does nothing otherwise. Input: the target. Return: the key events.
@@ -321,12 +337,12 @@ fn copy_way(target: &Target) -> CopyBy {
     if target.focus == 0 || control.thread != target.thread {
         return CopyBy::Keys;
     }
-    copy_by(target.menu_open, &control.class)
+    copy_by(&control.class)
 }
 
 /// Asks the control `window` to copy its selection (`WM_COPY`), waiting at most 200 ms for its answer (a hung app is not waited on). Every attempt counts as sent: with no answer the control may still be copying (a handler that began runs on after the timeout), so the read waits, proves, restores and keeps its grace as after the copy keys, and no answer is only logged. Input: the control's handle. Safety: a message with no pointers; a stale handle only fails.
 fn copy_message(window: isize) {
-    crate::log::note("selection: a menu may have the focus over Notepad's editor, copying by message");
+    crate::log::note("selection: copying Notepad's editor by message");
     let answered = unsafe { SendMessageTimeoutW(HWND(window as _), WM_COPY, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 200, None) }.0 != 0;
     if !answered {
         crate::log::note("selection: Notepad's editor gave no answer in 200 ms, waiting for its copy as if sent");
@@ -354,7 +370,8 @@ pub fn copy_over_read(text: &str) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{copy_keys, wait_on, Owner, Waited};
+    use super::{copy_keys, keys_unless_stopped, settle, wait_on, Owner, Waited, LOOKS, SETTLE};
+    use crate::input::Stop;
     use crate::platform::Target;
     use std::time::{Duration, Instant};
     use windows::Win32::Foundation::{LPARAM, WPARAM};
@@ -373,6 +390,62 @@ mod tests {
         let start = Instant::now();
         assert_eq!(wait_on(&owner, start + Duration::from_millis(30), 0, &|| false), Waited::Timeout);
         assert!(start.elapsed() >= Duration::from_millis(30));
+    }
+
+    /// Posts a clipboard update to the owner window `hwnd`, as a write to the clipboard would. Safety: a message with no pointers to a window the test made.
+    fn post(hwnd: isize) {
+        unsafe { PostMessageW(Some(windows::Win32::Foundation::HWND(hwnd as _)), WM_CLIPBOARDUPDATE, WPARAM(0), LPARAM(0)) }.expect("post");
+    }
+
+    /// A quiet clipboard costs one `SETTLE` window; a second write inside it (Firefox's second update, before the look and the restore) is waited through, counted toward the proof and starts the window again, so the look and the restore take the last write; a deadline already past waits for nothing; a write after the window is left unheard for the look (the restore, conditional on the look's sequence, keeps it as a newer copy).
+    #[test]
+    fn a_second_write_within_the_window_is_part_of_the_copy() {
+        let owner = Owner::new().expect("owner window");
+        let hwnd = owner.hwnd().0 as isize;
+        let far = Instant::now() + Duration::from_secs(5);
+        let start = Instant::now();
+        assert_eq!(settle(&owner, far), 0);
+        assert!(start.elapsed() >= SETTLE);
+        post(hwnd);
+        let start = Instant::now();
+        assert_eq!(settle(&owner, far), 1, "the second write is part of the copy");
+        assert_eq!(owner.updates(), 1, "and counts toward the proof");
+        assert!(start.elapsed() >= SETTLE, "the window starts again after it");
+        let start = Instant::now();
+        assert_eq!(settle(&owner, start), 0);
+        assert!(start.elapsed() < SETTLE, "a past deadline waits for nothing");
+        post(hwnd);
+        assert_eq!(owner.updates(), 1, "a write after the window is not part of the look");
+    }
+
+    /// A clipboard that keeps moving is waited through at most `LOOKS` times, then looked at anyway. Safety: posts from another thread to the window this test made.
+    #[test]
+    fn a_moving_clipboard_is_settled_at_most_looks_times() {
+        let owner = Owner::new().expect("owner window");
+        let hwnd = owner.hwnd().0 as isize;
+        let writer = std::thread::spawn(move || {
+            for _ in 0..40 {
+                post(hwnd);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        assert_eq!(settle(&owner, Instant::now() + Duration::from_secs(5)), LOOKS);
+        writer.join().expect("writer");
+    }
+
+    /// The copy keys go out only when no stop came while the held keys were lifted: a stop ends the send with that stop and no key, a failed send is no stop.
+    #[test]
+    fn a_stop_inside_the_lift_sends_no_key() {
+        let sent = std::cell::Cell::new(0);
+        let keys = || {
+            sent.set(sent.get() + 1);
+            Ok(())
+        };
+        assert_eq!(keys_unless_stopped(Some(Stop::Reset), keys), Err(Some(Stop::Reset)));
+        assert_eq!(sent.get(), 0);
+        assert_eq!(keys_unless_stopped(None, keys), Ok(()));
+        assert_eq!(sent.get(), 1);
+        assert_eq!(keys_unless_stopped(None, || Err("SendInput failed".into())), Err(None));
     }
 
     /// A terminal copies with Ctrl+Shift+C (one more key pair than Ctrl+C); an editor copies with Ctrl+C.
