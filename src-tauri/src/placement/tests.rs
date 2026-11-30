@@ -1,12 +1,12 @@
 //! File: placement/tests.rs
 //! Purpose: Protect placement with the cases of the placement research (physical coordinates, negative origins, scales, tiny and huge input, right to left, tall anchors, each-side resize), the Card on the first selected line and the strip below the last, the Card, the Search window and the strip at the pointer's box near every edge and corner of a monitor (a taskbar seam included), a caret anchor, and property tests that a window is always inside the work area and never over a selected line.
-//! Contents: tests of `to_px`, `anchor` (a taskbar seam and the fallback included), `place` (a Card pointing at the middle of its first line, the Search window beside it and the strip only above or below; IAccessible2's measured ends with their block), `centred`, `resize`, `regrow` (a placed window growing toward a later line), `clip_lines`, `is_rtl`, `Placed::arrow` and `line`.
+//! Contents: tests of `to_px`, `anchor` (a taskbar seam and the fallback included), `place` (a Card pointing at the middle of its first line, the Search window beside it and the strip only above or below; IAccessible2's measured ends with their window-wide block), `centred`, `resize`, `regrow` (a placed window growing toward a later line), `clip_lines`, `is_rtl`, `Placed::arrow` and `line`.
 
 use proptest::prelude::*;
 
 use super::display::clip_lines;
 use super::{anchor, centred, is_rtl, line, place, regrow, resize, to_px, Anchor, Kind, Placed, Request, Side, ARROW_INSET, ARROW_OFFSET};
-use crate::platform::geometry::{boundary_lines, bridged};
+use crate::platform::geometry::{boundary_lines, bridged, Ends};
 use crate::platform::{Geometry, Rect, Source};
 use std::ops::ControlFlow;
 
@@ -641,7 +641,7 @@ fn a_long_first_line_is_measured_whole_and_the_notch_centred() {
     let chars = paragraph(3);
     let ends = boundary_lines(0, chars.len() as i32, 400, |o| ControlFlow::Continue(Some(chars[o as usize]))).expect("measured");
     assert_eq!(ends.lines[0], r(500, 300, 1500, 320));
-    let got = place(&ask(&bridged(ends))).expect("placed");
+    let got = place(&ask(&bridged(ends, &WORK))).expect("placed");
     assert_eq!(got.target, Some(1000));
 }
 
@@ -651,7 +651,7 @@ fn skipped_middle_lines_are_covered_by_the_block() {
     let chars = paragraph(4);
     let ends = boundary_lines(0, chars.len() as i32, 400, |o| ControlFlow::Continue(Some(chars[o as usize]))).expect("measured");
     assert!(ends.gap);
-    let lines = bridged(ends);
+    let lines = bridged(ends, &WORK);
     assert_eq!(lines.len(), 3);
     let middle_rows: Vec<Rect> = (1..=4).map(|n| r(100, 300 + 24 * n, 1500, 320 + 24 * n)).collect();
     assert!(middle_rows.iter().all(|m| inside(m, &lines[1])));
@@ -659,6 +659,17 @@ fn skipped_middle_lines_are_covered_by_the_block() {
         let got = place(&Request { kind, ..ask(&lines) }).expect("placed");
         assert!(middle_rows.iter().all(|m| !overlap(m, &got.rect)), "{kind:?} at {:?}", got.rect);
     }
+}
+
+/// A middle row wider than both measured ends is still covered, because the block spans the whole window: the Search window does not land on it.
+#[test]
+fn a_middle_row_wider_than_the_ends_is_covered() {
+    let work = r(0, 0, 1920, 1040);
+    let ends = Ends { lines: vec![r(500, 20, 560, 40), r(500, 300, 560, 320)], gap: true };
+    let lines = bridged(ends, &work);
+    let middle = r(100, 44, 1000, 64);
+    let got = place(&Request { lines: &lines, kind: Kind::Search, work, size: (360, 360), scale: 1.0, rtl: false }).expect("placed");
+    assert!(!overlap(&middle, &got.rect), "Search at {:?}", got.rect);
 }
 
 proptest! {

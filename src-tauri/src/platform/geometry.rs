@@ -1,6 +1,6 @@
 //! File: geometry.rs
 //! Purpose: Where the selection is on the screen, as the platform answers it (`selection_geometry`): the source that answered and one rectangle per visual line of the selection (or the caret, or a box round the pointer at the press), in physical pixels, with the work area and scale of its monitor. The rules here are pure, so they are tested without the OS.
-//! Contents: Source — which source answered (with `name` for the log); Geometry — the answer; usable — the check every rectangle passes (solid, 4 to 200 dip high, inside the target's window); caret_line — a caret as a one-line rectangle; around — the pointer's box; on_line / union — whether a character is on a visual line, and two rectangles joined; Ends / boundary_lines / edge_line — a long selection's complete first and last lines, measured from its ends; bridged — those lines with a block over the unmeasured lines between them.
+//! Contents: Source — which source answered (with `name` for the log); Geometry — the answer; usable — the check every rectangle passes (solid, 4 to 200 dip high, inside the target's window); caret_line — a caret as a one-line rectangle; around — the pointer's box; on_line / union — whether a character is on a visual line, and two rectangles joined; Ends / boundary_lines / edge_line — a long selection's complete first and last lines, measured from its ends; bridged — those lines with a window-wide block over the unmeasured lines between them.
 //! All edge arithmetic is widened to i64 and saturated back, so hostile coordinates cannot overflow.
 
 use std::ops::ControlFlow;
@@ -115,10 +115,10 @@ fn edge_line(
     line.map(|l| (l, None))
 }
 
-/// The lines of `ends` as an anchor: with a gap, a block from under the first line to over the last, as wide as both together, is put between them, so no window covers the selected lines that were not measured; it starts under the first line and ends over the last so the first line stays the topmost and the last the lowest (the Card's notch and the strip use those). Input: the ends. Return: the lines in reading order.
-pub fn bridged(ends: Ends) -> Vec<Rect> {
+/// The lines of `ends` as an anchor: with a gap, a block from under the first line to over the last, as wide as the target's window (an unmeasured middle line can be wider than both ends, but every usable line lies inside the window), is put between them, so no window covers the selected lines that were not measured; it starts under the first line and ends over the last so the first line stays the topmost and the last the lowest (the Card's notch and the strip use those). Input: the ends and the target's window rectangle. Return: the lines in reading order.
+pub fn bridged(ends: Ends, window: &Rect) -> Vec<Rect> {
     let [first, last] = ends.lines[..] else { return ends.lines };
-    let block = Rect { top: first.bottom, bottom: last.top, ..union(&first, &last) };
+    let block = Rect { left: window.left, top: first.bottom, right: window.right, bottom: last.top };
     if !ends.gap || block.bottom <= block.top {
         return vec![first, last];
     }
@@ -214,14 +214,14 @@ mod tests {
         );
     }
 
-    /// With a gap a block fills the room between the first and last lines, as wide as both; without one, or with no room between them, there is no block.
+    /// With a gap a block fills the room between the first and last lines, as wide as the window; without one, or with no room between them, there is no block.
     #[test]
     fn the_block_fills_only_the_gap() {
-        let (first, last) = (r(500, 0, 1500, 20), r(0, 72, 300, 92));
-        assert_eq!(bridged(Ends { lines: vec![first, last], gap: true }), [first, r(0, 20, 1500, 72), last]);
-        assert_eq!(bridged(Ends { lines: vec![first, last], gap: false }), [first, last]);
-        assert_eq!(bridged(Ends { lines: vec![first, r(0, 10, 9, 20)], gap: true }), [first, r(0, 10, 9, 20)]);
-        assert_eq!(bridged(Ends { lines: vec![first], gap: false }), [first]);
+        let (first, last, window) = (r(500, 0, 1500, 20), r(0, 72, 300, 92), r(-8, -8, 1928, 1048));
+        assert_eq!(bridged(Ends { lines: vec![first, last], gap: true }, &window), [first, r(-8, 20, 1928, 72), last]);
+        assert_eq!(bridged(Ends { lines: vec![first, last], gap: false }, &window), [first, last]);
+        assert_eq!(bridged(Ends { lines: vec![first, r(0, 10, 9, 20)], gap: true }, &window), [first, r(0, 10, 9, 20)]);
+        assert_eq!(bridged(Ends { lines: vec![first], gap: false }, &window), [first]);
     }
 
     proptest! {

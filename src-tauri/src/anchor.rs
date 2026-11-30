@@ -36,9 +36,12 @@ impl Drop for Worker {
     }
 }
 
-/// Takes the one worker slot. Return: the slot, None while another worker is still in flight.
+/// Takes the one worker slot; the guard is made only after the slot is won, since dropping one frees the slot. Return: the slot, None while another worker is still in flight.
 fn admit() -> Option<Worker> {
-    (!RUNNING.swap(true, Ordering::AcqRel)).then_some(Worker)
+    if RUNNING.swap(true, Ordering::AcqRel) {
+        return None;
+    }
+    Some(Worker)
 }
 
 /// Asks where `target`'s selection is, on a named thread that ends after the one question (nothing waits at idle) with the deadline `pressed + BUDGET`. The pointer's place is read here, at the press, on the caller's thread. While an earlier worker is still in flight no thread starts and the pointer is used (source `pointer-busy`); a thread that cannot start leaves the pointer (logged). Input: the press target and the moment of the press. Return: the question in flight.
@@ -135,11 +138,13 @@ mod tests {
         assert_eq!(busy.found().0, Some(at(Source::PointerBusy)));
     }
 
-    /// Only one worker is admitted at a time; the slot is free again once that worker ends.
+    /// Only one worker is admitted at a time, however many presses are refused while it runs; the slot is free again once that worker ends.
     #[test]
     fn one_worker_at_a_time() {
         let first = admit().expect("the first worker is admitted");
-        assert!(admit().is_none());
+        for _ in 0..3 {
+            assert!(admit().is_none());
+        }
         drop(first);
         assert!(admit().is_some());
     }
