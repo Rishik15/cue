@@ -32,7 +32,7 @@ static LEFT: AtomicU64 = AtomicU64::new(NO_READ);
 const NO_READ: u64 = u64::MAX;
 /// How many more updates `settle` waits through at most before the look, while the clipboard keeps moving.
 const LOOKS: u32 = 3;
-/// How long the clipboard must stay quiet after an update before the copy is looked at (`settle`). Firefox and Zen write one copy in two updates from the same copy command, back to back on their UI thread; 30 ms covers about two frames of a busy UI thread between them, while costing every read at most 30 ms on top of the logged 40-60 ms copies, well inside `READ_DEADLINE`.
+/// How long the clipboard must stay quiet after an update before the copy is looked at (`settle`). Firefox and Zen write one copy in two updates from the same copy command, back to back on their UI thread; 30 ms covers about two frames of a busy UI thread between them, while costing a quiet read one 30 ms window on top of the logged 40-60 ms copies; a clipboard that keeps moving costs up to `LOOKS` windows (90 ms), and no window runs past the read's deadline (`settle`).
 const SETTLE: Duration = Duration::from_millis(30);
 
 /// Reads the selection of `target` at once, without waiting for the shortcut's release (`platform::text_read::read` gives the order and the rules). Logs its `text: read` line, at once or, after no update by the deadline ("nothing" or a cancel) or an update the busy clipboard kept unread, when the grace ends. Input: the window-level target taken at the press (with `menu_open` set), the press (`Press::now` for a click) and the cancel (atomics only). Return: the result and its `Grace`, which the caller drops once it has shown the result: dropping it waits up to 1 s more for a late copy and puts the user's clipboard back over it. After no update by the deadline the barrier is already held when this returns, so a flow the caller admits next waits in its own read until the grace is over; never start another read on this thread before dropping the grace.
@@ -370,11 +370,14 @@ pub fn copy_over_read(text: &str) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{copy_keys, keys_unless_stopped, settle, wait_on, Owner, Waited, LOOKS, SETTLE};
-    use crate::input::Stop;
+    use super::super::clipboard::{set_data, set_plain_text, unicode_text, utf16_bytes, with_clipboard};
+    use super::{copy_keys, foreground, keys_unless_stopped, settle, wait_on, Clip, CopyBy, Desk, Owner, Waited, WinDesk, LOOKS, SETTLE};
+    use crate::input::{Press, Stop};
     use crate::platform::Target;
     use std::time::{Duration, Instant};
-    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::System::DataExchange::EmptyClipboard;
+    use windows::Win32::System::Ole::CF_UNICODETEXT;
     use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLIPBOARDUPDATE};
 
     /// A late clipboard update already queued when the grace's end (a new read) is already set is still counted, so its copy is put back; once returned it does not count again; with nothing queued the same end returns at once, and with no end the wait runs to its deadline. Safety: posts a message to the owner window this test made on its own thread.
@@ -397,25 +400,103 @@ mod tests {
         unsafe { PostMessageW(Some(windows::Win32::Foundation::HWND(hwnd as _)), WM_CLIPBOARDUPDATE, WPARAM(0), LPARAM(0)) }.expect("post");
     }
 
-    /// A quiet clipboard costs one `SETTLE` window; a second write inside it (Firefox's second update, before the look and the restore) is waited through, counted toward the proof and starts the window again, so the look and the restore take the last write; a deadline already past waits for nothing; a write after the window is left unheard for the look (the restore, conditional on the look's sequence, keeps it as a newer copy).
+    /// A quiet clipboard costs one `SETTLE` window; a write inside it (posted from another thread half a window in, as Firefox's second update) is waited through, counted toward the proof and starts the window again, so the wait lasts a full window after the write, not only to the end of the first; a deadline already past waits for nothing. Safety: posts from another thread to the window this test made.
     #[test]
-    fn a_second_write_within_the_window_is_part_of_the_copy() {
+    fn a_write_within_the_window_starts_it_again() {
         let owner = Owner::new().expect("owner window");
         let hwnd = owner.hwnd().0 as isize;
         let far = Instant::now() + Duration::from_secs(5);
         let start = Instant::now();
         assert_eq!(settle(&owner, far), 0);
         assert!(start.elapsed() >= SETTLE);
-        post(hwnd);
         let start = Instant::now();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(SETTLE / 2);
+            post(hwnd);
+        });
         assert_eq!(settle(&owner, far), 1, "the second write is part of the copy");
+        writer.join().expect("writer");
         assert_eq!(owner.updates(), 1, "and counts toward the proof");
-        assert!(start.elapsed() >= SETTLE, "the window starts again after it");
+        assert!(start.elapsed() >= SETTLE + SETTLE / 2, "the window starts again after the write");
         let start = Instant::now();
         assert_eq!(settle(&owner, start), 0);
         assert!(start.elapsed() < SETTLE, "a past deadline waits for nothing");
-        post(hwnd);
-        assert_eq!(owner.updates(), 1, "a write after the window is not part of the look");
+    }
+
+    /// The cancel of a read nobody stops. Return: None.
+    fn never() -> Option<Stop> {
+        None
+    }
+
+    /// Writes `text` to the real clipboard, owned by `owner` (None: with no owner window, as Readest copies). Safety: the clipboard is open while it is emptied and written.
+    fn write(owner: Option<HWND>, text: &str) {
+        with_clipboard(owner, || {
+            unsafe { EmptyClipboard() }.map_err(|e| e.to_string())?;
+            set_data(CF_UNICODETEXT.0 as u32, &utf16_bytes(text))
+        })
+        .expect("write the clipboard");
+    }
+
+    /// Puts `prior` on the real clipboard as the user's, then admits and borrows it with a `WinDesk` for `target`, as `read` does before the copy keys. Input: the target and the user's text. Return: the desk.
+    fn desk_over<'a>(target: &'a Target, prior: &str) -> WinDesk<'a> {
+        set_plain_text(prior).expect("the user's clipboard");
+        let mut desk = WinDesk {
+            target,
+            press: Press::now(),
+            cancel: &never,
+            id: 0,
+            listening: None,
+            borrow: None,
+            owner: None,
+            tx: None,
+            before: 0,
+            looked: 0,
+            heard: 0,
+            by: CopyBy::Keys,
+            sent: false,
+            until: Instant::now(),
+        };
+        desk.admit(false).expect("the clipboard gate");
+        desk.borrow().expect("borrow");
+        desk
+    }
+
+    /// Runs a copy written twice through the read's own wait, settle and look: "one" (by the writer's window, or with no owner when `first_owned` is false), then "two" by the writer's window 10 ms later, inside `SETTLE`. The writer's window lives until the look is done, as a copying app's does. Input: the desk. Return: the look.
+    fn copied_twice(desk: &mut WinDesk<'_>, first_owned: bool) -> Clip {
+        let (done, wait_done) = std::sync::mpsc::channel::<()>();
+        let writer = std::thread::spawn(move || {
+            let owner = Owner::new().expect("writer window");
+            write(first_owned.then_some(owner.hwnd()), "one");
+            std::thread::sleep(Duration::from_millis(10));
+            write(Some(owner.hwnd()), "two");
+            let _ = wait_done.recv();
+        });
+        assert!(matches!(desk.wait(Instant::now() + Duration::from_secs(1), false), Waited::Update(_)));
+        let clip = desk.clip(false).expect("look");
+        done.send(()).expect("writer");
+        writer.join().expect("writer");
+        clip
+    }
+
+    /// Against the real clipboard: a copy whose owner writes again 10 ms after its first write is read on that second write and the user's clipboard is put back after it; a second write by a foreign owner is looked at, refused and, as `judge` restores only a proved copy, left on the clipboard. The proof's foreground sign needs a foreground window (a headless session has none), so only the refusal is asserted unconditionally.
+    #[test]
+    fn a_second_write_is_read_and_restored_and_a_foreign_one_refused() {
+        let shown = foreground().window != 0;
+        let ours = Target { pid: std::process::id(), ..Target::default() };
+        let mut desk = desk_over(&ours, "prior");
+        let clip = copied_twice(&mut desk, true);
+        assert_eq!(clip.text.as_deref(), Some("two"), "the look takes the second write");
+        assert_eq!(clip.proved, shown);
+        assert!(desk.restore().is_some(), "restored over the second write");
+        drop(desk);
+        assert_eq!(unicode_text().as_deref(), Some("prior"), "the user's clipboard is back");
+        let elsewhere = Target { pid: 3, ..Target::default() };
+        let mut desk = desk_over(&elsewhere, "prior");
+        let clip = copied_twice(&mut desk, false);
+        assert_eq!(clip.text.as_deref(), Some("two"), "the look takes the foreign write");
+        assert!(!clip.proved, "a foreign final owner is refused");
+        drop(desk);
+        assert_eq!(unicode_text().as_deref(), Some("two"), "the foreign write stays");
     }
 
     /// A clipboard that keeps moving is waited through at most `LOOKS` times, then looked at anyway. Safety: posts from another thread to the window this test made.
