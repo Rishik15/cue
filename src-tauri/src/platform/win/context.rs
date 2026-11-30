@@ -1,14 +1,14 @@
 //! File: context.rs
 //! Purpose: Ask the focused text field about itself through Windows UI Automation: its identity, where its selection is on the screen, the few characters before the cursor (so a dictation can be fitted to them), and whether it is a password field.
 //! Every question uses one `Session` (COM, one automation object with a short timeout, the focused element), so a flow pays for UI Automation once and a hung target cannot hold it for seconds. Only the text pattern of the focused element is asked for; the element tree is never walked.
-//! Contents: focused_field / field_of — the focused element's runtime id and rebuild-proof key (own segment plus its ancestors'); Session — COM plus the automation object (released in that order), opened once per question with a short timeout (`open`, or `within` a budget); selected_lines / rects_of — one screen rectangle per visible line of the selection (no text read); focused_is_password; text_before_cursor — up to `LOOKBACK` characters before the caret or the start of the selection.
+//! Contents: focused_field / field_of — the focused element's runtime id and rebuild-proof key (own segment plus its ancestors'); Session — COM plus the automation object (released in that order), opened once per question only when its short timeouts are set (`open`, or `within` a budget); selected_lines / rects_of — one screen rectangle per visible line of the selection (no text read); focused_is_password; text_before_cursor — up to `LOOKBACK` characters before the caret or the start of the selection.
 //! All of them return None / false when the app does not expose its text (many do not), the field is a password field, or anything fails. Call from a worker thread: they talk to another process.
 
 use windows::core::Interface;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER, SAFEARRAY};
 use windows::Win32::System::Ole::{SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetLBound, SafeArrayGetUBound, SafeArrayUnaccessData};
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomation2, IUIAutomationElement, IUIAutomationTextPattern, IUIAutomationTextRange,
+    CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationElement, IUIAutomationTextPattern, IUIAutomationTextRange,
     TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit_Character, UIA_TextPatternId,
 };
 
@@ -37,14 +37,15 @@ impl Session {
         unsafe { Session::new(ms.clamp(1, TIMEOUT_MS)) }
     }
 
-    /// Safety: COM is initialised on this thread by the `Com` guard kept in the session.
+    /// Opens a session only when both timeouts are set: the automation object comes from `CUIAutomation8` (the class that carries `IUIAutomation2`; `CUIAutomation` only when 8 is not registered), and without a timeout a question to a hung app could block for seconds, so then UI Automation is not asked at all. Input: the timeout in ms. Return: the session. Safety: COM is initialised on this thread by the `Com` guard kept in the session.
     unsafe fn new(timeout_ms: u32) -> Option<Session> {
         let com = Com::init();
-        let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
-        if let Ok(more) = automation.cast::<IUIAutomation2>() {
-            let _ = more.SetConnectionTimeout(timeout_ms);
-            let _ = more.SetTransactionTimeout(timeout_ms);
-        }
+        let automation: IUIAutomation = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
+            .or_else(|_| CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER))
+            .ok()?;
+        let timed = automation.cast::<IUIAutomation2>().ok()?;
+        timed.SetConnectionTimeout(timeout_ms).ok()?;
+        timed.SetTransactionTimeout(timeout_ms).ok()?;
         Some(Session { automation, _com: com })
     }
 
@@ -188,8 +189,23 @@ unsafe fn field_of(session: &Session, element: &IUIAutomationElement) -> Option<
 
 #[cfg(test)]
 mod tests {
-    use super::rects_of;
+    use super::{rects_of, Session};
     use crate::platform::Rect;
+    use windows::core::Interface;
+    use windows::Win32::UI::Accessibility::IUIAutomation2;
+
+    /// A session opens on Windows and holds the timeouts it was asked for, clamped to the most a question may take, so no question it asks can block longer.
+    #[test]
+    fn a_session_holds_its_timeouts() {
+        for (asked, held) in [(40, 40), (0, 1), (10_000, super::TIMEOUT_MS)] {
+            let session = Session::within(asked).expect("UI Automation with timeouts");
+            let timed = session.automation.cast::<IUIAutomation2>().expect("IUIAutomation2");
+            unsafe {
+                assert_eq!(timed.ConnectionTimeout().expect("connection timeout"), held);
+                assert_eq!(timed.TransactionTimeout().expect("transaction timeout"), held);
+            }
+        }
+    }
 
     /// Each left, top, width, height group is one rectangle; an empty, a non-finite and a trailing partial group are left out.
     #[test]
