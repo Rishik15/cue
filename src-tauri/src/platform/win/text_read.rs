@@ -1,23 +1,23 @@
 //! File: win/text_read.rs
-//! Purpose: The Windows desk of the one selection read (`platform::text_read`): the release and modifier waits of the press board, the elevation and password checks, the clipboard gate, Notepad's menu, the borrow and change listener, the copy keys (Ctrl+Shift+C in a terminal), the update wait on the clipboard owner window, the origin proofs and the conditional restore. Writes the read's `text: read` line and the harness lines `selection: copied in`, `selection: no clipboard update`, `not provably` and `selection: the focus`.
-//! Contents: read — the read (after a press, or after a click with no release wait), returning its result and its `Grace`; Grace — the wait for a late copy, run when dropped; wake — a cancel wakes the gate waiters (a grace runs on: restore wins over cancel); WinDesk — the desk; end_grace — a new read ends a grace still running and waits for it (`BARRIER`); wait_on — the update wait, queued updates first; copy_keys — the copy chord for a window; baseline / copy_over_read — the clipboard the last read's restore left, and copy a result only over it.
+//! Purpose: The Windows desk of the one selection read (`platform::text_read`): the release and modifier waits of the press board, the elevation and password checks, the clipboard gate, Notepad's menu, the borrow and change listener, the copy keys (Ctrl+Shift+C in a terminal) or, when a menu may have the focus over Notepad's edit control, a copy message to that control, the update wait on the clipboard owner window, the origin proofs and the conditional restore. Writes the read's `text: read` line and the harness lines `selection: copied in`, `selection: no clipboard update`, `not provably` and `selection: the focus`.
+//! Contents: read — the read (after a press, or after a click with no release wait), returning its result and its `Grace`; Grace — the wait for a late copy, run when dropped; wake — a cancel wakes the gate waiters (a grace runs on: restore wins over cancel); WinDesk — the desk; end_grace — a new read ends a grace still running and waits for it (`BARRIER`); wait_on — the update wait, queued updates first; copy_keys — the copy chord for a window; copy_way / copy_message / in_menu — keys or a copy message, the message itself, and whether Notepad's menu has the focus; baseline / copy_over_read — the clipboard the last read's restore left, and copy a result only over it.
 
 use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, VK_C, VK_CONTROL};
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_NULL};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_COPY, WM_NULL};
 
 use super::borrow::{Borrow, Ours, Restored};
-use super::clipboard::{look_within, owner_window, sequence, HTML_BYTES, TEXT_BYTES};
+use super::clipboard::{look_within, sequence, HTML_BYTES, TEXT_BYTES};
 use super::clipboard_tx::origin::{accepted, descends_from, Signs};
 use super::clipboard_tx::owner::Listening;
 use super::clipboard_tx::{self, Owner, Tx};
-use super::focus::{foreground, press_target};
+use super::focus::{described, foreground, press_target};
 use super::insert::{ctrl_shift_chord, key_chord, send};
 use crate::input::{Press, Stop};
-use crate::platform::read_end::Miss;
+use crate::platform::read_end::{copy_by, focus_holds, CopyBy, Miss};
 use crate::platform::text_read::{self as core, Barrier, Clip, Desk, Ended, Waited, READ_DEADLINE};
 use crate::platform::{Read, Refusal, Target, Trigger};
 
@@ -30,7 +30,7 @@ static LEFT: AtomicU64 = AtomicU64::new(NO_READ);
 /// `LEFT` before any read restored the clipboard (no clipboard sequence is this large).
 const NO_READ: u64 = u64::MAX;
 
-/// Reads the selection of `target` once the shortcut's keys are up (`platform::text_read::read` gives the order and the rules). Logs its `text: read` line, at once or, after no update by the deadline ("nothing" or a cancel), when the grace ends. Input: the window-level target taken at the press (with `menu_open` set), what started the read and the cancel (atomics only). Return: the result and its `Grace`, which the caller drops once it has shown the result: dropping it waits up to 1 s more for a late copy and puts the user's clipboard back over it. After no update by the deadline the barrier is already held when this returns, so a flow the caller admits next waits in its own read until the grace is over; never start another read on this thread before dropping the grace.
+/// Reads the selection of `target` once the shortcut's keys are up (`platform::text_read::read` gives the order and the rules). Logs its `text: read` line, at once or, after no update by the deadline ("nothing" or a cancel) or an update the busy clipboard kept unread, when the grace ends. Input: the window-level target taken at the press (with `menu_open` set), what started the read and the cancel (atomics only). Return: the result and its `Grace`, which the caller drops once it has shown the result: dropping it waits up to 1 s more for a late copy and puts the user's clipboard back over it. After no update by the deadline the barrier is already held when this returns, so a flow the caller admits next waits in its own read until the grace is over; never start another read on this thread before dropping the grace.
 pub fn read<'a>(target: &'a Target, trigger: Trigger, cancel: &'a dyn Fn() -> Option<Stop>) -> (Read, Grace<'a>) {
     let id = end_grace();
     let (press, wait) = match trigger {
@@ -49,7 +49,8 @@ pub fn read<'a>(target: &'a Target, trigger: Trigger, cancel: &'a dyn Fn() -> Op
         tx: None,
         before: 0,
         looked: 0,
-        heard_by: 0,
+        heard: 0,
+        by: CopyBy::Keys,
         sent: false,
     };
     let mut ended = core::read(&mut desk, target, press.at, &BARRIER);
@@ -117,8 +118,10 @@ struct WinDesk<'a> {
     before: u32,
     /// The sequence the last copy read was at, which the restore is conditional on.
     looked: u32,
-    /// The clipboard owner window when the last update was heard (`read_failed` covers its renders).
-    heard_by: isize,
+    /// How many clipboard updates the waits have returned so far: a wait returns only on one after them.
+    heard: u32,
+    /// How the copy is asked for, decided again right before it goes out (`unchanged`).
+    by: CopyBy,
     sent: bool,
 }
 
@@ -205,7 +208,8 @@ impl Desk for WinDesk<'_> {
             return Err(Miss::ChangedBeforeSend);
         }
         let now = press_target();
-        if self.target.same_as(&now) && (self.target.focus == 0 || now.focus == self.target.focus) {
+        self.by = copy_way(self.target);
+        if self.target.same_as(&now) && focus_holds(self.by, self.target.focus, now.focus, || in_menu(self.target, now.focus)) {
             return Ok(());
         }
         crate::log::note(&format!(
@@ -218,17 +222,23 @@ impl Desk for WinDesk<'_> {
     fn send(&mut self) -> Result<(), String> {
         clipboard_tx::read_began(self.id, self.before);
         self.sent = true;
-        send(&copy_keys(self.target))
+        match self.by {
+            CopyBy::Keys => send(&copy_keys(self.target)),
+            CopyBy::Message => {
+                copy_message(self.target.focus);
+                Ok(())
+            }
+        }
     }
 
     fn wait(&mut self, until: Instant, grace: bool) -> Waited {
         let Ok(owner) = self.owner() else { return Waited::Timeout };
         let sent = Instant::now();
-        let waited = wait_on(owner, until, &|| grace && BARRIER.newer(self.id));
+        let waited = wait_on(owner, until, self.heard, &|| grace && BARRIER.newer(self.id));
         let updated = matches!(waited, Waited::Update(_));
         if updated {
+            self.heard = owner.updates();
             clipboard_tx::read_saw(self.id, sequence());
-            self.heard_by = owner_window();
         }
         match (updated, grace) {
             (true, false) => crate::log::note(&format!("selection: copied in {} ms", sent.elapsed().as_millis())),
@@ -245,7 +255,6 @@ impl Desk for WinDesk<'_> {
 
     fn clip(&mut self, late: bool) -> Result<Clip, String> {
         let Some(looked) = look_within(TEXT_BYTES, HTML_BYTES) else {
-            clipboard_tx::read_failed(self.id, self.heard_by);
             return Err("The clipboard is busy, so Cue could not read the selection.".to_string());
         };
         let owner = self.owner()?;
@@ -291,12 +300,12 @@ impl Desk for WinDesk<'_> {
     }
 }
 
-/// Waits on `owner`'s window messages for a clipboard update until `until`, or until `over` says the wait has ended. Updates already queued count before `over` is asked: messages are served first, and again after the wait, so an update that came just before a new read is never lost (its copy is then put back). Input: the owner window, the deadline and the end question. Return: how it ended.
-fn wait_on(owner: &Owner, until: Instant, over: &dyn Fn() -> bool) -> Waited {
+/// Waits on `owner`'s window messages for a clipboard update until `until`, or until `over` says the wait has ended. Updates already queued count before `over` is asked: messages are served first, and again after the wait, so an update that came just before a new read is never lost (its copy is then put back). Only an update after the `heard` already returned counts, so a copy the busy clipboard kept unread is tried again on the next update, not at once. Input: the owner window, the deadline, the updates already returned and the end question. Return: how it ended.
+fn wait_on(owner: &Owner, until: Instant, heard: u32, over: &dyn Fn() -> bool) -> Waited {
     owner.drain();
-    owner.pump_until(until, || owner.updates() > 0 || over());
+    owner.pump_until(until, || owner.updates() > heard || over());
     owner.drain();
-    match (owner.updates() > 0, over()) {
+    match (owner.updates() > heard, over()) {
         (true, _) => Waited::Update(Instant::now()),
         (false, true) => Waited::Ended,
         (false, false) => Waited::Timeout,
@@ -309,6 +318,33 @@ fn copy_keys(target: &Target) -> Vec<INPUT> {
         return ctrl_shift_chord(VK_C).to_vec();
     }
     key_chord(VK_CONTROL, VK_C).to_vec()
+}
+
+/// How to ask `target` for the copy (`read_end::copy_by`), judged on the control focused at the press only while that handle still belongs to the target's thread (Windows reuses the handles of closed windows). Input: the target. Return: the way.
+/// shortcut: an editor destroyed and its handle reused by another RichEdit on the same thread before a delayed worker sends is not detected, and the copy's proof is process-level; upgrade: compare a control identity, such as the UIA RuntimeId taken with the menu sample, if `text-access` shows it.
+fn copy_way(target: &Target) -> CopyBy {
+    let control = described(target.focus);
+    if target.focus == 0 || control.thread != target.thread {
+        return CopyBy::Keys;
+    }
+    copy_by(target.menu_open, &control.class)
+}
+
+/// Asks the control `window` to copy its selection (`WM_COPY`), waiting at most 200 ms for its answer (a hung app is not waited on). Every attempt counts as sent: with no answer the control may still be copying (a handler that began runs on after the timeout), so the read waits, proves, restores and keeps its grace as after the copy keys, and no answer is only logged. Input: the control's handle. Safety: a message with no pointers; a stale handle only fails.
+fn copy_message(window: isize) {
+    crate::log::note("selection: a menu may have the focus over Notepad's editor, copying by message");
+    let answered = unsafe { SendMessageTimeoutW(HWND(window as _), WM_COPY, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 200, None) }.0 != 0;
+    if !answered {
+        crate::log::note("selection: Notepad's editor gave no answer in 200 ms, waiting for its copy as if sent");
+    }
+}
+
+/// Whether Notepad's menu has the focus in the target: the focus window `focus` is the XAML input host (`InputSiteWindowClass`) of the target's thread and UI Automation names a top-level menu-bar item as the focused element (the Find box shares that host, so the class alone is not enough). Asked only for a copy message whose control lost the focus. Input: the target and the focus window now. Return: the answer.
+fn in_menu(target: &Target, focus: isize) -> bool {
+    let host = described(focus);
+    host.class == "InputSiteWindowClass"
+        && host.thread == target.thread
+        && super::context::focused_field().is_some_and(|field| super::menu::is_bar_item(&field.key))
 }
 
 /// The clipboard sequence the last read's restore left (`LEFT`), None before any. Return: the baseline a result may be copied over.
@@ -330,17 +366,18 @@ mod tests {
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLIPBOARDUPDATE};
 
-    /// A late clipboard update already queued when the grace's end (a new read) is already set is still counted, so its copy is put back; with nothing queued the same end returns at once, and with no end the wait runs to its deadline. Safety: posts a message to the owner window this test made on its own thread.
+    /// A late clipboard update already queued when the grace's end (a new read) is already set is still counted, so its copy is put back; once returned it does not count again; with nothing queued the same end returns at once, and with no end the wait runs to its deadline. Safety: posts a message to the owner window this test made on its own thread.
     #[test]
     fn a_queued_update_counts_before_the_end_of_the_grace() {
         let owner = Owner::new().expect("owner window");
         let far = Instant::now() + Duration::from_secs(5);
-        assert_eq!(wait_on(&owner, far, &|| true), Waited::Ended);
+        assert_eq!(wait_on(&owner, far, 0, &|| true), Waited::Ended);
         unsafe { PostMessageW(Some(owner.hwnd()), WM_CLIPBOARDUPDATE, WPARAM(0), LPARAM(0)) }.expect("post");
-        assert!(matches!(wait_on(&owner, far, &|| true), Waited::Update(_)));
+        assert!(matches!(wait_on(&owner, far, 0, &|| true), Waited::Update(_)));
+        assert_eq!(wait_on(&owner, far, 1, &|| true), Waited::Ended, "an update already returned does not count again");
         let owner = Owner::new().expect("owner window");
         let start = Instant::now();
-        assert_eq!(wait_on(&owner, start + Duration::from_millis(30), &|| false), Waited::Timeout);
+        assert_eq!(wait_on(&owner, start + Duration::from_millis(30), 0, &|| false), Waited::Timeout);
         assert!(start.elapsed() >= Duration::from_millis(30));
     }
 

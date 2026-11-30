@@ -1,6 +1,6 @@
 //! File: mod.rs
 //! Purpose: The clipboard transaction coordinator. One gate covers every Cue clipboard write and every injected input: a selection copy, a delivery, a rescue copy and a dictation copy each hold a `Tx`, so none can empty, restore or type over another's. Lock order: this gate first, the input lift second, never reversed.
-//! Contents: written_or_refused — an unconditional copy that was refused is an error; stage / write_once — one copy attempt with its formats prepared once; enter / enter_unless / Tx — take the gate (5 s, then Busy; a cancel ends the wait of `enter_unless`); wake_waits — a cancel wakes the gate's waiters; read_began / read_saw / read_failed / read_ended / inside_read — the sequence numbers of a selection read's own copies, which Notes skips; Tx — write plain text for the user through a real owner window, rolled back on failure and retried through `retry` only at the sequence its failed attempt left (copy_text, copy_text_unless_newer — the same only while no newer copy exists); owner — the clipboard owner window and the delayed-render offer; retry — the one paced retry; snapshot — all-or-refuse clipboard admission; staged — formats prepared before the clipboard is touched; gate — the lock with a deadline.
+//! Contents: written_or_refused — an unconditional copy that was refused is an error; stage / write_once — one copy attempt with its formats prepared once; enter / enter_unless / Tx — take the gate (5 s, then Busy; a cancel ends the wait of `enter_unless`); wake_waits — a cancel wakes the gate's waiters; read_began / read_saw / read_ended / inside_read — the sequence numbers of a selection read's own copies, which Notes skips; Tx — write plain text for the user through a real owner window, rolled back on failure and retried through `retry` only at the sequence its failed attempt left (copy_text, copy_text_unless_newer — the same only while no newer copy exists); owner — the clipboard owner window and the delayed-render offer; retry — the one paced retry; snapshot — all-or-refuse clipboard admission; staged — formats prepared before the clipboard is touched; gate — the lock with a deadline.
 
 pub mod gate;
 pub mod origin;
@@ -20,9 +20,9 @@ use windows::Win32::System::Ole::CF_UNICODETEXT;
 pub use owner::Owner;
 
 use super::borrow::Borrow;
-use super::clipboard::{owner_window, sequence, utf16_bytes, with_clipboard_within};
+use super::clipboard::{sequence, utf16_bytes, with_clipboard_within};
 use crate::lock::lock;
-use crate::platform::text_read::{Spans, GRACE};
+use crate::platform::text_read::Spans;
 use gate::{Gate, Held};
 use retry::retry_until;
 use snapshot::Snapshot;
@@ -61,7 +61,7 @@ pub fn wake_waits() {
 
 /// Selection read `id` sends its copy keys at clipboard sequence `before`: updates after it are the read's own until `read_ended`. Input: the read's number and the sequence.
 pub fn read_began(id: u64, before: u32) {
-    lock(&READING).began(id, before, Instant::now());
+    lock(&READING).began(id, before);
 }
 
 /// Selection read `id` saw the clipboard at sequence `seq` (the update it heard, the copy it read, its restore), even when it could not read the clipboard after. Input: the read's number and the sequence.
@@ -69,19 +69,14 @@ pub fn read_saw(id: u64, seq: u32) {
     lock(&READING).saw(id, seq);
 }
 
-/// Selection read `id` heard its copy's update (clipboard owner `owner` then) but could not read the clipboard: for `GRACE`, later sequences by that owner are renders of the copy for another program and stay the read's. Input: the read's number and the owner.
-pub fn read_failed(id: u64, owner: isize) {
-    lock(&READING).failed(id, owner, Instant::now() + GRACE);
-}
-
 /// Selection read `id` has ended: its span closes at the last sequence it saw; other reads' spans are left alone. Input: the read's number.
 pub fn read_ended(id: u64) {
     lock(&READING).ended(id);
 }
 
-/// Whether the clipboard update at sequence `seq` came from inside a Cue selection read (from its copy keys to the last sequence it saw, or a render of a failed read's copy by the same owner within `GRACE`), so a note collecting copies skips it. Ask in the same clipboard open that read `seq`, so no later read can have moved past it. Input: the sequence. Return: the answer.
+/// Whether the clipboard update at sequence `seq` came from inside a Cue selection read (from its copy keys to the last sequence it saw,), so a note collecting copies skips it. Ask in the same clipboard open that read `seq`, so no later read can have moved past it. Input: the sequence. Return: the answer.
 pub fn inside_read(seq: u32) -> bool {
-    lock(&READING).covers(seq, owner_window(), Instant::now())
+    lock(&READING).covers(seq)
 }
 
 impl Tx {

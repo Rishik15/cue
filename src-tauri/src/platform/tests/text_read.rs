@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::input::Stop;
 use crate::platform::read_end::Miss;
-use crate::platform::text_read::{grace, in_place, read, Barrier, Clip, Desk, Ended, Spans, Waited, GRACE};
+use crate::platform::text_read::{grace, in_place, read, Barrier, Clip, Desk, Ended, Spans, Waited};
 use crate::platform::{Read, ReadOutcome, Refusal, Target};
 
 /// Milliseconds as a duration.
@@ -33,6 +33,12 @@ struct Fake {
     send: Result<(), String>,
     /// The clipboard update, ms after the send.
     update: Option<u64>,
+    /// A second update (a render of the same copy), ms after the send.
+    more: Option<u64>,
+    /// How many updates a wait already returned (each comes once).
+    delivered: usize,
+    /// How many clipboard reads find the clipboard busy before one opens.
+    clip_busy: u32,
     /// A new read ending the grace, ms after the send.
     ended: Option<u64>,
     clip: Clip,
@@ -61,6 +67,9 @@ impl Fake {
             unchanged: Ok(()),
             send: Ok(()),
             update: Some(40),
+            more: None,
+            delivered: 0,
+            clip_busy: 0,
             ended: None,
             clip: Clip { proved: true, text: Some("hello".into()), html: Some("<b>hello</b>".into()), too_large: false },
             front: None,
@@ -167,11 +176,12 @@ impl Desk for Fake {
         self.step(if grace { "grace" } else { "wait" });
         let sent = self.sent.expect("a wait follows the send");
         let until = until - self.start;
-        let update = self.update.map(|n| sent + ms(n)).filter(|at| *at <= until);
+        let update = self.update.iter().chain(&self.more).nth(self.delivered).map(|n| sent + ms(*n)).filter(|at| *at <= until);
         let ended = self.ended.map(|n| sent + ms(n)).filter(|at| grace && *at <= until);
         match (update, ended) {
             (Some(at), e) if e.is_none_or(|e| at <= e) => {
                 self.now = self.now.max(at);
+                self.delivered += 1;
                 Waited::Update(self.start + at)
             }
             (_, Some(at)) => {
@@ -186,6 +196,10 @@ impl Desk for Fake {
     }
     fn clip(&mut self, late: bool) -> Result<Clip, String> {
         self.step("clip");
+        if self.clip_busy > 0 {
+            self.clip_busy -= 1;
+            return Err("busy".into());
+        }
         let Some((front, owner)) = &self.front else { return Ok(self.clip.clone()) };
         let proved = in_place(&target(), front, CUE, late) && *owner == target().pid;
         Ok(Clip { proved, ..self.clip.clone() })
@@ -425,6 +439,40 @@ fn a_cancelled_read_still_restores_a_late_copy() {
     assert_eq!(steps[steps.len() - 5..], ["grace", "admit", "clip", "restore", "dropped"]);
 }
 
+/// The update came but another program kept the clipboard busy: the read fails at once, with the gate freed and the barrier held, and its grace reads the copy again at the grace's end and puts the user's clipboard back over it when proved.
+#[test]
+fn a_busy_clipboard_read_is_retried_in_the_grace() {
+    let mut fake = Fake { clip_busy: 1, ..Fake::happy() };
+    let ended = go(&mut fake);
+    assert!(matches!(ended.read, Read::Refused(Refusal::Failed(_))));
+    assert_eq!(ended.trace.outcome, ReadOutcome::Error);
+    assert!(ended.waits_for_late());
+    assert!(fake.steps().ends_with(&["wait", "clip", "free"]));
+    let (late, steps) = after(fake, ended);
+    assert_eq!(late, None);
+    assert_eq!(steps[steps.len() - 5..], ["grace", "admit", "clip", "restore", "dropped"]);
+}
+
+/// A render of the same copy (a second update at 600 ms) while the clipboard is still busy is a new try; still busy, the gate is freed and the grace waits on, and the try at its end reads the copy (`late` names the render).
+#[test]
+fn a_busy_read_tries_again_on_each_update_and_at_the_end() {
+    let mut fake = Fake { clip_busy: 2, more: Some(600), ..Fake::happy() };
+    let ended = go(&mut fake);
+    let (late, steps) = after(fake, ended);
+    assert_eq!(late, Some(ms(600)));
+    assert_eq!(steps[steps.len() - 9..], ["grace", "admit", "clip", "free", "grace", "admit", "clip", "restore", "dropped"]);
+}
+
+/// A clipboard busy through the whole grace is given up at its end: nothing is restored and the desk goes.
+#[test]
+fn a_clipboard_busy_through_the_grace_is_given_up() {
+    let mut fake = Fake { clip_busy: 9, ..Fake::happy() };
+    let ended = go(&mut fake);
+    let (_, steps) = after(fake, ended);
+    assert!(!steps.contains(&"restore"));
+    assert_eq!(steps[steps.len() - 5..], ["grace", "admit", "clip", "free", "dropped"]);
+}
+
 /// The sentences each refusal shows: a password field and a focus that moved show nothing.
 #[test]
 fn each_refusal_has_its_sentence() {
@@ -439,71 +487,71 @@ fn each_refusal_has_its_sentence() {
 #[test]
 fn notes_skip_only_updates_inside_a_read() {
     let mut spans = Spans::new();
-    spans.began(1, 10, Instant::now());
-    assert!(!covered(&spans, 10));
-    assert!(covered(&spans, 11) && covered(&spans, 500));
+    spans.began(1, 10);
+    assert!(!spans.covers(10));
+    assert!(spans.covers(11) && spans.covers(500));
     spans.saw(1, 12);
     spans.ended(1);
-    assert!(covered(&spans, 11) && covered(&spans, 12));
-    assert!(!covered(&spans, 10) && !covered(&spans, 13));
+    assert!(spans.covers(11) && spans.covers(12));
+    assert!(!spans.covers(10) && !spans.covers(13));
 }
 
 /// An earlier read's cleanup that ends after a later read opened its span leaves that span open, so the later read's copy is still kept out of Notes.
 #[test]
 fn an_earlier_read_never_closes_a_later_span() {
     let mut spans = Spans::new();
-    spans.began(1, 10, Instant::now());
-    spans.began(2, 20, Instant::now());
+    spans.began(1, 10);
+    spans.began(2, 20);
     spans.ended(1);
-    assert!(covered(&spans, 21) && covered(&spans, 400));
+    assert!(spans.covers(21) && spans.covers(400));
 }
 
 /// The watcher takes the first read's copy (11); that read restores (12) and ends, and a second read opens its span at 12 before the watcher classifies 11: the copy is still the first read's and stays out of Notes.
 #[test]
 fn a_delayed_watcher_still_finds_an_earlier_reads_copy() {
     let mut spans = Spans::new();
-    spans.began(1, 10, Instant::now());
+    spans.began(1, 10);
     spans.saw(1, 11);
     spans.saw(1, 12);
     spans.ended(1);
-    spans.began(2, 12, Instant::now());
-    assert!(covered(&spans, 11));
-    assert!(covered(&spans, 12), "the first read's restore");
+    spans.began(2, 12);
+    assert!(spans.covers(11));
+    assert!(spans.covers(12), "the first read's restore");
 }
 
 /// A read closes its span at the last sequence it saw (its restore): a user copy that comes after the restore, before the read's cleanup ran, is collected.
 #[test]
 fn a_copy_after_the_restore_is_the_users() {
     let mut spans = Spans::new();
-    spans.began(1, 10, Instant::now());
+    spans.began(1, 10);
     spans.saw(1, 12);
     spans.ended(1);
-    assert!(!covered(&spans, 13));
-    assert!(!covered(&spans, 10));
+    assert!(!spans.covers(13));
+    assert!(!spans.covers(10));
 }
 
 /// The read heard its copy's update (11) but another program kept the clipboard busy, so the copy was never read or restored: the span still ends at 11, and the watcher that retries later skips it.
 #[test]
 fn an_update_heard_but_never_read_stays_the_reads() {
     let mut spans = Spans::new();
-    spans.began(1, 10, Instant::now());
+    spans.began(1, 10);
     spans.saw(1, 11);
     spans.ended(1);
-    assert!(covered(&spans, 11));
+    assert!(spans.covers(11));
 }
 
 /// A read whose restore failed leaves its copy (11) on the clipboard; any number of later reads that changed nothing begin and end at 11, and the watcher that finally captures 11 still finds it inside the first read. The spans stay few.
 #[test]
 fn a_copy_still_on_the_clipboard_stays_the_reads_after_any_number_of_reads() {
     let mut spans = Spans::new();
-    spans.began(1, 10, Instant::now());
+    spans.began(1, 10);
     spans.saw(1, 11);
     spans.ended(1);
     for read in 2..=20 {
-        spans.began(read, 11, Instant::now());
+        spans.began(read, 11);
         spans.ended(read);
     }
-    assert!(covered(&spans, 11));
+    assert!(spans.covers(11));
     assert!(spans.len() <= 2);
 }
 
@@ -511,35 +559,12 @@ fn a_copy_still_on_the_clipboard_stays_the_reads_after_any_number_of_reads() {
 #[test]
 fn spans_the_clipboard_moved_past_are_dropped() {
     let mut spans = Spans::new();
-    spans.began(1, 10, Instant::now());
+    spans.began(1, 10);
     spans.saw(1, 12);
     spans.ended(1);
-    spans.began(2, 13, Instant::now());
-    assert!(!covered(&spans, 11));
+    spans.began(2, 13);
+    assert!(!spans.covers(11));
     assert_eq!(spans.len(), 1);
-}
-
-/// The read heard its copy's update (11) but another program kept the clipboard busy, so the read failed; that program then had the target render the same copy, which moved the sequence to 12. The watcher that delivers 12 within the grace, with the same owner, skips it; a copy by another owner, or after the grace, is collected.
-#[test]
-fn a_render_after_a_failed_read_stays_the_reads() {
-    let mut spans = Spans::new();
-    let failed = Instant::now();
-    spans.began(1, 10, failed);
-    spans.saw(1, 11);
-    spans.failed(1, TARGET_OWNER, failed + GRACE);
-    spans.ended(1);
-    spans.began(2, 12, failed + Duration::from_millis(300));
-    assert!(spans.covers(12, TARGET_OWNER, failed + Duration::from_millis(400)), "the render of the same copy");
-    assert!(!spans.covers(12, 99, failed + Duration::from_millis(400)), "another program's copy");
-    assert!(!spans.covers(12, TARGET_OWNER, failed + GRACE), "after the grace");
-}
-
-/// The clipboard owner of the target's copy in the render test.
-const TARGET_OWNER: isize = 7;
-
-/// Whether `spans` cover `seq` for a copy by an owner no failed read heard, asked now. Input: the spans and the sequence. Return: the answer.
-fn covered(spans: &Spans, seq: u32) -> bool {
-    spans.covers(seq, 0, Instant::now())
 }
 
 /// The foreground sign: the target's window always counts; a window of Cue's own process counts only for a late copy (the Search window a lookup opened at the deadline took the foreground); another window, or none, never does.

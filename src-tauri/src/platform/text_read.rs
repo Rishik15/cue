@@ -1,6 +1,6 @@
 //! File: platform/text_read.rs
 //! Purpose: The one way Cue reads a selection, decided here over the signals a desk reports, with no operating system call: wait for the shortcut's release, refuse an administrator app or a password field before any key, take the clipboard gate, leave a menu the shortcut's Alt opened, borrow the clipboard and listen, check the keys, the clipboard and the focus right before the copy keys, wait at most `READ_DEADLINE` for the update, use it only when proved, put the user's clipboard back; and after no update by the deadline ("nothing" or a cancel), a short grace in which a late copy is still put back. The Windows desk (`win::text_read`) gives the signals; tests give scripted ones.
-//! Contents: READ_DEADLINE / GRACE; Desk — the signals and steps a read needs; Waited — how a wait for the update ended; Clip — what the clipboard held after the update; Ended — a read's result and trace, with the moment the copy keys went out when a late copy may still come (`waits_for_late`); read / Halt / ready / copy / judge — the read, why it ends before the copy keys, the steps before them, the copy and what it means; grace — the wait for a late copy, then the desk and the barrier go; in_place — the foreground sign of a copy's proof; Barrier / Hold — a new read waits for a running grace to be over; grace — the wait for a late copy; Span — the clipboard sequence numbers a read's own copies fall in (Notes skips them); Spans — the spans of the reads whose copies may still be on the clipboard, dropped once the clipboard moved past them (a failed read also covers renders of its copy by the same owner for `GRACE`).
+//! Contents: READ_DEADLINE / GRACE; Desk — the signals and steps a read needs; Waited — how a wait for the update ended; Clip — what the clipboard held after the update; Ended — a read's result and trace, with the moment the copy keys went out when a late copy may still come (`waits_for_late`); read / Halt / ready / copy / judge — the read, why it ends before the copy keys, the steps before them, the copy and what it means; grace / put_back — the wait for a late copy (and the retries of a copy a busy clipboard kept unread), then the desk and the barrier go; in_place — the foreground sign of a copy's proof; Barrier / Hold — a new read waits for a running grace to be over; grace — the wait for a late copy; Span — the clipboard sequence numbers a read's own copies fall in (Notes skips them); Spans — the spans of the reads whose copies may still be on the clipboard, dropped once the clipboard moved past them.
 
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -81,7 +81,8 @@ pub(crate) struct Ended<'b> {
     pub at: Instant,
     /// The clipboard sequence this read's restore left when it put the user's clipboard back: Cue's own value, the only one a result may later be copied over. None when nothing was restored (no copy, an unproved one, a newer copy kept, a failed restore).
     pub left: Option<u32>,
-    pending: Option<(Instant, Hold<'b>)>,
+    /// The moment the copy keys went out, the held barrier, and whether an update already came that could not be read (the clipboard was busy).
+    pending: Option<(Instant, Hold<'b>, bool)>,
 }
 
 impl Ended<'_> {
@@ -140,7 +141,7 @@ fn ready(desk: &mut impl Desk, released: Option<Instant>) -> Result<(), Halt> {
     }
 }
 
-/// Sends the copy keys and waits for the update until the deadline; no update (nothing or a cancel) holds the barrier. Input: the desk, the target and the barrier. Return: the result.
+/// Sends the copy keys and waits for the update until the deadline; no update (nothing or a cancel), or an update the busy clipboard kept from being read, holds the barrier for `grace`. Input: the desk, the target and the barrier. Return: the result.
 fn copy<'b>(desk: &mut impl Desk, target: &Target, barrier: &'b Barrier) -> Ended<'b> {
     if desk.send().is_err() {
         return end(desk, Read::Refused(Refusal::SendFailed), ReadOutcome::SendFailed);
@@ -151,15 +152,21 @@ fn copy<'b>(desk: &mut impl Desk, target: &Target, barrier: &'b Barrier) -> Ende
         desk.free();
         let (read, outcome) =
             desk.stopped().map_or((Read::Nothing, ReadOutcome::Timeout), |stop| (Read::Cancelled(stop), outcome_of_stop(stop)));
-        let pending = Some((sent, barrier.hold()));
+        let pending = Some((sent, barrier.hold(), false));
         return Ended { read, trace: ReadTrace::ended(outcome), at, left: None, pending };
     };
-    let (read, outcome, left) = match desk.clip(false) {
-        Ok(clip) => judge(desk, clip, target),
-        Err(why) => (Read::Refused(Refusal::Failed(why)), ReadOutcome::Error, None),
+    let (read, outcome, left, pending) = match desk.clip(false) {
+        Ok(clip) => {
+            let (read, outcome, left) = judge(desk, clip, target);
+            (read, outcome, left, None)
+        }
+        Err(why) => {
+            desk.free();
+            (Read::Refused(Refusal::Failed(why)), ReadOutcome::Error, None, Some((sent, barrier.hold(), true)))
+        }
     };
     let (read, outcome) = desk.stopped().map_or((read, outcome), |stop| (Read::Cancelled(stop), outcome_of_stop(stop)));
-    Ended { read, trace: ReadTrace { copy: Some(at - sent), ..ReadTrace::ended(outcome) }, at: desk.now(), left, pending: None }
+    Ended { read, trace: ReadTrace { copy: Some(at - sent), ..ReadTrace::ended(outcome) }, at: desk.now(), left, pending }
 }
 
 /// What a copy that came means, restoring the user's clipboard over it only when it is proved the target's. Input: the desk, the copy and the target. Return: the result, its outcome and the sequence the restore left (`Ended::left`).
@@ -177,19 +184,43 @@ fn judge(desk: &mut impl Desk, clip: Clip, target: &Target) -> (Read, ReadOutcom
     }
 }
 
-/// After a read that had no update in time (nothing, or a cancel): waits up to `GRACE` past the deadline for a late update, which is put back (gate taken again, only when proved, unless something newer came); a new read ends the wait, after restoring an update that had already come, and a cancel does not. Then the desk is dropped (its listener, borrow and owner window go) and only then the barrier is let go, so a new read never overlaps any of it. Any other read only drops its desk. A late restore leaves no baseline (`Ended::left` stays None), so a later fallback keeps its result rather than overwrite. Input: the desk (consumed) and the read. Return: its trace with the late time (from the copy keys).
+/// After a read that had no update in time (nothing, or a cancel), or whose update could not be read because another program kept the clipboard busy: waits up to `GRACE` past the deadline for a late update, which is put back (gate taken again, only when proved, unless something newer came); a new read ends the wait, after restoring an update that had already come, and a cancel does not. An update still unread because the clipboard is busy is tried again on each later update (a render of the copy) and once when the wait ends, with no other wake-up, so the read's span reaches every sequence it read.
+/// shortcut: a render of the copy that becomes visible only after the grace's last try is outside the read's span, so Notes may collect it; upgrade: keep the span open until the clipboard is first read successfully after the read, if that case shows up in `text-access`. Then the desk is dropped (its listener, borrow and owner window go) and only then the barrier is let go, so a new read never overlaps any of it. Any other read only drops its desk. A late restore leaves no baseline (`Ended::left` stays None), so a later fallback keeps its result rather than overwrite. Input: the desk (consumed) and the read. Return: its trace with the late time (from the copy keys).
 pub(crate) fn grace<D: Desk>(mut desk: D, ended: Ended) -> ReadTrace {
     let mut trace = ended.trace;
-    let Some((sent, hold)) = ended.pending else { return trace };
-    if let Waited::Update(at) = desk.wait(sent + READ_DEADLINE + GRACE, true) {
-        trace.late = Some(at - sent);
-        if desk.admit(false).is_ok() && desk.clip(true).is_ok_and(|clip| clip.proved) {
-            let _ = desk.restore();
+    let Some((sent, hold, mut unread)) = ended.pending else { return trace };
+    loop {
+        let waited = desk.wait(sent + READ_DEADLINE + GRACE, true);
+        if let Waited::Update(at) = waited {
+            trace.late.get_or_insert(at - sent);
+            unread = true;
+        }
+        if !unread || put_back(&mut desk) || !matches!(waited, Waited::Update(_)) {
+            break;
         }
     }
     drop(desk);
     drop(hold);
     trace
+}
+
+/// Reads an update under the gate again and puts the user's clipboard back over it when proved. Input: the desk. Return: false when the clipboard was still busy (the gate is freed for the next try), true when it is settled.
+fn put_back(desk: &mut impl Desk) -> bool {
+    if desk.admit(false).is_err() {
+        return true;
+    }
+    match desk.clip(true) {
+        Ok(clip) => {
+            if clip.proved {
+                let _ = desk.restore();
+            }
+            true
+        }
+        Err(_) => {
+            desk.free();
+            false
+        }
+    }
 }
 
 /// The foreground sign of a copy's proof: the target's window is still in front, or, for a late copy (`late`, in the grace), a window of Cue's own process is: the dictionary opens its Search window at the deadline and it takes the foreground, and the user cannot copy in the target meanwhile without bringing the target back. The other signs (one update, the owner in the target's process) still have to agree. Input: the target, the foreground now, Cue's process id and whether the copy is late. Return: the answer; an unknown foreground (window 0) never passes.
@@ -271,29 +302,23 @@ fn outcome_of_refusal(refusal: &Refusal) -> ReadOutcome {
     }
 }
 
-/// The clipboard sequence numbers a read's own copies fall in: after the number at the copy keys, up to the last one the read saw (any number while it runs), with the read's number so only that read moves or closes it. After a failed read (`render`), also any later sequence by the same clipboard owner until a deadline: another program may still have the target render that copy, which moves the sequence.
+/// The clipboard sequence numbers a read's own copies fall in: after the number at the copy keys, up to the last one the read saw (any number while it runs), with the read's number so only that read moves or closes it.
 #[derive(Clone, Copy, Debug)]
 struct Span {
     read: u64,
     from: u32,
     to: u32,
     open: bool,
-    render: Option<(isize, Instant)>,
 }
 
 impl Span {
-    /// Whether the update at sequence `seq`, owned by clipboard owner `owner`, seen at `now`, came from inside the read. Input: the number, the owner and the moment. Return: the answer.
-    fn covers(&self, seq: u32, owner: isize, now: Instant) -> bool {
-        seq > self.from && (self.open || seq <= self.to || self.rendering(now).is_some_and(|by| by == owner))
-    }
-
-    /// The owner whose renders still count as this read's at `now`, if any. Input: the moment. Return: the owner.
-    fn rendering(&self, now: Instant) -> Option<isize> {
-        self.render.filter(|&(_, until)| now < until).map(|(owner, _)| owner)
+    /// Whether the update at sequence `seq` came from inside the read. Input: the number. Return: the answer.
+    fn covers(&self, seq: u32) -> bool {
+        seq > self.from && (self.open || seq <= self.to)
     }
 }
 
-/// The spans of the reads whose copies may still be on the clipboard. The watcher classifies a copy in the same clipboard open that reads its sequence, so the sequence is at least the one any later read began at: a closed span below that, or an empty one, can never match again and is dropped when a read begins, unless a failed read's render deadline still runs. A copy a failed restore left on the clipboard stays covered through any number of later reads, and the list stays a few entries.
+/// The spans of the reads whose copies may still be on the clipboard. The watcher classifies a copy in the same clipboard open that reads its sequence, so the sequence is at least the one any later read began at: a closed span below that, or an empty one, can never match again and is dropped when a read begins. A copy a failed restore left on the clipboard stays covered through any number of later reads, and the list stays a few entries.
 pub(crate) struct Spans(Vec<Span>);
 
 impl Spans {
@@ -302,23 +327,16 @@ impl Spans {
         Spans(Vec::new())
     }
 
-    /// Read `read` sends its copy keys at sequence `from`, the clipboard's sequence now (`now`); closed spans that cannot match from here on are dropped. Input: the read's number, the sequence and the moment.
-    pub fn began(&mut self, read: u64, from: u32, now: Instant) {
-        self.0.retain(|span| span.open || span.rendering(now).is_some() || (span.to >= from && span.to > span.from));
-        self.0.push(Span { read, from, to: from, open: true, render: None });
+    /// Read `read` sends its copy keys at sequence `from`, the clipboard's sequence now; closed spans that cannot match from here on are dropped. Input: the read's number and the sequence.
+    pub fn began(&mut self, read: u64, from: u32) {
+        self.0.retain(|span| span.open || (span.to >= from && span.to > span.from));
+        self.0.push(Span { read, from, to: from, open: true });
     }
 
     /// Read `read` saw the clipboard at sequence `seq` (the update it heard, the copy it read, its restore): its span reaches at least that far once it ends. Input: the read's number and the sequence.
     pub fn saw(&mut self, read: u64, seq: u32) {
         for span in self.0.iter_mut().filter(|span| span.read == read) {
             span.to = span.to.max(seq);
-        }
-    }
-
-    /// Read `read` heard its copy but could not read it: until `until`, later sequences by clipboard owner `owner` (the one at the update) are renders of that copy and stay the read's. Input: the read's number, the owner and the deadline.
-    pub fn failed(&mut self, read: u64, owner: isize, until: Instant) {
-        for span in self.0.iter_mut().filter(|span| span.read == read) {
-            span.render = Some((owner, until));
         }
     }
 
@@ -329,9 +347,9 @@ impl Spans {
         }
     }
 
-    /// Whether the update at sequence `seq`, owned by `owner`, seen at `now`, came from inside any kept read. Input: the number, the owner and the moment. Return: the answer.
-    pub fn covers(&self, seq: u32, owner: isize, now: Instant) -> bool {
-        self.0.iter().any(|span| span.covers(seq, owner, now))
+    /// Whether the update at sequence `seq` came from inside any kept read. Input: the number. Return: the answer.
+    pub fn covers(&self, seq: u32) -> bool {
+        self.0.iter().any(|span| span.covers(seq))
     }
 
     /// How many spans are kept. Return: the count.

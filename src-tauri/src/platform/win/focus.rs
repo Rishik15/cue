@@ -1,6 +1,6 @@
 //! File: focus.rs
 //! Purpose: Which window has the keyboard, and bringing one back to the front before text is sent to it.
-//! Contents: press_target — the window-level token of a shortcut press, cheap enough for the effects thread; target_now / foreground / capture_target — the window, process, thread and focused element keys would go to; window_owner — the process and thread that own a window now; foreground_window — identifies the window that has focus; raise_window — ask once for a window to be the foreground, without waiting on it; raise_and_confirm / woke — ask once and wait, woken by the foreground-change event, until it took or a short limit passed; focus_window — bring a window to the front and wait until its control holds the keyboard (logged in `cue.log`).
+//! Contents: press_target — the window-level token of a shortcut press, cheap enough for the effects thread; target_now / foreground / capture_target — the window, process, thread and focused element keys would go to; window_owner / described — the process and thread that own a window now (and its class); foreground_window — identifies the window that has focus; raise_window — ask once for a window to be the foreground, without waiting on it; raise_and_confirm / woke — ask once and wait, woken by the foreground-change event, until it took or a short limit passed; focus_window — bring a window to the front and wait until its control holds the keyboard (logged in `cue.log`).
 
 use std::mem::size_of;
 use std::time::{Duration, Instant};
@@ -135,9 +135,14 @@ pub fn foreground() -> Target {
     if window.is_invalid() {
         return Target::default();
     }
+    described(window.0 as isize)
+}
+
+/// `window_owner` with the window's class (empty, and process and thread 0, when it no longer exists). Input: the window handle. Return: the window. Safety: plain window queries; the class buffer is a local array; a stale handle only returns 0.
+pub fn described(window: isize) -> Target {
     let mut buffer = [0u16; 128];
-    let len = unsafe { GetClassNameW(window, &mut buffer) }.max(0) as usize;
-    Target { class: String::from_utf16_lossy(&buffer[..len]), ..window_owner(window.0 as isize) }
+    let len = unsafe { GetClassNameW(HWND(window as _), &mut buffer) }.max(0) as usize;
+    Target { class: String::from_utf16_lossy(&buffer[..len]), ..window_owner(window) }
 }
 
 /// The window with the process and thread that own it now, so a kept handle can be checked before use (Windows reuses the handles of closed windows). Input: the window handle. Return: the window, and process and thread 0 when it no longer exists. Safety: a plain handle query; a stale handle only returns 0.
