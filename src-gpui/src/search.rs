@@ -135,14 +135,14 @@ impl SearchView {
         }
     }
 
-    /// The window took or lost the keyboard: a loss after it held it closes it (ADR 0023). Input: the window and the context.
+    /// The window took or lost the keyboard: a loss after it held it closes it (ADR 0023), unless the window is still in front (a passing loss while Windows settles the raise, which Cue's webview window also sees and ignores). Input: the window and the context.
     fn activation(&mut self, window: &mut Window, _: &mut Context<Self>) {
         if window.is_window_active() {
             if !self.held {
                 host::note(&format!("dictionary: search window has the keyboard at {} ms", self.pressed.elapsed().as_millis()));
             }
             self.held = true;
-        } else if self.held {
+        } else if self.held && !crate::platform::in_front(window) {
             send(Event::Close(self.id));
         }
     }

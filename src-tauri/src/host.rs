@@ -7,7 +7,7 @@ use std::path::PathBuf;
 pub use crate::dictionary::headless as dictionary;
 pub use crate::input::{start_headless as start_input, wake_waiters, Hooks, Input, Press, Stop};
 pub use crate::placement::{centred, grown, place, to_px, Anchor, Kind, Placed, Request, Side, ARROW_INSET, ARROW_OFFSET};
-pub use crate::platform::{in_front, watch_front, FrontWatch, Rect};
+pub use crate::platform::{in_front, raise_window, watch_front, FrontWatch, Rect};
 
 /// Cue's app id (`tauri.conf.json`): its data folders are named after it, so this executable reads the same settings, packs and Looked Up.
 const IDENTIFIER: &str = "dev.cue.app";

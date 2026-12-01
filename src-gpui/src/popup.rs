@@ -145,7 +145,7 @@ pub fn open_card(cx: &mut App, id: u64, entry: Entry, anchor: Anchor, (rtl, sour
     }
 }
 
-/// Builds Search window `id` at its fixed 360 by 360 dip beside the anchor (centred when there is none); it takes the keyboard. Input: the app, its number, the anchor, the recent words with whether a pack is installed, and the moment of the press. Return: none; a failure is logged.
+/// Builds Search window `id` at its fixed 360 by 360 dip beside the anchor (centred when there is none); it takes the keyboard (raised past the foreground lock). Input: the app, its number, the anchor, the recent words with whether a pack is installed, and the moment of the press. Return: none; a failure is logged.
 pub fn open_search(cx: &mut App, id: u64, anchor: Anchor, (recent, pack): (Vec<Recent>, bool), pressed: Instant) {
     let Some(at) = placed(&anchor, Kind::Search, (SEARCH, SEARCH), false) else {
         return host::note("dictionary: no room for the search window");
@@ -157,6 +157,7 @@ pub fn open_search(cx: &mut App, id: u64, anchor: Anchor, (recent, pack): (Vec<R
     let book = std::sync::Arc::new(host::dictionary::book());
     let result = gpui_kit::open_window(opts, cx, |window, cx| {
         crate::platform::borderless(window);
+        crate::platform::raise(window);
         cx.new(|cx| SearchView::new(id, (recent, pack, book), pressed, window, cx))
     });
     built(cx, result, id, false);

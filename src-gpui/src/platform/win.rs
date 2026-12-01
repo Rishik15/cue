@@ -1,6 +1,6 @@
 //! File: platform/win.rs
 //! Purpose: The Win32 side of the dictionary windows: no frame drawn by the desktop (GPUI's PopUp is created as an overlapped window, so Windows 11's compositor draws its 1 px border and rounds its corners round the transparent margin, upstream zed #61508), a Card that a click never activates (`WS_EX_NOACTIVATE`, which GPUI's PopUp kind does not set, so the keyboard stays in the user's app), and moving a window to a placement in physical pixels without activating it.
-//! Contents: hwnd — a GPUI window's handle; borderless — no desktop border, square corners; no_activate — add `WS_EX_NOACTIVATE`; set_bounds — move and size in physical pixels.
+//! Contents: hwnd — a GPUI window's handle; raise — take the foreground; in_front — whether it is the window in front; borderless — no desktop border, square corners; no_activate — add `WS_EX_NOACTIVATE`; set_bounds — move and size in physical pixels.
 
 use cue_lib::host::Rect;
 use gpui_kit::Window;
@@ -19,6 +19,16 @@ fn hwnd(window: &Window) -> Option<HWND> {
         RawWindowHandle::Win32(handle) => Some(HWND(handle.hwnd.get() as *mut _)),
         _ => None,
     }
+}
+
+/// Brings a window to the front with the keyboard through Cue's own raise (it shares the foreground thread's input queue for the request: a window opened from a keyboard hook is otherwise refused by the foreground lock). Input: the window. Return: whether GPUI gave a handle.
+pub fn raise(window: &Window) -> bool {
+    hwnd(window).map(|h| cue_lib::host::raise_window(h.0 as isize)).is_some()
+}
+
+/// Whether a window is the one in front (its top-level window is the foreground window). Input: the window. Return: the answer, false when GPUI gives no handle.
+pub fn in_front(window: &Window) -> bool {
+    hwnd(window).is_some_and(|h| cue_lib::host::in_front(h.0 as isize))
 }
 
 /// Tells the desktop compositor to draw no border and no rounded corners round a window: the card draws its own edge inside the transparent margin. Before Windows 11 the attributes are unknown and refused, which is harmless there (no border is drawn). Input: the window. Return: whether both were set. Safety: as `no_activate`; each value is a local that outlives its call, passed with its own size.
