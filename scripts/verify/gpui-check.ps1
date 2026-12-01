@@ -1,7 +1,7 @@
 # File: scripts/verify/gpui-check.ps1
 # Purpose: measure cue-gpui (the GPUI experiment) the way dictionary-check.ps1 measures Cue's webview dictionary (ADR 0021), with the release build: a known word selected in a small helper window, the dictionary shortcut (Left Ctrl + Left Alt + D) must open the Card; with nothing selected it must open the Search window. For each it reports press to shown (the window visible, and the app's own "shown" log line), private MB idle before the first window, while open and after close, then 20 more open and close cycles and the private MB after them (drift); it saves one screenshot of each window. Your settings and looked-up words are set aside and restored, and the clipboard's text is put back.
 # Contents: Stop-Gpui, Close-Window, Shot, Shown-Ms, Measure-Case, Cycles, Start-Host and the run.
-# -SearchOnly measures the Search window alone, pressed in an empty text box: nothing is selected, so nothing is copied and the clipboard is never touched (its sequence number is checked), and it runs whatever the clipboard holds.
+# -SearchOnly measures the Search window alone, pressed in an empty text box: nothing is selected, so nothing is copied and the clipboard is never touched (its sequence number is checked instead of the plain-text guard, which it turns into a no-op), and it runs whatever the clipboard holds.
 # Needs a release build first (scripts/gpui.ps1 run). Usage: powershell -File scripts/verify/gpui-check.ps1 [-Exe path] [-Shots folder] [-Cycles 20] [-SearchOnly]
 param(
   [string]$Exe = (Join-Path $PSScriptRoot "..\..\src-gpui\target\release\cue-gpui.exe"),
@@ -97,7 +97,9 @@ function Start-Host {
 
 
 $sequence = [Win32]::GetClipboardSequenceNumber()
-if (-not $SearchOnly) { Assert-TextClipboard; $clipboard = [System.Windows.Forms.Clipboard]::GetText() }
+if ($SearchOnly) { function Assert-TextClipboard {} }
+Assert-TextClipboard
+$clipboard = [System.Windows.Forms.Clipboard]::GetText()
 Stop-Gpui
 Enter-UserData "cue-gpui"
 $rows = @(); $drift = @()
