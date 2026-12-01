@@ -1,6 +1,6 @@
 //! File: search.rs
 //! Purpose: The Search window in GPUI, after `src/lookup/LookupApp.tsx`: 360 by 360 dip on the surface (radius 14), the field (the kit's Input) with its hairline, then the recent words or up to five prefix matches with a preview of the highlighted one, the full entry in the Card's layout after Enter or a click, and the footer of keys. The keys are `nav`'s rules, bound like Zed's picker above the field's own bindings; Escape steps back from an entry, then closes; a click on the margin, or the window losing the keyboard once it held it (ADR 0023), closes it. Searches and entries are read off the GPUI thread on the window's kept Book (dropped with the window).
-//! Contents: actions Up / Down / Confirm / Back and bind — its keys; Found — a query's answer; SearchView — the view; new; activation — the close on a lost keyboard; querying / matches / rows / words / no_match — what is listed; typed / searched / key / pick / apply / define / opened — the handlers. Drawing is `search_ui`.
+//! Contents: actions Up / Down / Confirm / Back and bind — its keys; Found / answer — a query's answer, kept only for the query on screen; clip — the query cut to its longest; SearchView — the view; new; activation — the close on a lost keyboard; querying / matches / rows / words / no_match — what is listed; typed / searched / key / pick / apply / define / opened — the handlers. Drawing is `search_ui`.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -39,6 +39,22 @@ pub struct Found {
     pub query: String,
     pub hits: Vec<Hit>,
     pub problem: String,
+}
+
+/// A search's answer as kept: only when it is for the query on screen, success or failure alike, so a late answer for older text never replaces the newer one. Input: the query on screen, the query searched and its result. Return: what to keep, None for a late answer.
+fn answer(on_screen: &str, query: String, result: Result<Vec<Hit>, String>) -> Option<Found> {
+    if query != on_screen {
+        return None;
+    }
+    Some(match result {
+        Ok(hits) => Found { query, hits, problem: String::new() },
+        Err(problem) => Found { query, hits: Vec::new(), problem },
+    })
+}
+
+/// The query cut to its longest (`MAX_QUERY` characters). Input: the field's text. Return: the cut text, None when it fits.
+fn clip(value: &str) -> Option<String> {
+    (value.chars().count() > MAX_QUERY).then(|| value.chars().take(MAX_QUERY).collect())
 }
 
 /// The Search window's state.
@@ -162,36 +178,36 @@ impl SearchView {
         self.querying() && self.found.query == self.nav.query && self.found.hits.is_empty() && self.found.problem.is_empty()
     }
 
-    /// The field changed: the rules start again on the first row and the prefix is searched on the Book off this thread (an answer the user has typed past is dropped). Input: the window and the context.
+    /// The field changed: text past the longest query is cut in the field (which raises no change event) and the cut text is used; the rules start again on the first row and the prefix is searched on the Book off this thread (an answer the user has typed past is dropped). Input: the window and the context.
     fn typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let value = self.input.read(cx).value().to_string();
-        if value.chars().count() > MAX_QUERY {
-            let cut: String = value.chars().take(MAX_QUERY).collect();
-            self.input.update(cx, |state, cx| state.set_value(cut, window, cx));
-            return;
+        let mut value = self.input.read(cx).value().to_string();
+        if let Some(cut) = clip(&value) {
+            self.input.update(cx, |state, cx| state.set_value(cut.clone(), window, cx));
+            value = cut;
         }
-        self.nav = Nav::typed(value.clone());
+        self.nav.typed(value.clone());
         cx.notify();
         if !self.querying() {
             return;
         }
         let book = self.book.clone();
-        let task = cx.background_spawn(async move { dict::search(&book, &value).map(|hits| (value, hits)) });
+        let task = cx.background_spawn(async move {
+            let result = dict::search(&book, &value);
+            (value, result)
+        });
         cx.spawn(async move |this, cx| {
-            let found = task.await;
-            let _ = this.update(cx, |this, cx| this.searched(found, cx));
+            let (query, result) = task.await;
+            let _ = this.update(cx, |this, cx| this.searched(query, result, cx));
         })
         .detach();
     }
 
-    /// Stores a search's answer when it is for the query on screen. Input: the answer (the query and its matches, or why the pack could not be read) and the context.
-    fn searched(&mut self, found: Result<(String, Vec<Hit>), String>, cx: &mut Context<Self>) {
-        self.found = match found {
-            Ok((query, hits)) if query == self.nav.query => Found { query, hits, problem: String::new() },
-            Ok(_) => return,
-            Err(problem) => Found { query: self.nav.query.clone(), hits: Vec::new(), problem },
-        };
-        cx.notify();
+    /// Stores a search's answer when it is for the query on screen. Input: the query searched, its matches or why the pack could not be read, and the context.
+    fn searched(&mut self, query: String, result: Result<Vec<Hit>, String>, cx: &mut Context<Self>) {
+        if let Some(found) = answer(&self.nav.query, query, result) {
+            self.found = found;
+            cx.notify();
+        }
     }
 
     /// A key the rules handle, then what it does: open an entry, close, or nothing. Input: the key, the window and the context.
@@ -223,34 +239,60 @@ impl SearchView {
         cx.notify();
     }
 
-    /// Reads a word's entry off this thread and shows it on the entry page, which takes the keyboard; it goes to Looked Up once shown. Input: the word, the window and the context.
+    /// Reads a word's entry off this thread and shows it on the entry page, which takes the keyboard; the reply carries the entry's number, so only the page that asked shows it. Input: the word, the window and the context.
     fn define(&mut self, word: String, window: &mut Window, cx: &mut Context<Self>) {
         self.entry = None;
         self.failed = None;
         self.scroll = ScrollHandle::new();
         window.focus(&self.page, cx);
         let book = self.book.clone();
+        let asked = self.nav.asked;
         let task = cx.background_spawn(async move { dict::define(&book, &word) });
         cx.spawn(async move |this, cx| {
             let found = task.await;
-            let _ = this.update(cx, |this, cx| this.opened(found, cx));
+            let _ = this.update(cx, |this, cx| this.opened(asked, found, cx));
         })
         .detach();
     }
 
-    /// Shows a read entry while its page is still open, and records it in Looked Up. Input: the reading and the context.
-    fn opened(&mut self, found: Result<Option<Entry>, String>, cx: &mut Context<Self>) {
-        if self.nav.stage != Stage::Entry {
+    /// Shows a read entry when it is for the entry page open now, and records it in Looked Up off this thread (the write waits on the database). Input: the entry's number, the reading and the context.
+    fn opened(&mut self, asked: u64, found: Result<Option<Entry>, String>, cx: &mut Context<Self>) {
+        if !self.nav.answers(asked) {
             return;
         }
         match found {
             Ok(Some(entry)) => {
-                dict::record(&entry);
+                let shown = entry.clone();
+                cx.background_spawn(async move { dict::record(&shown) }).detach();
                 self.entry = Some(entry);
             }
             Ok(None) => self.failed = Some("No pack has this word.".into()),
             Err(why) => self.failed = Some(why),
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{answer, clip, MAX_QUERY};
+
+    /// A newer query's matches arrive, then an older query's failure: the failure is dropped and the matches stay; the failure of the query on screen is kept with that query.
+    #[test]
+    fn late_failure_keeps_newer_matches() {
+        let kept = answer("sere", "sere".into(), Ok(Vec::new()));
+        assert_eq!(kept.as_ref().map(|f| f.query.as_str()), Some("sere"));
+        assert!(answer("sere", "s\u{0}".into(), Err("bad query".into())).is_none());
+        assert!(answer("sere", "ser".into(), Ok(Vec::new())).is_none());
+        let failed = answer("sere", "sere".into(), Err("damaged pack".into()));
+        assert_eq!(failed.map(|f| (f.query, f.problem)), Some(("sere".into(), "damaged pack".into())));
+    }
+
+    /// A paste past the longest query is cut to it by characters (not bytes), and text that fits is left alone.
+    #[test]
+    fn long_paste_is_cut_by_characters() {
+        let long = "é".repeat(MAX_QUERY + 5);
+        assert_eq!(clip(&long).map(|c| c.chars().count()), Some(MAX_QUERY));
+        assert_eq!(clip(&"a".repeat(MAX_QUERY)), None);
     }
 }
