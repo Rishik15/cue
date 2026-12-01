@@ -1,6 +1,6 @@
 //! File: dictionary/headless.rs
 //! Purpose: The dictionary for an executable with no Tauri app (the GPUI experiment `cue-gpui`): one Lookup from a press to what it shows, through the same selection read, decision (`decide`) and anchor (`anchor`, `placement`) as `flow`, and the Search window's questions, over the data folders given at start. It opens no window and shows no pill: the caller draws what it is handed and logs a Notice.
-//! Contents: Dirs / DIRS / set_dirs — the data folders; Shown — what a Lookup shows; lookup — run one; open_search — the Search window at the pointer (the tray's Open Search), handing what it shows to the caller before the read's grace ends; anchored — what a decision shows on the anchor; book — the installed packs; HITS / search — the Search window's prefix matches; define — a word's entry; record — add a shown Entry to Looked Up; recent — the newest Looked Up words.
+//! Contents: the re-exports (Book, Entry, Hit, fold_query, Block, Sense, Recent); Dirs / DIRS / set_dirs — the data folders; Shown — what a Lookup shows; lookup — run one; open_search — the Search window at the pointer (the tray's Open Search), handing what it shows to the caller before the read's grace ends; anchored — what a decision shows on the anchor; book — the installed packs; HITS / search — the Search window's prefix matches; define — a word's entry; record — add a shown Entry to Looked Up; recent — the newest Looked Up words.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -11,7 +11,7 @@ use crate::input::{Press, Stop};
 use crate::placement::{is_rtl, Anchor};
 use crate::platform::{self, Target};
 
-pub use super::book::{Book, Entry, Hit};
+pub use super::book::{fold_query, Book, Entry, Hit};
 pub use super::pack::{Block, Sense};
 pub use super::saved::Recent;
 
@@ -32,9 +32,9 @@ pub fn set_dirs(dirs: Dirs) {
     let _ = DIRS.set(dirs);
 }
 
-/// What a Lookup shows: the Card of a selected word on its anchor (with the reading direction of the selection), the Search window on its anchor (with the recent words and whether a pack is installed), a Notice, or nothing (cancelled, refused silently, or the user moved on).
+/// What a Lookup shows: the Card of a selected word on its anchor (with the reading direction of the selection and the window the word is in, which its click-away watch follows), the Search window on its anchor (with the recent words and whether a pack is installed), a Notice, or nothing (cancelled, refused silently, or the user moved on).
 pub enum Shown {
-    Card { entry: Entry, anchor: Anchor, rtl: bool },
+    Card { entry: Entry, anchor: Anchor, rtl: bool, source: isize },
     Search { anchor: Anchor, recent: Vec<Recent>, pack: bool },
     Notice(String),
     Nothing,
@@ -50,8 +50,8 @@ pub fn lookup(press: Press, cancel: &dyn Fn() -> Option<Stop>, show: impl FnOnce
         (_, Some(pill)) => Shown::Notice(pill.into()),
         (Picked::Stop, None) => Shown::Nothing,
         (_, None) if cancel().is_some() || !platform::in_front(target.window) => Shown::Nothing,
-        (Picked::Word(text), None) => anchored(decide(Some(text), &book()), place),
-        (Picked::Nothing, None) => anchored(decide(None::<String>, &book()), place),
+        (Picked::Word(text), None) => anchored(decide(Some(text), &book()), place, target.window),
+        (Picked::Nothing, None) => anchored(decide(None::<String>, &book()), place, target.window),
     };
     show(shown);
     drop(grace);
@@ -66,11 +66,11 @@ pub fn open_search() -> Shown {
     )
 }
 
-/// What a decision shows on the anchor asked at the press. Input: the decision and the anchor question. Return: the outcome; a Notice when no monitor is known.
-fn anchored(decision: Decision<String>, place: crate::anchor::Pending) -> Shown {
+/// What a decision shows on the anchor asked at the press. Input: the decision, the anchor question and the window the shortcut was pressed in. Return: the outcome; a Notice when no monitor is known.
+fn anchored(decision: Decision<String>, place: crate::anchor::Pending, source: isize) -> Shown {
     let screen = || Shown::Notice("Could not find the screen".into());
     match decision {
-        Decision::Card(text, entry) => place.take().map_or_else(screen, |anchor| Shown::Card { entry, anchor, rtl: is_rtl(&text) }),
+        Decision::Card(text, entry) => place.take().map_or_else(screen, |anchor| Shown::Card { entry, anchor, rtl: is_rtl(&text), source }),
         Decision::Search => place.take().map_or_else(screen, |anchor| Shown::Search { anchor, recent: recent(), pack: !book().is_empty() }),
         Decision::Notice(text) | Decision::Failed(text) => Shown::Notice(text),
     }

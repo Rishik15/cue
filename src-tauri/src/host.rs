@@ -1,13 +1,13 @@
 //! File: host.rs
-//! Purpose: The narrow, Tauri-free face of cue_lib for another executable on Cue's own data (the GPUI experiment `cue-gpui`, which runs instead of Cue): start (data folders, log, settings), the keyboard input with the Dictionary shortcut, the dictionary Lookup and the Search window's questions, the placement of a window beside its anchor, and the saved theme. No Tauri type crosses it.
+//! Purpose: The narrow, Tauri-free face of cue_lib for another executable on Cue's own data (the GPUI experiment `cue-gpui`, which runs instead of Cue): start (data folders, log, settings), the keyboard input with the Dictionary shortcut, the dictionary Lookup and the Search window's questions, the placement of a window beside its anchor, the Card's click-away watch, and the saved theme. No Tauri type crosses it.
 //! Contents: IDENTIFIER — Cue's app id, which names its data folders; start — set up the folders, the log and the settings; theme — the saved Appearance mode and family with Windows' dark setting; note — a log line; the re-exports.
 
 use std::path::PathBuf;
 
 pub use crate::dictionary::headless as dictionary;
-pub use crate::input::{start_headless as start_input, Hooks, Input, Press, Stop};
-pub use crate::placement::{place, Anchor, Kind, Placed, Request, Side, ARROW_INSET, ARROW_OFFSET};
-pub use crate::platform::Rect;
+pub use crate::input::{start_headless as start_input, wake_waiters, Hooks, Input, Press, Stop};
+pub use crate::placement::{centred, grown, place, to_px, Anchor, Kind, Placed, Request, Side, ARROW_INSET, ARROW_OFFSET};
+pub use crate::platform::{in_front, watch_front, FrontWatch, Rect};
 
 /// Cue's app id (`tauri.conf.json`): its data folders are named after it, so this executable reads the same settings, packs and Looked Up.
 const IDENTIFIER: &str = "dev.cue.app";
