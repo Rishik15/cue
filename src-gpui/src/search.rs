@@ -1,6 +1,6 @@
 //! File: search.rs
 //! Purpose: The Search window in GPUI, after `src/lookup/LookupApp.tsx`: 360 by 360 dip on the surface (radius 14), the field (the kit's Input) with its hairline, then the recent words or up to five prefix matches with a preview of the highlighted one, the full entry in the Card's layout after Enter or a click, and the footer of keys. The keys are `nav`'s rules, bound like Zed's picker above the field's own bindings; Escape steps back from an entry, then closes; a click on the margin, or the window losing the keyboard once it held it (ADR 0023), closes it. Searches and entries are read off the GPUI thread on the window's kept Book (dropped with the window).
-//! Contents: actions Up / Down / Confirm / Back and bind — its keys; Found / answer — a query's answer, kept only for the query on screen; clip — the query cut to its longest; SearchView — the view; new; activation — the close on a lost keyboard; querying / matches / rows / words / no_match — what is listed; typed / searched / key / pick / apply / define / opened — the handlers. Drawing is `search_ui`.
+//! Contents: actions Up / Down / Confirm / Back and bind — its keys; Found / answer — a query's answer, kept only for the query on screen; clip — the query cut to its longest; SearchView — the view; new; activation — the close on a lost keyboard; querying / matches / rows / words / no_match — what is listed; typed / searched / key / reveal / pick / apply / define / opened — the handlers. Drawing is `search_ui`.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -59,7 +59,7 @@ fn clip(value: &str) -> Option<String> {
     (value.chars().count() > MAX_QUERY).then(|| value.chars().take(MAX_QUERY).collect())
 }
 
-/// The Search window's state.
+/// The Search window's state, with the entry page's scroll (`scroll`) and the results' (`list`).
 pub struct SearchView {
     pub id: u64,
     pub p: Palette,
@@ -72,6 +72,7 @@ pub struct SearchView {
     pub entry: Option<Entry>,
     pub failed: Option<String>,
     pub scroll: ScrollHandle,
+    pub list: ScrollHandle,
     pub page: FocusHandle,
     pub shown: bool,
     held: bool,
@@ -127,6 +128,7 @@ impl SearchView {
             entry: None,
             failed: None,
             scroll: ScrollHandle::new(),
+            list: ScrollHandle::new(),
             page,
             shown: false,
             held: false,
@@ -188,6 +190,7 @@ impl SearchView {
             value = cut;
         }
         self.nav.typed(value.clone());
+        self.reveal();
         cx.notify();
         if !self.querying() {
             return;
@@ -220,7 +223,15 @@ impl SearchView {
         }
         let was = self.nav.stage;
         let effect = self.nav.press(key, &self.words());
+        if matches!(key, Key::Up | Key::Down) {
+            self.reveal();
+        }
         self.apply(effect, was, window, cx);
+    }
+
+    /// Scrolls the results the least that shows the highlighted row whole (`reveal` in `LookupRows.tsx`); the row is an item of the results column after the "Recent" label when it is shown. Input: none.
+    fn reveal(&self) {
+        self.list.scroll_to_item(self.nav.sel + usize::from(!self.querying()));
     }
 
     /// A row clicked: its word's entry opens. Input: the row, the window and the context.

@@ -1,6 +1,6 @@
 //! File: search_ui.rs
-//! Purpose: How the Search window draws, after `LookupField.tsx`, `LookupRows.tsx`, `DictPreview.tsx`, `LookupNote.tsx` and `LookupFooter.tsx`: the 44 dip field row (16 dip magnifier, 15 dip text) over a hairline; the "Recent" label and 32 dip rows (radius 6, the typed letters bold, the part of speech muted italic, the highlighted row filled); the preview of the highlighted match (22/28 headword, fading out at the bottom); the quiet notes; the entry page in the Card's layout; the 32 dip footer with its key caps.
-//! Contents: Render for SearchView; field; body; results; row; preview; note; footer; cap.
+//! Purpose: How the Search window draws, after `LookupField.tsx`, `LookupRows.tsx`, `DictPreview.tsx`, `LookupNote.tsx` and `LookupFooter.tsx`: spacing on the 4 dip grid (DESIGN.md); the 44 dip field row (16 dip magnifier, 15 dip text, 16 sides, 12 gap) over a hairline; the "Recent" label and 32 dip rows scrolling under it at 100 dip a wheel notch (radius 6, the typed letters bold, the part of speech muted italic, the highlighted row filled); the preview of the highlighted match (22/28 headword, fading out at the bottom); the quiet notes; the entry page in the Card's layout; the 32 dip footer (16 sides, 16 gap) with its key caps.
+//! Contents: Render for SearchView; field; body; RESULTS_NOTCH / results; row; preview; note; footer; cap.
 
 use gpui_kit::base::input::Input;
 use gpui_kit::base::{h_flex, v_flex};
@@ -53,8 +53,8 @@ fn field(s: &SearchView) -> Div {
     h_flex()
         .h(px(44.0))
         .flex_none()
-        .gap(px(10.0))
-        .px(px(14.0))
+        .gap(px(12.0))
+        .px(px(16.0))
         .border_b_1()
         .border_color(s.p.line)
         .text_size(px(15.0))
@@ -62,7 +62,7 @@ fn field(s: &SearchView) -> Div {
         .child(div().flex_1().min_w_0().child(Input::new(&s.input)))
 }
 
-/// The stage under the field: the entry page, or the results. Input: the view and the context. Return: the element.
+/// The stage under the field: the entry page, or the results in a column that scrolls on `SearchView::list` with the wheel overlay. Input: the view and the context. Return: the element.
 fn body(s: &SearchView, cx: &mut Context<SearchView>) -> AnyElement {
     if s.nav.stage == Stage::Entry {
         let page = match (&s.entry, &s.failed) {
@@ -72,40 +72,48 @@ fn body(s: &SearchView, cx: &mut Context<SearchView>) -> AnyElement {
         };
         return v_flex().flex_1().min_h_0().child(page).into_any_element();
     }
-    div().id("results").flex_1().min_h_0().overflow_y_scroll().child(results(s, cx)).into_any_element()
+    let list = div().id("results").size_full().flex().flex_col().overflow_y_scroll().track_scroll(&s.list).children(results(s, cx));
+    let wheel = crate::entry::wheel(&s.list, RESULTS_NOTCH);
+    div().relative().flex_1().min_h_0().child(list).child(wheel).into_any_element()
 }
 
-/// The results stage: the no-pack note, the no-match note, a blank while the first answer is out, the empty note, or the rows with the "Recent" label or the preview. Input: the view and the context. Return: the element.
-fn results(s: &SearchView, cx: &mut Context<SearchView>) -> Div {
+/// Dip scrolled by one wheel notch on the results: Chromium's 100 a notch, as the webview's list scrolls.
+const RESULTS_NOTCH: f32 = 100.0;
+
+/// The results stage, laid out as children of the scrolling column so each row is one of its items (`SearchView::reveal`): the no-pack note, the no-match note, a blank while the first answer is out, the empty note, or the "Recent" label or nothing, the rows (8 dip in from the sides, 4 above the first and 8 under the last), then the preview taking the room left. Input: the view and the context. Return: the elements.
+fn results(s: &SearchView, cx: &mut Context<SearchView>) -> Vec<AnyElement> {
     let rows = s.rows();
     if !s.pack {
-        return note(&s.p, None, "No dictionary is installed yet. Download one in Cue's settings.");
+        return vec![note(&s.p, None, "No dictionary is installed yet. Download one in Cue's settings.").into_any_element()];
     }
     if s.no_match() {
-        return note(
-            &s.p,
-            Some(&format!("No entry for \u{201c}{}\u{201d}", s.nav.query.trim())),
-            "Check the spelling, or try fewer letters.",
-        );
+        let title = format!("No entry for \u{201c}{}\u{201d}", s.nav.query.trim());
+        return vec![note(&s.p, Some(&title), "Check the spelling, or try fewer letters.").into_any_element()];
     }
     if rows.is_empty() && s.querying() && s.found.query != s.nav.query {
-        return div().flex_1();
+        return Vec::new();
     }
     if rows.is_empty() {
         let text = if s.found.problem.is_empty() { "Type a word to look it up." } else { &s.found.problem };
-        return note(&s.p, None, text);
+        return vec![note(&s.p, None, text).into_any_element()];
     }
     let query = if s.querying() { s.nav.query.clone() } else { String::new() };
-    let list =
-        v_flex().flex_none().px(px(6.0)).pt(px(4.0)).pb(px(6.0)).children(rows.iter().enumerate().map(|(i, r)| row(s, i, r, &query, cx)));
     let label = (!s.querying())
-        .then(|| div().flex_none().px(px(16.0)).pt(px(8.0)).pb(px(2.0)).text_size(px(12.0)).text_color(s.p.muted).child("Recent"));
+        .then(|| div().flex_none().px(px(16.0)).pt(px(8.0)).pb(px(4.0)).text_size(px(12.0)).text_color(s.p.muted).child("Recent"));
     let preview = s.matches().get(s.nav.sel).map(|h| preview(&s.p, &h.word, &h.pos, &h.gloss));
-    v_flex().size_full().children(label).child(list).children(preview)
+    let last = rows.len();
+    let rows = rows.iter().enumerate().map(|(i, r)| row(s, (i, last), r, &query, cx).into_any_element()).collect::<Vec<_>>();
+    label.map(IntoElement::into_any_element).into_iter().chain(rows).chain(preview.map(IntoElement::into_any_element)).collect()
 }
 
-/// One row: 32 dip, radius 6, the word with the letters the query matched in bold, its part of speech on the right in 12 dip muted italic; filled when highlighted; the pointer highlights it and a click opens it. Input: the view, its index, the word and part of speech, the query and the context. Return: the element.
-fn row(s: &SearchView, i: usize, (word, pos): &(String, String), query: &str, cx: &mut Context<SearchView>) -> impl IntoElement {
+/// One row: 32 dip, 8 dip in from the list's sides (4 above the first, 8 under the last), radius 6, the word with the letters the query matched in bold, its part of speech on the right in 12 dip muted italic; filled when highlighted; the pointer highlights it and a click opens it. Input: the view, its index with the number of rows, the word and part of speech, the query and the context. Return: the element.
+fn row(
+    s: &SearchView,
+    (i, last): (usize, usize),
+    (word, pos): &(String, String),
+    query: &str,
+    cx: &mut Context<SearchView>,
+) -> impl IntoElement {
     let bold = matched(word, query);
     let split = word.char_indices().nth(bold).map_or(word.len(), |(at, _)| at);
     let (head, tail) = word.split_at(split);
@@ -115,7 +123,10 @@ fn row(s: &SearchView, i: usize, (word, pos): &(String, String), query: &str, cx
         .flex_none()
         .justify_between()
         .gap(px(8.0))
-        .px(px(10.0))
+        .mx(px(8.0))
+        .when(i == 0, |d| d.mt(px(4.0)))
+        .when(i + 1 == last, |d| d.mb(px(8.0)))
+        .px(px(12.0))
         .rounded(px(6.0))
         .text_size(px(13.0))
         .line_height(px(18.0))
@@ -163,11 +174,11 @@ fn preview(p: &Palette, word: &str, pos: &str, gloss: &str) -> Div {
 
 /// A quiet state: an optional bold line in ink and a muted line under it. Input: the palette, the bold line and the text. Return: the element.
 fn note(p: &Palette, title: Option<&str>, text: &str) -> Div {
-    let title = title.map(|t| div().mb(px(2.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.ink).child(t.to_owned()));
+    let title = title.map(|t| div().mb(px(4.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.ink).child(t.to_owned()));
     v_flex()
         .flex_1()
         .px(px(16.0))
-        .py(px(26.0))
+        .py(px(28.0))
         .text_size(px(13.0))
         .line_height(px(18.0))
         .text_color(p.muted)
@@ -182,8 +193,8 @@ fn footer(p: &Palette, entry: bool) -> Div {
         .h(px(32.0))
         .flex_none()
         .justify_end()
-        .gap(px(14.0))
-        .px(px(14.0))
+        .gap(px(16.0))
+        .px(px(16.0))
         .border_t_1()
         .border_color(p.line)
         .text_size(px(12.0))
@@ -191,14 +202,14 @@ fn footer(p: &Palette, entry: bool) -> Div {
         .children(keys.iter().map(|(k, action)| h_flex().child(cap(p, k)).child(*action)))
 }
 
-/// One key cap: 20 dip high, at least 20 wide, radius 5, a hairline, its text in 11/18 or the Enter glyph, 4 dip before its action. Input: the palette and the key. Return: the element.
+/// One key cap: 20 dip high, at least 20 wide, 4 dip sides, radius 5, a hairline, its text in 11/18 or the Enter glyph, 4 dip before its action. Input: the palette and the key. Return: the element.
 fn cap(p: &Palette, key: &str) -> Div {
     let cap = h_flex()
         .h(px(20.0))
         .min_w(px(20.0))
         .justify_center()
         .mr(px(4.0))
-        .px(px(5.0))
+        .px(px(4.0))
         .rounded(px(5.0))
         .border_1()
         .border_color(p.line)
