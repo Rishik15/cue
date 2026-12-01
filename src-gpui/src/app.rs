@@ -4,8 +4,10 @@
 
 use std::borrow::Cow;
 
-use cue_lib::host::dictionary::Shown;
-use cue_lib::host::{self, Press};
+use std::time::Instant;
+
+use cue_lib::host;
+use cue_lib::host::dictionary::{Asked, Shown};
 use futures::StreamExt;
 use gpui_kit::App;
 
@@ -26,7 +28,7 @@ pub fn launch(cx: &mut App) {
         host::note(&format!("gpui: Inter could not be loaded: {e}"));
     }
     crate::search::bind(cx);
-    cx.on_window_closed(|cx, _| popup::headless_when_empty(cx)).detach();
+    cx.on_window_closed(popup::closed).detach();
     let Some(queue) = events::install() else {
         return;
     };
@@ -54,38 +56,43 @@ async fn run_events(mut queue: futures::channel::mpsc::UnboundedReceiver<Event>,
 /// One event: a press, Escape and typing (which close a Card or drop a Lookup), what a Lookup decided, a window to close, the tray's items. Input: the event and the app.
 fn handle(event: Event, cx: &mut App) {
     match event {
-        Event::Press(press) => on_press(press, cx),
+        Event::Press(asked) => on_press(asked, cx),
         Event::Escape | Event::Typing if popup::is_card(cx) => popup::close(cx),
         Event::Escape => {
             events::cancel();
         }
         Event::Typing => {}
-        Event::Shown(shown, press) => {
-            if press.is_none_or(|p| events::finish(p.id)) {
-                show(shown, press.map(|p| p.at), cx);
+        Event::Shown(shown, id, pressed) => {
+            if events::finish(id) {
+                show(shown, id, pressed, cx);
             }
         }
         Event::Close(id) => popup::close_if(cx, id),
-        Event::OpenSearch if !popup::is_open(cx) => lookup::open_search(),
+        Event::OpenSearch if !popup::is_open(cx) => {
+            if let Some(id) = events::begin() {
+                lookup::open_search(id);
+            }
+        }
         Event::OpenSearch => {}
         Event::Quit => cx.quit(),
     }
 }
 
-/// A Dictionary press: closes the window that is up, or drops the Lookup in flight (pressed again), or starts one. Input: the press and the app.
-fn on_press(press: Press, cx: &mut App) {
+/// A Dictionary press: closes the window that is up, or drops the open in flight (pressed again, or the tray's), or starts a Lookup under a new generation. Input: what was taken at the press and the app.
+fn on_press(asked: Asked, cx: &mut App) {
     if popup::is_open(cx) {
         return popup::close(cx);
     }
     if events::cancel() {
         return host::note("dictionary: lookup dropped, pressed again");
     }
-    lookup::start(press);
+    if let Some(id) = events::begin() {
+        lookup::start(asked, id);
+    }
 }
 
-/// Shows what a Lookup decided, logging the decision as Cue does. Input: the outcome, the moment of the press (now for the tray) and the app.
-fn show(shown: Shown, pressed: Option<std::time::Instant>, cx: &mut App) {
-    let pressed = pressed.unwrap_or_else(std::time::Instant::now);
+/// Shows what an open decided as window `id`, logging the decision as Cue does; a window is shown only while the window the shortcut was pressed in is still in front, checked here right before it is built. Input: the outcome, its generation, the moment of the press or click and the app.
+fn show(shown: Shown, id: u64, pressed: Instant, cx: &mut App) {
     let name = match &shown {
         Shown::Card { .. } => "card",
         Shown::Search { .. } => "search",
@@ -93,9 +100,14 @@ fn show(shown: Shown, pressed: Option<std::time::Instant>, cx: &mut App) {
         Shown::Nothing => return host::note("dictionary: stopped, nothing to show"),
     };
     host::note(&format!("dictionary: decided {name}"));
+    if let Shown::Card { source, .. } | Shown::Search { source, .. } = &shown {
+        if !host::in_front(*source) {
+            return host::note("dictionary: stopped, the app left the front");
+        }
+    }
     match shown {
-        Shown::Card { entry, anchor, rtl, source } => popup::open_card(cx, entry, anchor, rtl, source, pressed),
-        Shown::Search { anchor, recent, pack } => popup::open_search(cx, anchor, recent, pack, pressed),
+        Shown::Card { entry, anchor, rtl, source } => popup::open_card(cx, id, entry, anchor, (rtl, source), pressed),
+        Shown::Search { anchor, recent, pack, .. } => popup::open_search(cx, id, anchor, (recent, pack), pressed),
         Shown::Notice(_) => host::note("dictionary: notice shown"),
         Shown::Nothing => {}
     }

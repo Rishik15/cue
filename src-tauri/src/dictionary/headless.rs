@@ -1,6 +1,6 @@
 //! File: dictionary/headless.rs
 //! Purpose: The dictionary for an executable with no Tauri app (the GPUI experiment `cue-gpui`): one Lookup from a press to what it shows, through the same selection read, decision (`decide`) and anchor (`anchor`, `placement`) as `flow`, and the Search window's questions, over the data folders given at start. It opens no window and shows no pill: the caller draws what it is handed and logs a Notice.
-//! Contents: the re-exports (Book, Entry, Hit, fold_query, Block, Sense, Recent); Dirs / DIRS / set_dirs — the data folders; Shown — what a Lookup shows; lookup — run one; open_search — the Search window at the pointer (the tray's Open Search), handing what it shows to the caller before the read's grace ends; anchored — what a decision shows on the anchor; book — the installed packs; HITS / search — the Search window's prefix matches; define — a word's entry; record — add a shown Entry to Looked Up; recent — the newest Looked Up words.
+//! Contents: the re-exports (Book, Entry, Hit, fold_query, Block, Sense, Recent); Dirs / DIRS / set_dirs — the data folders; Shown — what a Lookup shows; Asked / capture — what is taken at the press, on the input thread; lookup — run one; open_search — the Search window at the pointer (the tray's Open Search), handing what it shows to the caller before the read's grace ends; anchored — what a decision shows on the anchor; book — the installed packs; HITS / search — the Search window's prefix matches; define — a word's entry; record — add a shown Entry to Looked Up; recent — the newest Looked Up words.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -32,18 +32,31 @@ pub fn set_dirs(dirs: Dirs) {
     let _ = DIRS.set(dirs);
 }
 
-/// What a Lookup shows: the Card of a selected word on its anchor (with the reading direction of the selection and the window the word is in, which its click-away watch follows), the Search window on its anchor (with the recent words and whether a pack is installed), a Notice, or nothing (cancelled, refused silently, or the user moved on).
+/// What a Lookup shows: the Card of a selected word on its anchor (with the reading direction of the selection), the Search window on its anchor (with the recent words and whether a pack is installed), a Notice, or nothing (cancelled, refused silently, or the user moved on). `source` is the window the shortcut was pressed in (0 for none, as the tray's Open Search): the caller checks it is still in front right before it shows a window, and a Card's click-away watch follows it.
 pub enum Shown {
     Card { entry: Entry, anchor: Anchor, rtl: bool, source: isize },
-    Search { anchor: Anchor, recent: Vec<Recent>, pack: bool },
+    Search { anchor: Anchor, recent: Vec<Recent>, pack: bool, source: isize },
     Notice(String),
     Nothing,
 }
 
-/// Runs one Lookup on the calling thread (a worker: the read waits for the app): takes the press target, asks where the selection is, reads it, and decides what it shows unless it was cancelled or the window it was pressed in left the front. `show` gets the outcome before the read's grace ends (that wait, up to 1 s, puts the user's clipboard back over a late copy). Input: the press, the cancel (atomics only) and what to do with the outcome.
-pub fn lookup(press: Press, cancel: &dyn Fn() -> Option<Stop>, show: impl FnOnce(Shown)) {
+/// What is taken at a press, on the input thread before any other work is queued (as `dictionary::on_press`): the press, the window in front then and the question where its selection is.
+pub struct Asked {
+    pub press: Press,
+    target: Target,
+    place: crate::anchor::Pending,
+}
+
+/// Takes the press target and starts the anchor question at once, so a switch to another app while the press waits in a queue does not change what is read. Call it on the input thread at the press. Input: the press. Return: what was taken.
+pub fn capture(press: Press) -> Asked {
     let target = platform::press_target();
     let place = crate::anchor::start(&target, press.at);
+    Asked { press, target, place }
+}
+
+/// Runs one Lookup on the calling thread (a worker: the read waits for the app): reads the selection of the window captured at the press, and decides what it shows unless it was cancelled or that window left the front. `show` gets the outcome before the read's grace ends (that wait, up to 1 s, puts the user's clipboard back over a late copy). Input: what was taken at the press, the cancel (atomics only) and what to do with the outcome.
+pub fn lookup(asked: Asked, cancel: &dyn Fn() -> Option<Stop>, show: impl FnOnce(Shown)) {
+    let Asked { press, target, place } = asked;
     let target = Target { menu_open: platform::menu_open_at_press(&press), ..target };
     let (read, grace) = platform::read(&target, press, cancel);
     let shown = match meaning(read) {
@@ -62,7 +75,7 @@ pub fn open_search() -> Shown {
     let place = crate::placement::anchor(platform::pointer_geometry(), 0, None);
     place.map_or_else(
         || Shown::Notice("Could not find the screen".into()),
-        |anchor| Shown::Search { anchor, recent: recent(), pack: !book().is_empty() },
+        |anchor| Shown::Search { anchor, recent: recent(), pack: !book().is_empty(), source: 0 },
     )
 }
 
@@ -71,7 +84,9 @@ fn anchored(decision: Decision<String>, place: crate::anchor::Pending, source: i
     let screen = || Shown::Notice("Could not find the screen".into());
     match decision {
         Decision::Card(text, entry) => place.take().map_or_else(screen, |anchor| Shown::Card { entry, anchor, rtl: is_rtl(&text), source }),
-        Decision::Search => place.take().map_or_else(screen, |anchor| Shown::Search { anchor, recent: recent(), pack: !book().is_empty() }),
+        Decision::Search => {
+            place.take().map_or_else(screen, |anchor| Shown::Search { anchor, recent: recent(), pack: !book().is_empty(), source })
+        }
         Decision::Notice(text) | Decision::Failed(text) => Shown::Notice(text),
     }
 }
