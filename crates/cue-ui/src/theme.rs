@@ -1,12 +1,20 @@
 //! File: crates/cue-ui/src/theme.rs
 //! Purpose: Cue's theme as the dictionary windows paint it: the saved Appearance mode and family resolved against `src/themes.json` (the same file the webview pages paint from) to one variant, and the lookup surface's derived colours worked out as `src/styles.css` mixes them (`color-mix` in sRGB).
-//! Contents: Palette — the colours and weights the Card and Search window use; resolve — the variant a mode and family give; palette — the Palette of the saved theme; hex / mix / over / alpha — colour arithmetic; tests.
+//! Contents: themes — `themes.json` parsed once; Palette — the colours and weights the Card and Search window use; resolve — the variant a mode and family give; palette — the Palette of the saved theme; hex / mix / over — colour arithmetic; tests.
+
+use std::sync::OnceLock;
 
 use gpui_kit::{Hsla, Rgba};
 use serde_json::Value;
 
 /// Cue's themes, the one source of every colour.
 const THEMES: &str = include_str!("../../../src/themes.json");
+
+/// `themes.json` parsed once for the whole process (an unreadable file is an empty value, which resolves to the fallback colours). Return: the parsed file.
+pub(crate) fn themes() -> &'static Value {
+    static PARSED: OnceLock<Value> = OnceLock::new();
+    PARSED.get_or_init(|| serde_json::from_str(THEMES).unwrap_or_default())
+}
 
 /// The colours and text weights of the dictionary surfaces, named for their roles in `styles.css`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,7 +37,7 @@ pub struct Palette {
 }
 
 /// An sRGB colour as three channels from 0 to 1.
-type Rgb = [f32; 3];
+pub(crate) type Rgb = [f32; 3];
 
 /// The roles of the variant a saved mode ("System", "Light" or "Dark") and family give, as `resolveTheme` in `src/themes.ts`: an unknown family is the first one. Input: the themes file, the mode, the family id and whether Windows is dark. Return: whether it is dark and the variant's roles, None when the file has no families.
 pub fn resolve<'a>(themes: &'a Value, mode: &str, family: &str, system_dark: bool) -> Option<(bool, &'a Value)> {
@@ -41,8 +49,7 @@ pub fn resolve<'a>(themes: &'a Value, mode: &str, family: &str, system_dark: boo
 
 /// The Palette of the saved theme, the default family's dark variant when the file cannot be read. Input: the mode, the family and whether Windows is dark. Return: the palette.
 pub fn palette(mode: &str, family: &str, system_dark: bool) -> Palette {
-    let themes: Value = serde_json::from_str(THEMES).unwrap_or_default();
-    let (dark, roles) = resolve(&themes, mode, family, system_dark).unwrap_or((true, &Value::Null));
+    let (dark, roles) = resolve(themes(), mode, family, system_dark).unwrap_or((true, &Value::Null));
     let role = |name: &str, fallback: Rgb| roles.get(name).and_then(Value::as_str).and_then(hex).unwrap_or(fallback);
     let (card, ink, muted) = (role("card", [0.17, 0.17, 0.18]), role("ink", [0.96, 0.96, 0.97]), role("muted", [0.64, 0.64, 0.66]));
     let accent = role("accent", [0.04, 0.52, 1.0]);
@@ -67,19 +74,19 @@ pub fn palette(mode: &str, family: &str, system_dark: bool) -> Palette {
 }
 
 /// A `#rrggbb` colour. Input: the text. Return: its channels, None when it is not that form.
-fn hex(text: &str) -> Option<Rgb> {
+pub(crate) fn hex(text: &str) -> Option<Rgb> {
     let digits = text.strip_prefix('#').filter(|d| d.len() == 6)?;
     let channel = |i: usize| u8::from_str_radix(digits.get(i..i + 2)?, 16).ok().map(|v| f32::from(v) / 255.0);
     Some([channel(0)?, channel(2)?, channel(4)?])
 }
 
 /// `color-mix(in srgb, a p, b)`: each channel `a * p + b * (1 - p)`. Input: the two colours and the share of the first. Return: the mix.
-fn mix(a: Rgb, b: Rgb, p: f32) -> Rgb {
+pub(crate) fn mix(a: Rgb, b: Rgb, p: f32) -> Rgb {
     [0, 1, 2].map(|i| a[i] * p + b[i] * (1.0 - p))
 }
 
 /// A colour at an opacity, as `color-mix(in srgb, c p, transparent)` gives it. Input: the colour and the opacity. Return: the GPUI colour.
-fn over(c: Rgb, a: f32) -> Hsla {
+pub(crate) fn over(c: Rgb, a: f32) -> Hsla {
     Rgba { r: c[0], g: c[1], b: c[2], a }.into()
 }
 
