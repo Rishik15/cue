@@ -21,7 +21,7 @@ pub const CONTEXT: &str = "Lookup";
 /// The longest query the field keeps, in characters (`book::MAX_QUERY`).
 const MAX_QUERY: usize = 48;
 
-/// Binds the window's keys above the field's own (as Zed's picker binds "Picker > Editor"), and Escape on the entry page. Input: the app.
+/// Binds the window's keys above the field's own (as Zed's picker binds "Picker > Editor"), and Escape and the arrows (which scroll) on the entry page. Input: the app.
 pub fn bind(cx: &mut App) {
     let field = "Lookup > Input";
     cx.bind_keys([
@@ -30,6 +30,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("enter", Confirm, Some(field)),
         KeyBinding::new("escape", Back, Some(field)),
         KeyBinding::new("escape", Back, Some(CONTEXT)),
+        KeyBinding::new("up", Up, Some(CONTEXT)),
+        KeyBinding::new("down", Down, Some(CONTEXT)),
     ]);
 }
 
@@ -210,8 +212,12 @@ impl SearchView {
         }
     }
 
-    /// A key the rules handle, then what it does: open an entry, close, or nothing. Input: the key, the window and the context.
+    /// A key the rules handle, then what it does: open an entry, close, or nothing; on the entry page Up and Down scroll it a notch. Input: the key, the window and the context.
     pub fn key(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
+        if self.nav.stage == Stage::Entry && matches!(key, Key::Up | Key::Down) {
+            crate::entry::scroll_by(&self.scroll, if key == Key::Up { crate::entry::NOTCH } else { -crate::entry::NOTCH });
+            return cx.notify();
+        }
         let was = self.nav.stage;
         let effect = self.nav.press(key, &self.words());
         self.apply(effect, was, window, cx);

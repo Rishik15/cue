@@ -1,13 +1,13 @@
 //! File: entry.rs
 //! Purpose: A word's entry as `src/ui/DictCard.tsx` lays it out, shared by the Card and the Search window's entry page: a title pinned at the top ("Dictionary", or "<Language> - English"; 16/22, ink softened toward muted) with a 1.5 dip hairline through the middle of its capitals, then the scrolling entry (`LookupScroll.tsx`): each word 16.5/25 semibold with its part of speech beside it (12 muted), meanings 13/18 behind an 18 dip indent with their number (12 muted, only when there are several), examples 12/16 italic muted; paddings 16 top, 20 sides, 18 bottom; a 2 dip thumb 7 dip in from the right edge and 28 dip fades of the card colour at an edge with more text beyond it.
-//! Contents: title — the title for a pack's language; entry — the title and the scrolling entry; head — a section's head; sense — one numbered meaning; fades — the 28 dip bands; scrollbar — the kit's thumb in the native card's look.
+//! Contents: title — the title for a pack's language; entry — the title and the scrolling entry; head — a section's head; sense — one numbered meaning; NOTCH / scroll_by — the fixed scroll step; fades — the 28 dip bands, painted from this frame's layout, and the wheel step; scrollbar — the kit's thumb in the native card's look.
 
 use cue_lib::host::dictionary::{Block, Entry, Sense};
 use gpui_kit::base::{h_flex, v_flex, Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    div, linear_color_stop, linear_gradient, px, AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
-    StatefulInteractiveElement, Styled,
+    canvas, div, fill, linear_color_stop, linear_gradient, point, px, size, AnyElement, Bounds, DispatchPhase, Div, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, ScrollDelta, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled,
 };
 
 use crate::theme::Palette;
@@ -46,7 +46,7 @@ pub fn entry(p: &Palette, e: &Entry, scroll: &ScrollHandle) -> Div {
         .overflow_y_scroll()
         .track_scroll(scroll)
         .child(v_flex().pl(px(20.0)).pr(px(11.0)).pb(px(18.0)).children(blocks));
-    let frame = v_flex().relative().flex_auto().min_h_0().child(area).children(fades(p, scroll)).child(scrollbar(p, scroll));
+    let frame = v_flex().relative().flex_auto().min_h_0().child(area).child(fades(p, scroll)).child(scrollbar(p, scroll));
     v_flex().flex_auto().min_h_0().child(heading).child(frame)
 }
 
@@ -95,29 +95,54 @@ fn sense(p: &Palette, number: Option<usize>, s: &Sense) -> Div {
     h_flex().mb(px(8.0)).items_baseline().child(number).child(gloss)
 }
 
-/// The 28 dip bands of the card colour over the text at an edge with more text beyond it, left clear of the 9 dip gutter. Input: the palette and the scroll handle. Return: the bands that show.
-fn fades(p: &Palette, scroll: &ScrollHandle) -> Vec<Div> {
-    let (offset, max) = (-f32::from(scroll.offset().y), f32::from(scroll.max_offset().y));
-    let band = |top: bool| {
-        let (a, b) = if top { (p.card, p.card.opacity(0.0)) } else { (p.card.opacity(0.0), p.card) };
-        let base = div().absolute().left_0().right(px(9.0)).h(px(28.0)).bg(linear_gradient(
-            180.0,
-            linear_color_stop(a, 0.0),
-            linear_color_stop(b, 1.0),
-        ));
-        if top {
-            base.top_0()
-        } else {
-            base.bottom_0()
-        }
-    };
-    [(offset > 0.5).then(|| band(true)), (offset < max - 0.5).then(|| band(false))].into_iter().flatten().collect()
+/// Dip scrolled by one wheel notch or one arrow key on an entry: two lines of text, as the native card (`DictCard.tsx` NOTCH).
+pub const NOTCH: f32 = 40.0;
+
+/// Scrolls an entry by `dy` dip (positive shows the text above), kept within its content. Input: the scroll handle and the distance.
+pub fn scroll_by(scroll: &ScrollHandle, dy: f32) {
+    let (at, max) = (scroll.offset(), scroll.max_offset().y);
+    scroll.set_offset(point(at.x, (at.y + px(dy)).clamp(-max, px(0.0))));
 }
 
-/// The kit's vertical scrollbar in the native card's look: a 2 dip thumb of the muted colour over the card, 7 dip in from the right edge, at least 24 tall, always shown while the entry scrolls. Input: the palette and the scroll handle. Return: the overlay.
+/// The frame's overlay: the 28 dip bands of the card colour over the text at an edge with more text beyond it, left clear of the 9 dip gutter (`.lookup-frame`), and the wheel at `NOTCH` dip a notch (a touchpad's exact distance is left to the scroll area). The bands are decided when they are painted, from the scroll area laid out in this same frame (it is laid out before this overlay), so they are right on the very first frame and as it scrolls. Input: the palette and the scroll handle. Return: the overlay.
+fn fades(p: &Palette, scroll: &ScrollHandle) -> impl IntoElement {
+    let (card, scroll) = (p.card, scroll.clone());
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let (offset, max) = (-f32::from(scroll.offset().y), f32::from(scroll.max_offset().y));
+            let width = bounds.size.width - px(9.0);
+            let band = |top: bool| {
+                let (a, b) = if top { (card, card.opacity(0.0)) } else { (card.opacity(0.0), card) };
+                let y = if top { bounds.top() } else { bounds.bottom() - px(28.0) };
+                fill(
+                    Bounds::new(point(bounds.left(), y), size(width, px(28.0))),
+                    linear_gradient(180.0, linear_color_stop(a, 0.0), linear_color_stop(b, 1.0)),
+                )
+            };
+            if offset > 0.5 {
+                window.paint_quad(band(true));
+            }
+            if offset < max - 0.5 {
+                window.paint_quad(band(false));
+            }
+            window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
+                if let (DispatchPhase::Capture, ScrollDelta::Lines(lines), true) = (phase, e.delta, bounds.contains(&e.position)) {
+                    scroll_by(&scroll, lines.y / 3.0 * NOTCH);
+                    window.refresh();
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// The kit's vertical scrollbar in the native card's look: a 2 dip thumb of the muted colour over the card, 7 dip in from the right edge, at least 24 tall, on a track 6 dip under the title to 16 dip above the bottom (`.lookup-scroll` track margin), always shown while the entry scrolls. Input: the palette and the scroll handle. Return: the overlay.
 fn scrollbar(p: &Palette, scroll: &ScrollHandle) -> Div {
     let thumb = p.thumb;
-    div().absolute().inset_0().child(
+    div().absolute().top(px(6.0)).bottom(px(16.0)).left_0().right_0().child(
         Scrollbar::vertical(scroll).id("entry-scrollbar").mode(ScrollbarMode::Always).viewport_from_layout().styles(move |s| {
             s.track(|t| t.width(px(16.0))).thumb(move |t| t.bg(thumb).width(px(2.0)).inset(px(7.0)).radius(px(0.0)).min_length(px(24.0)))
         }),
