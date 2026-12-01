@@ -1,10 +1,11 @@
 # File: scripts/verify/lifecycle.ps1
-# Purpose: the hard check that stays on every pull request: the release app starts, shows its tray, opens and closes settings repeatedly, ends with only its own process, and leaves no orphan process when it is ended while settings is open. It asserts states and process counts, never memory or CPU numbers (those are tracked by bench).
-# Contents: user data set aside (Enter-UserData), start, repeated open and close, close and reopen at once, end with settings open, orphan check, verdict.
-# Usage: pwsh scripts/verify/lifecycle.ps1 [-Exe path] [-Cycles 3]   (build first: cue.ps1 release)
+# Purpose: the hard check that stays on every pull request: the release app starts, shows its tray, opens and closes settings repeatedly, ends with only its own process, and leaves no orphan process when it is ended while settings is open. It asserts states and process counts, never memory or CPU numbers (those are tracked by bench). With -Gpui it checks cue-gpui, which has no settings window yet: it starts, shows its tray, is one process at idle and leaves no orphan when ended.
+# Contents: Test-Settings (repeated open and close, close and reopen at once), user data set aside (Enter-UserData), start, Test-Settings unless -Gpui, end, orphan check, verdict.
+# Usage: pwsh scripts/verify/lifecycle.ps1 [-Exe path] [-Cycles 3] [-Gpui]   (build first: cue.ps1 release, or scripts/gpui.ps1 for -Gpui with -Exe target\release\cue-gpui.exe)
 param(
   [string]$Exe = (Join-Path $PSScriptRoot "..\..\target\release\cue.exe"),
-  [int]$Cycles = 3
+  [int]$Cycles = 3,
+  [switch]$Gpui
 )
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "..\lib\wait.ps1")
@@ -15,17 +16,8 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "..\lib\userdata.ps1")
 if (-not (Test-Path $Exe)) { throw "Build a release exe first (cue.ps1 release). Not found: $Exe" }
 
-$p = $null
-Enter-UserData
-try {
-  New-Item -Force -ItemType Directory -Path $dir | Out-Null
-  Set-Content -Path $settings -Value '{"onboarded":true}'
-  $p = Start-Process $Exe -ArgumentList "--background" -PassThru
-  $null = Await "the launched process to own the tray window" { [Win32]::OwnsWindow([uint32]$p.Id, "tray_icon_app") } 20000
-  Check "tray window appears" $true
-  $null = Wait-Stable "the thread count to stop changing after start" { (Snapshot $p.Id $true).Threads } 0 30000
-  Check "idle app is one process" ((Snapshot $p.Id $true).Procs -eq 1)
-
+# Opens and closes settings $Cycles times back to one process, then closes and reopens it at once $Cycles times, leaving it open (its web view child processes are the orphan check's subject).
+function Test-Settings {
   for ($i = 1; $i -le $Cycles; $i++) {
     $null = Open-Settings $p.Id $Exe $true
     Close-Settings $p.Id
@@ -44,8 +36,23 @@ try {
     $count = (& $Visible).Count
     Check "close and reopen at once ${i}: app alive, one window, one app process" ((-not $p.HasExited) -and $count -eq 1 -and @(Get-Process cue -ErrorAction SilentlyContinue).Count -eq 1)
   }
+}
+
+$p = $null
+$target = if ($Gpui) { "cue-gpui", $null } else { "cue", "Cue" }
+if ($Gpui) { Stop-Cue }
+Enter-UserData @target
+try {
+  New-Item -Force -ItemType Directory -Path $dir | Out-Null
+  Set-Content -Path $settings -Value '{"onboarded":true}'
+  $p = Start-Process $Exe -ArgumentList "--background" -PassThru
+  $null = Await "the launched process to own the tray window" { [Win32]::OwnsWindow([uint32]$p.Id, "tray_icon_app") } 20000
+  Check "tray window appears" $true
+  $null = Wait-Stable "the thread count to stop changing after start" { (Snapshot $p.Id $true).Threads } 0 30000
+  Check "idle app is one process" ((Snapshot $p.Id $true).Procs -eq 1)
+  if (-not $Gpui) { Test-Settings }
   $kids = @(Tree $p.Id $true | Where-Object { $_.Id -ne $p.Id } | ForEach-Object Id)
-  Check "settings open has web view child processes" ($kids.Count -gt 0)
+  if (-not $Gpui) { Check "settings open has web view child processes" ($kids.Count -gt 0) }
   Stop-Process -Id $p.Id -Force
   $gone = (-not $kids) -or $null -ne (WaitUntil { -not (Get-Process -Id $kids -ErrorAction SilentlyContinue) } 15000)
   Check "no child process outlives the app" $gone
@@ -54,6 +61,6 @@ try {
   if ($p) { Dump-Failure "lifecycle failed: $($_.Exception.Message)" $p.Id }
   throw
 } finally {
-  Exit-UserData
+  Exit-UserData @target
 }
 Complete-Checks

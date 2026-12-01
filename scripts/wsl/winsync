@@ -33,7 +33,7 @@ sync_repo() {
   mkdir -p "$DEST"
   rsync -rl --checksum --delete \
     --exclude node_modules --exclude target --exclude dist --exclude .git --exclude .serena --exclude /.claude --exclude /.scratch \
-    --exclude /bench/latest.json --exclude /bench/results --exclude /scripts/wsl/winsync.env \
+    --exclude "/bench/latest*.json" --exclude /bench/results --exclude /scripts/wsl/winsync.env \
     "$REPO/" "$DEST/"
 }
 

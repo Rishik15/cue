@@ -1,12 +1,13 @@
 # File: scripts/test/userdata.check.ps1
-# Purpose: self-check of scripts/lib/userdata.ps1 on real files in a throwaway APPDATA and TEMP: a leftover backup is never overwritten and refusing it leaves a running Cue alone (a stand-in process under a unique name), a round trip restores every file Cue writes (named on no list) byte for byte, deletes every file the run created and leaves Cue's logs and folders alone, a bench run seeding its own snippet library gives the user's back byte for byte, a failed move rolls back, a test file that cannot be deleted stops the restore, a run with no user files leaves none behind, and Set-HarnessSettings merges its entries and extra keys and refuses an unknown entry.
-# Contents: Reset-Folders, Seed, Same, Start-Running, the seven cases, the verdict.
+# Purpose: self-check of scripts/lib/userdata.ps1 on real files in a throwaway APPDATA and TEMP: a leftover backup is never overwritten and refusing it leaves a running Cue alone (a stand-in process under a unique name), a round trip restores every file Cue writes (named on no list) byte for byte, deletes every file the run created and leaves Cue's logs and folders alone, a round trip for a stand-in that names no product (cue-gpui's null product) stops it on enter and exit and restores every file byte for byte, a bench run seeding its own snippet library gives the user's back byte for byte, a failed move rolls back, a test file that cannot be deleted stops the restore, a run with no user files leaves none behind, and Set-HarnessSettings merges its entries and extra keys and refuses an unknown entry.
+# Contents: Reset-Folders, Seed, Same, Start-Running, the eight cases, the verdict.
 # Usage: & scripts/test/userdata.check.ps1   (cue.ps1 test runs it; it never touches a real Cue or the user's folders)
 $ErrorActionPreference = "Stop"
 $saved = @{ APPDATA = $env:APPDATA; TEMP = $env:TEMP }
 $root = Join-Path ([IO.Path]::GetTempPath()) ("cue-userdata-check-" + [guid]::NewGuid())
 $none = "cue-selfcheck-no-such-process"
 $running = $null
+$gpuiLike = $null
 . (Join-Path $PSScriptRoot "..\lib\check.ps1")
 
 # Empties the test folders: no user data, no backup folder.
@@ -22,11 +23,16 @@ function Seed($names) {
 }
 # Returns whether a file holds exactly the given bytes. Inputs: path, bytes.
 function Same($path, $bytes) { (Test-Path -LiteralPath $path) -and ([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -eq [Convert]::ToBase64String($bytes)) }
-# Starts a copy of PowerShell under a unique name in $root that sleeps, standing in for a running Cue. Returns the process; outside Windows (no powershell.exe to copy) returns $null.
-function Start-Running {
+# Starts a copy of PowerShell under a unique name in $root that sleeps, standing in for a running Cue; with $bare its resources are stripped so, like cue-gpui.exe, it names no product. Input: $bare. Returns the process; outside Windows (no powershell.exe to copy) returns $null.
+function Start-Running($bare = $false) {
   if ($env:OS -ne "Windows_NT") { return $null }
   $exe = Join-Path $root ("cue-userdata-check-" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".exe")
   Copy-Item (Join-Path $PSHOME "powershell.exe") $exe
+  if ($bare) {
+    if (-not ("UserdataCheck.Resources" -as [type])) { Add-Type -Namespace UserdataCheck -Name Resources -MemberDefinition '[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern IntPtr BeginUpdateResource(string file, bool deleteAll); [DllImport("kernel32.dll", SetLastError = true)] public static extern bool EndUpdateResource(IntPtr update, bool discard);' }
+    $update = [UserdataCheck.Resources]::BeginUpdateResource($exe, $true)
+    if ($update -eq [IntPtr]::Zero -or -not [UserdataCheck.Resources]::EndUpdateResource($update, $false)) { throw "Could not strip the resources of $exe" }
+  }
   Start-Process $exe -ArgumentList '-NoProfile -Command "Start-Sleep 120"' -WindowStyle Hidden -PassThru
 }
 
@@ -68,6 +74,22 @@ try {
   Check "round trip: cue.log keeps the run's lines" (Same (Join-Path $dir "cue.log") $grown)
   Check "round trip: folders are left alone" ((Get-Content -LiteralPath $page -Raw) -eq "web view data")
   Check "round trip: the backup folder is gone" (-not (Test-Path -LiteralPath $backupDir))
+
+  Reset-Folders
+  $seeded = Seed $names
+  $gpuiLike = Start-Running $true
+  if (-not $gpuiLike) { "SKIPPED no-product round trip: no powershell.exe to copy outside Windows" }
+  else {
+    Check "no product: the stand-in names no product, like cue-gpui" ($null -eq (Get-Process -Id $gpuiLike.Id).Product)
+    Enter-UserData $gpuiLike.ProcessName $null
+    Check "no product: Enter-UserData stops the stand-in" $gpuiLike.HasExited
+    Set-Content -LiteralPath $settings "test settings"
+    $gpuiLike = Start-Running $true
+    Exit-UserData $gpuiLike.ProcessName $null
+    Check "no product: Exit-UserData stops the stand-in" $gpuiLike.HasExited
+    Check "no product: every original is back byte for byte" (-not ($names | Where-Object { -not (Same (Join-Path $dir $_) $seeded[$_]) }))
+    Check "no product: the backup folder is gone" (-not (Test-Path -LiteralPath $backupDir))
+  }
 
   Reset-Folders
   $seeded = Seed @("snippets.db", "snippets.db-wal")
@@ -126,7 +148,7 @@ try {
   Check "harness settings: both entries and the extra key are written" ($written.onboarded -eq $true -and $written.mic_linger_secs -eq 1 -and $written.unload_after_secs -eq 5 -and $written.speech_model -eq "m")
   Check "harness settings: an unknown entry throws" $(try { Set-HarnessSettings "nosuch"; $false } catch { $true })
 } finally {
-  if ($running) { try { $running.Kill() } catch { }; $null = $running.WaitForExit(10000) }
+  foreach ($p in $running, $gpuiLike) { if ($p) { try { $p.Kill() } catch { }; $null = $p.WaitForExit(10000) } }
   $env:APPDATA = $saved.APPDATA; $env:TEMP = $saved.TEMP
   Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }

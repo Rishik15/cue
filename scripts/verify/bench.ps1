@@ -1,8 +1,8 @@
 # File: scripts/verify/bench.ps1
-# Purpose: Cue's performance harness. Launches a release build and measures cold start, idle cost, snippet expansion latency (only with -Expansions, see below), hotkey-to-overlay latency, memory while recording (Cue alone and with its speech worker) and that the worker exits after its unload delay, the cold first and warm settings opens with the open/close leak check (private bytes, and the Process handles Cue still holds after the cycles), and the exe, frontend and installer sizes. It reports numbers and never judges them: the fixed hard checks live in lifecycle.ps1, and bench-report.ps1 compares a result with bench/baseline.json.
+# Purpose: Cue's performance harness. Launches a release build and measures cold start, idle cost, snippet expansion latency (only with -Expansions, see below), hotkey-to-overlay latency, memory while recording (Cue alone and with its speech worker) and that the worker exits after its unload delay, the cold first and warm settings opens with the open/close leak check (private bytes, and the Process handles Cue still holds after the cycles), and the exe, frontend and installer sizes. With -Gpui it measures cue-gpui (-Exe target\release\cue-gpui.exe), which has no dictation, settings window, frontend or installer: start-up, idle and exe size only, the other rows SKIPPED; it refuses -Expansions before stopping anything or moving user data. It reports numbers and never judges them: the fixed hard checks live in lifecycle.ps1, and bench-report.ps1 compares a result with bench/baseline.json.
 # The expansion stage is manual: the typing watcher reads Raw Input from a real keyboard and ignores injected keys (no device), so no script or CI runner can type a trigger. With -Expansions N, Cue runs over the seeded library bench/snippets.db (copied into the data folder Enter-UserData emptied, so Exit-UserData deletes it and puts the user's library back) and a person types the triggers into the Notepad window it opens; without it the rows are SKIPPED and the user's library is never touched.
 # Contents: Measure-Startup (one start to hook-ready and its idle window, repeated with -Repeat), Idle-Window (an idle measurement that discards windows with keyboard or mouse input), Expansion-Marks / Measure-Expansions / Measure-ExpansionStage (triggers a person types into a Notepad the bench starts itself, refusing when one is already open, and the timing Cue logged for each), Get-DictationModel (the installed speech model the dictation stage uses), state waits that throw on timeout, Measure-Dictations, Add-Startup / Add-Dictation / Add-SettingsLeak / Add-Sizes (each stage writes its rows into the result and names the rows it skipped in $skipped), Write-Result (the JSON file and the printed rows), Get-Machine (what the numbers were measured on). The result carries its recipe: idle_window_seconds, cycles, dictations and the commit (CUE_BENCH_COMMIT, else GITHUB_SHA, else "local"; winsync sets it from git).
-# Usage: pwsh scripts/verify/bench.ps1 [-Exe path] [-Json out.json] [-Expansions 0] [-Dictations 20] [-Cycles 100] [-IdleSeconds 30] [-Repeat 1]
+# Usage: pwsh scripts/verify/bench.ps1 [-Exe path] [-Json out.json] [-Expansions 0] [-Dictations 20] [-Cycles 100] [-IdleSeconds 30] [-Repeat 1] [-Gpui]
 param(
   [string]$Exe = (Join-Path $PSScriptRoot "..\..\target\release\cue.exe"),
   [string]$Json = (Join-Path $PSScriptRoot "..\..\bench\latest.json"),
@@ -11,9 +11,11 @@ param(
   [int]$Cycles = 100,
   [int]$IdleSeconds = 30,
   [int]$Repeat = 1,
-  [int]$SettleMs = 240000
+  [int]$SettleMs = 240000,
+  [switch]$Gpui
 )
 $ErrorActionPreference = "Stop"
+if ($Gpui -and $Expansions -gt 0) { throw "-Gpui cannot take -Expansions: cue-gpui has no snippet expansion. Run bench-gpui without -Expansions." }
 . (Join-Path $PSScriptRoot "..\lib\wait.ps1")
 . (Join-Path $PSScriptRoot "..\lib\win32.ps1")
 . (Join-Path $PSScriptRoot "..\lib\keys.ps1")
@@ -184,9 +186,10 @@ function Add-SettingsLeak($result) {
   $result.after_close_cpu_seconds = [math]::Round($w.B.Cpu - $w.A.Cpu, 3)
 }
 
-# Records the size of the exe, of the built frontend's scripts, styles and fonts (SKIPPED without a dist folder) and of the newest installer next to the exe (SKIPPED when none was built). No thresholds. Input: the result map.
+# Records the size of the exe, of the built frontend's scripts, styles and fonts (SKIPPED without a dist folder) and of the newest installer next to the exe (SKIPPED when none was built); with -Gpui the exe alone. No thresholds. Input: the result map.
 function Add-Sizes($result) {
   $result.exe_bytes = (Get-Item $Exe).Length
+  if ($Gpui) { return }
   $dist = Join-Path $PSScriptRoot "..\..\dist"
   $kinds = [ordered]@{ dist_js_bytes = @("*.js"); dist_css_bytes = @("*.css"); dist_font_bytes = @("*.woff2", "*.woff", "*.ttf") }
   if (Test-Path $dist) { foreach ($k in $kinds.Keys) { $result[$k] = [long](Get-ChildItem $dist -Recurse -File -Include $kinds[$k] | Measure-Object Length -Sum).Sum } }
@@ -203,8 +206,10 @@ function Write-Result($result) {
 }
 
 $p = $null; $script:notepad = $null; $script:notepadFile = $null; $script:skipped = @()
-$model = Get-DictationModel
-Enter-UserData
+$model = if ($Gpui) { $null } else { Get-DictationModel }
+$target = if ($Gpui) { "cue-gpui", $null } else { "cue", "Cue" }
+if ($Gpui) { Stop-Cue }
+Enter-UserData @target
 try {
   New-Item -Force -ItemType Directory -Path $dir | Out-Null
   if ($Expansions -gt 0) { Copy-Item (Join-Path $PSScriptRoot "..\..\bench\snippets.db") (Join-Path $dir "snippets.db") }
@@ -214,14 +219,14 @@ try {
   $runs = @()
   for ($r = 1; $r -le $Repeat; $r++) {
     $runs += Measure-Startup
-    if ($r -lt $Repeat) { Stop-Cue }
+    if ($r -lt $Repeat) { Stop-Cue @target }
   }
   $p = $script:app
   Add-Startup $result $runs
   if ($Expansions -gt 0) { (Measure-ExpansionStage $Expansions).GetEnumerator() | ForEach-Object { $result[$_.Key] = $_.Value } }
   else { $script:skipped += @("snippet_expansion_text_p50_ms", "snippet_expansion_text_p95_ms", "snippet_expansion_total_p50_ms", "snippet_expansion_total_p95_ms", "snippet_include_text_p50_ms", "snippet_include_total_p50_ms") }
-  Add-Dictation $result $model
-  Add-SettingsLeak $result
+  if ($Gpui) { "SKIPPED: dictation, settings and frontend and installer sizes, cue-gpui has none of them" }
+  else { Add-Dictation $result $model; Add-SettingsLeak $result }
   Add-Sizes $result
   Write-Result $result
 } catch {
@@ -229,5 +234,5 @@ try {
   throw
 } finally {
   try { Release @(,$LCTRL) 0x20 0x39; Stop-OwnedNotepad $script:notepad $script:notepadFile }
-  finally { Exit-UserData }
+  finally { Exit-UserData @target }
 }

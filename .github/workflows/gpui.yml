@@ -1,0 +1,31 @@
+# File: .github/workflows/gpui.yml
+# Purpose: the one workflow that runs on the gpui branch (the GPUI port): it checks the GPUI crates alone, through the same scripts/cue.ps1 modes a laptop runs, so the Tauri suites in ci.yml, performance.yml and release.yml (main, pull requests and tags only) never start for a push to gpui. The app checks (lifecycle-gpui, bench-gpui) need a desktop session and a release build, so they stay local.
+# Contents: triggers (a push to gpui, manual), one Windows job: toolchain, cargo-machete and cargo-deny, check-gpui -Deps (rustfmt, clippy, unused crates, advisories, bans, sources), test-gpui (cargo test and the script self-checks).
+name: GPUI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [gpui]
+
+concurrency:
+  group: gpui-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gpui:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/toolchain
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-machete,cargo-deny
+      - name: Format, clippy, unused crates, advisories, bans, sources (GPUI crates)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/cue.ps1 check-gpui -Deps
+      - name: Unit tests (GPUI crates) and script self-checks
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/cue.ps1 test-gpui

@@ -1,6 +1,6 @@
 # File: scripts/cue.ps1
 # Purpose: the one place that defines how Cue is set up, run, checked, tested, built and measured. Contributors, CI and the WSL helper (scripts/wsl/winsync) all call it, so a command exists once. Frontend modes also run under PowerShell 7 on Linux; everything else needs Windows.
-# Contents: the doctor (Test-Tools), the Visual Studio environment (lib/vsenv.ps1), package install, the harness runner, check, test (with Invoke-ScriptChecks, the scripts/test self-checks) and verify, the mode table (each mode's tool needs, help line and action: the one list of modes), Write-Usage and the dispatch.
+# Contents: the doctor (Test-Tools), the Visual Studio environment (lib/vsenv.ps1), package install, the harness runner, the release-exe guards (Need-Release, Need-Gpui), check, test (with Invoke-ScriptChecks, the scripts/test self-checks) and verify (each over the workspace, or the GPUI crates alone for the *-gpui modes), the mode table (each mode's tool needs, help line and action: the one list of modes), Write-Usage and the dispatch.
 # Usage: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\cue.ps1 <mode> [-Quick] [-Deps] [harness arguments]   (`help` lists the modes)
 param([string]$Mode = "help", [switch]$Quick, [switch]$Deps)
 $ErrorActionPreference = "Stop"
@@ -13,6 +13,8 @@ Set-Location (Join-Path $PSScriptRoot "..")
 $manifest = "src-tauri/Cargo.toml"
 $release = "target/release/cue.exe"
 $debug = "target/debug/cue.exe"
+$gpuiExe = "target/release/cue-gpui.exe"
+$gpuiCrates = "-p", "cue-app", "-p", "cue-ui", "-p", "cue-features"
 $scratch = Join-Path ([IO.Path]::GetTempPath()) "cue"
 New-Item -ItemType Directory -Force $scratch | Out-Null
 
@@ -113,45 +115,49 @@ function Invoke-Harness($path, [hashtable]$extra = @{}) {
   if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 
-# Throws unless the release exe exists and no source file or manifest is newer than it.
-function Need-Release {
-  if (-not (Test-Path $release)) { throw "Build it first: scripts\cue.ps1 release" }
-  $stale = Get-StaleSource (Get-Location).Path $release
-  if ($stale) { throw "$stale is newer than the release exe. Build it first: scripts\cue.ps1 release" }
+# Throws unless a release exe exists and no source file or manifest it is built from is newer than it. Inputs: the exe (default Cue's), its sources (default $ReleaseSources), the command that builds it.
+function Need-Release($exe = $release, $sources = $ReleaseSources, $build = "scripts\cue.ps1 release") {
+  if (-not (Test-Path $exe)) { throw "Build it first: $build" }
+  $stale = Get-StaleSource (Get-Location).Path $exe $sources
+  if ($stale) { throw "$stale is newer than $exe. Build it first: $build" }
 }
+
+# Throws unless cue-gpui's release exe exists and is newer than the GPUI crates and cue_lib.
+function Need-Gpui { Need-Release $gpuiExe $GpuiSources "scripts\gpui.ps1" }
 
 # Runs the frontend checks: types, ESLint and theme contrast.
 function Invoke-FrontendCheck { Step "pnpm check" { pnpm check } }
 
-# Runs the checks over the whole Cargo workspace (src-tauri and crates/*): types and cargo check with -Quick, otherwise the frontend checks, rustfmt and clippy; adds Invoke-Deps with -Deps.
-function Invoke-Check {
+# Runs the checks over the whole Cargo workspace (src-tauri and crates/*), or over the given packages alone without the frontend: types and cargo check with -Quick, otherwise the frontend checks, rustfmt and clippy; adds Invoke-Deps with -Deps. Input: cargo -p words, or none for the workspace.
+function Invoke-Check([string[]]$crates) {
+  $scope = if ($crates) { $crates } else { "--workspace" }
   if ($Quick) {
-    Step "pnpm typecheck" { pnpm typecheck }
-    Step "cargo check" { cargo check --workspace }
+    if (-not $crates) { Step "pnpm typecheck" { pnpm typecheck } }
+    Step "cargo check" { cargo check $scope }
   } else {
-    Invoke-FrontendCheck
-    Step "cargo fmt --check" { cargo fmt --all --check }
-    Step "cargo clippy" { cargo clippy --workspace --all-targets -- -D warnings }
+    if (-not $crates) { Invoke-FrontendCheck }
+    Step "cargo fmt --check" { cargo fmt --check $(if ($crates) { $crates } else { "--all" }) }
+    Step "cargo clippy" { cargo clippy $scope --all-targets -- -D warnings }
   }
-  if ($Deps) { Invoke-Deps }
+  if ($Deps) { Invoke-Deps ([bool]$crates) }
 }
 
-# Runs cargo machete over the whole workspace, then cargo deny twice: the strict policy on the Tauri crate alone, then deny.toml (that policy plus the GPUI port's exceptions) over every member; throws when a tool is missing.
-function Invoke-Deps {
+# Runs cargo machete over the whole workspace, then cargo deny twice: the strict policy on the Tauri crate alone, then deny.toml (that policy plus the GPUI port's exceptions) over every member; for the GPUI crates, machete on crates/ and the deny.toml pass only. Throws when a tool is missing. Input: whether only the GPUI crates are checked.
+function Invoke-Deps([bool]$gpui) {
   $script:ok = $true
   Test-DepTools $true
   if (-not $script:ok) { throw "Install what is missing above, then run this again." }
-  Step "cargo machete" { cargo machete src-tauri crates }
-  Step "cargo deny (Tauri)" { cargo deny --manifest-path src-tauri/Cargo.toml --config src-tauri/deny.toml check advisories bans sources }
+  Step "cargo machete" { cargo machete $(if ($gpui) { "crates" } else { "src-tauri", "crates" }) }
+  if (-not $gpui) { Step "cargo deny (Tauri)" { cargo deny --manifest-path src-tauri/Cargo.toml --config src-tauri/deny.toml check advisories bans sources } }
   Step "cargo deny (workspace)" { cargo deny --config deny.toml check advisories bans sources }
 }
 
-# Runs cargo test for every workspace member in its own target folder with a static CRT. shortcut: the separate target directory and static CRT came from the old winsync and the cause of the TaskDialogIndirect start-up failure they work around is unverified, check on Windows before simplifying.
-function Invoke-Test {
+# Runs cargo test for every workspace member, or for the given packages, in its own target folder with a static CRT, then the script self-checks. Input: cargo -p words, or none for the workspace. shortcut: the separate target directory and static CRT came from the old winsync and the cause of the TaskDialogIndirect start-up failure they work around is unverified, check on Windows before simplifying.
+function Invoke-Test([string[]]$crates) {
   $shared = Use-SharedBuild "test" "dev" $manifest
   $env:CARGO_TARGET_DIR = if ($shared) { $shared } else { "target\test" }
   $env:RUSTFLAGS = "-C target-feature=+crt-static"
-  Step "cargo test" { cargo test --workspace }
+  Step "cargo test" { cargo test $(if ($crates) { $crates } else { "--workspace" }) }
   Step "script self-checks" { Invoke-ScriptChecks }
 }
 
@@ -182,12 +188,19 @@ function Start-Live {
   Write-Host "live: tauri dev started, log $log; scripts\cue.ps1 stop ends it"
 }
 
-# Measures the release exe and prints the result (from -Json when given, else bench/latest.json) next to bench/baseline.json.
-function Invoke-Bench {
-  Need-Release
-  Invoke-Harness "verify/bench.ps1"
+# Measures Cue's release exe, or cue-gpui's, and prints the result (-Json when given, else bench/latest.json, or bench/latest-gpui.json for cue-gpui) next to bench/baseline.json. Input: whether to measure cue-gpui.
+function Invoke-Bench([bool]$gpui) {
   $json = (ConvertTo-Splat $Rest)["Json"]
-  if ($json) { & (Join-Path $PSScriptRoot "verify/bench-report.ps1") -Result $json } else { & (Join-Path $PSScriptRoot "verify/bench-report.ps1") }
+  if ($gpui) {
+    Need-Gpui
+    if (-not $json) { $json = "bench/latest-gpui.json" }
+    Invoke-Harness "verify/bench.ps1" @{ Json = $json; Exe = (Resolve-Path $gpuiExe).Path; Gpui = $true }
+  } else {
+    Need-Release
+    if (-not $json) { $json = "bench/latest.json" }
+    Invoke-Harness "verify/bench.ps1" @{ Json = $json }
+  }
+  & (Join-Path $PSScriptRoot "verify/bench-report.ps1") -Result $json
 }
 
 $tools = "rust", "node", "pnpm", "vs"
@@ -209,7 +222,11 @@ $modes = [ordered]@{
   "build" = @{ Needs = $tools; Profile = "release"; Help = "exe and installer"; Run = { Step "pnpm tauri build" { pnpm tauri build } } }
   "run" = @{ Help = "start the release exe"; Run = { Need-Release; Start-Process (Resolve-Path $release).Path; exit 0 } }
   "lifecycle" = @{ Help = "release exe starts, opens and closes settings, leaves no orphan process (build it first)"; Run = { Need-Release; Invoke-Harness "verify/lifecycle.ps1" } }
-  "bench" = @{ Help = "measure the release exe, then print bench/baseline.json next to the result (no pass or fail)"; Run = { Invoke-Bench } }
+  "bench" = @{ Help = "measure the release exe, then print bench/baseline.json next to the result (no pass or fail)"; Run = { Invoke-Bench $false } }
+  "check-gpui" = @{ Needs = "rust", "vs"; Help = "rustfmt and clippy for the GPUI crates alone: cue-app, cue-ui, cue-features (-Quick: cargo check; -Deps: also unused crates and advisories)"; Run = { Invoke-Check $gpuiCrates } }
+  "test-gpui" = @{ Needs = "rust", "vs"; Help = "cargo test for the GPUI crates alone and the script self-checks"; Run = { Invoke-Test $gpuiCrates } }
+  "lifecycle-gpui" = @{ Help = "cue-gpui's release exe starts, is one process at idle, leaves no orphan (build it first: scripts\gpui.ps1)"; Run = { Need-Gpui; Invoke-Harness "verify/lifecycle.ps1" @{ Exe = (Resolve-Path $gpuiExe).Path; Gpui = $true } } }
+  "bench-gpui" = @{ Help = "bench on cue-gpui: start-up, idle and exe size, in bench/latest-gpui.json (no pass or fail)"; Run = { Invoke-Bench $true } }
   "smoke" = @{ Help = "the hotkey path: overlay and microphone while the key is held (the end-to-end checks need an unlocked desktop)"; Run = { Need-Release; Invoke-Harness "verify/smoke.ps1" } }
   "threads" = @{ Help = "which thread burns CPU at idle and the module each thread starts in"; Run = { Need-Release; Invoke-Harness "verify/threads.ps1" } }
   "selection" = @{ Help = "the selection shortcut rewrites a Cue Note"; Run = { Need-Release; Invoke-Harness "verify/selection-check.ps1" } }
@@ -237,7 +254,7 @@ function Write-Usage {
 $m = $modes[$Mode]
 if (-not $m) { Write-Usage; exit 2 }
 $want = @($m.Needs | Where-Object { $_ })
-if ($Mode -eq "check" -and $Deps) { $want += "deptools" }
+if (($Mode -in "check", "check-gpui") -and $Deps) { $want += "deptools" }
 if ($want) { Test-Tools $want }
 if ($want -contains "pnpm") { Install-Packages }
 if (-not $m.NoEnv -and $want -contains "vs") { Import-VsEnv }

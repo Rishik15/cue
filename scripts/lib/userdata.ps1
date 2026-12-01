@@ -14,10 +14,10 @@ function Get-UserFiles {
   Get-ChildItem -LiteralPath $dir -File -Force -ErrorAction Stop | Where-Object { $_.Extension -ne ".log" }
 }
 
-# Stops Cue so no SQLite file is open, then moves every user file (Get-UserFiles) into $backupDir. Throws, touching nothing and leaving a running Cue alone, when $backupDir is left from an earlier run (it may hold the user's only copy); a failed move puts back what was moved, removes the folder and rethrows. Input: process name to stop (the self-check passes one no process has).
-function Enter-UserData($name = "cue") {
+# Stops Cue so no SQLite file is open, then moves every user file (Get-UserFiles) into $backupDir. Throws, touching nothing and leaving a running Cue alone, when $backupDir is left from an earlier run (it may hold the user's only copy); a failed move puts back what was moved, removes the folder and rethrows. Inputs: process name to stop (the self-check passes one no process has), its product name ($null for cue-gpui, whose exe names none).
+function Enter-UserData($name = "cue", $product = "Cue") {
   if (Test-Path -LiteralPath $backupDir) { throw "A backup from an earlier run is in $backupDir. Move its files back into $dir, delete the folder, then run again." }
-  Stop-Cue $name
+  Stop-Cue $name $product
   New-Item -ItemType Directory -Path $backupDir -ErrorAction Stop | Out-Null
   try { foreach ($f in @(Get-UserFiles)) { Move-Item -LiteralPath $f.FullName -Destination $backupDir -ErrorAction Stop } }
   catch {
@@ -28,9 +28,9 @@ function Enter-UserData($name = "cue") {
   }
 }
 
-# Stops Cue, deletes every user file the test run left (Get-UserFiles, so files it created too) and moves the user's back from $backupDir. Throws, restoring nothing, when a test file cannot be deleted (a leftover test WAL beside the user's database would corrupt it). The folder is removed only when every file is back; otherwise it throws naming the files left in it. Input: process name to stop.
-function Exit-UserData($name = "cue") {
-  Stop-Cue $name
+# Stops Cue, deletes every user file the test run left (Get-UserFiles, so files it created too) and moves the user's back from $backupDir. Throws, restoring nothing, when a test file cannot be deleted (a leftover test WAL beside the user's database would corrupt it). The folder is removed only when every file is back; otherwise it throws naming the files left in it. Inputs: process name to stop, its product name ($null for cue-gpui).
+function Exit-UserData($name = "cue", $product = "Cue") {
+  Stop-Cue $name $product
   foreach ($f in @(Get-UserFiles)) { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue }
   $stuck = @(Get-UserFiles | ForEach-Object Name)
   if ($stuck) { throw "Could not delete the test run's $($stuck -join ', ') in $dir, so nothing was restored; your files are still in $backupDir. Close what holds them, delete them, move the backup's files back into $dir, then delete the folder." }
