@@ -1,0 +1,125 @@
+//! File: entry.rs
+//! Purpose: A word's entry as `src/ui/DictCard.tsx` lays it out, shared by the Card and the Search window's entry page: a title pinned at the top ("Dictionary", or "<Language> - English"; 16/22, ink softened toward muted) with a 1.5 dip hairline through the middle of its capitals, then the scrolling entry (`LookupScroll.tsx`): each word 16.5/25 semibold with its part of speech beside it (12 muted), meanings 13/18 behind an 18 dip indent with their number (12 muted, only when there are several), examples 12/16 italic muted; paddings 16 top, 20 sides, 18 bottom; a 2 dip thumb 7 dip in from the right edge and 28 dip fades of the card colour at an edge with more text beyond it.
+//! Contents: title — the title for a pack's language; entry — the title and the scrolling entry; head — a section's head; sense — one numbered meaning; fades — the 28 dip bands; scrollbar — the kit's thumb in the native card's look.
+
+use cue_lib::host::dictionary::{Block, Entry, Sense};
+use gpui_kit::base::{h_flex, v_flex, Scrollbar, ScrollbarMode};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::{
+    div, linear_color_stop, linear_gradient, px, AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
+    StatefulInteractiveElement, Styled,
+};
+
+use crate::theme::Palette;
+
+/// The title of a pack's language: "Dictionary" for English, else "<Language> - English". Input: the language. Return: the title.
+pub fn title(language: &str) -> String {
+    if language.eq_ignore_ascii_case("english") {
+        "Dictionary".into()
+    } else {
+        format!("{language} - English")
+    }
+}
+
+/// The title row and the scrolling entry, in a column that is as tall as its content and shrinks to the room it is given (the entry then scrolls). Input: the palette, the entry and the scroll handle the view keeps. Return: the elements.
+pub fn entry(p: &Palette, e: &Entry, scroll: &ScrollHandle) -> Div {
+    let heading = h_flex()
+        .flex_none()
+        .items_start()
+        .px(px(20.0))
+        .pt(px(16.0))
+        .pb(px(10.0))
+        .child(div().text_size(px(16.0)).line_height(px(22.0)).text_color(p.title).child(title(&e.language)))
+        .child(div().mt(px(9.15)).ml(px(9.0)).h(px(1.5)).min_w_0().flex_1().bg(p.title_rule));
+    let blocks = e.blocks.iter().enumerate().map(|(i, block)| {
+        let word = (i == 0 || e.blocks[i - 1].word != block.word).then_some(block.word.as_str());
+        let many = block.senses.len() > 1;
+        v_flex()
+            .when(i > 0, |d| d.mt(px(6.0)))
+            .child(head(p, word, block))
+            .children(block.senses.iter().enumerate().map(|(n, s)| sense(p, many.then_some(n + 1), s)))
+    });
+    let area = div()
+        .id("entry-scroll")
+        .flex_auto()
+        .min_h_0()
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .child(v_flex().pl(px(20.0)).pr(px(11.0)).pb(px(18.0)).children(blocks));
+    let frame = v_flex().relative().flex_auto().min_h_0().child(area).children(fades(p, scroll)).child(scrollbar(p, scroll));
+    v_flex().flex_auto().min_h_0().child(heading).child(frame)
+}
+
+/// A section's head: the word with its part of speech beside it on its baseline (wrapped out of the 25 dip line, so hidden, when it does not fit), or the part of speech alone (12/17 muted). Input: the palette, the word (None for a further part of speech of the same word) and the block. Return: the element.
+fn head(p: &Palette, word: Option<&str>, block: &Block) -> AnyElement {
+    let pos = div().text_size(px(12.0)).text_color(p.muted).child(block.pos.clone());
+    let Some(word) = word else {
+        return pos.mb(px(5.0)).line_height(px(17.0)).truncate().into_any_element();
+    };
+    h_flex()
+        .mb(px(5.0))
+        .h(px(25.0))
+        .flex_wrap()
+        .items_baseline()
+        .gap_x(px(8.0))
+        .overflow_hidden()
+        .child(
+            div()
+                .max_w_full()
+                .truncate()
+                .text_size(px(16.5))
+                .line_height(px(25.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.ink)
+                .child(word.to_owned()),
+        )
+        .child(pos)
+        .into_any_element()
+}
+
+/// One meaning: its number centred in the 18 dip indent (none when it is the only one), the gloss in 13/18 and the example under it in 12/16 italic muted. Input: the palette, the number and the sense. Return: the element.
+fn sense(p: &Palette, number: Option<usize>, s: &Sense) -> Div {
+    let number = div()
+        .w(px(18.0))
+        .flex_none()
+        .text_center()
+        .text_size(px(12.0))
+        .text_color(p.muted)
+        .child(number.map(|n| n.to_string()).unwrap_or_default());
+    let example = s
+        .example
+        .as_ref()
+        .map(|x| div().mt(px(2.0)).text_size(px(12.0)).line_height(px(16.0)).italic().text_color(p.muted).child(x.clone()));
+    let gloss =
+        v_flex().flex_1().min_w_0().text_size(px(13.0)).line_height(px(18.0)).text_color(p.gloss).child(s.gloss.clone()).children(example);
+    h_flex().mb(px(8.0)).items_baseline().child(number).child(gloss)
+}
+
+/// The 28 dip bands of the card colour over the text at an edge with more text beyond it, left clear of the 9 dip gutter. Input: the palette and the scroll handle. Return: the bands that show.
+fn fades(p: &Palette, scroll: &ScrollHandle) -> Vec<Div> {
+    let (offset, max) = (-f32::from(scroll.offset().y), f32::from(scroll.max_offset().y));
+    let band = |top: bool| {
+        let (a, b) = if top { (p.card, p.card.opacity(0.0)) } else { (p.card.opacity(0.0), p.card) };
+        let base = div().absolute().left_0().right(px(9.0)).h(px(28.0)).bg(linear_gradient(
+            180.0,
+            linear_color_stop(a, 0.0),
+            linear_color_stop(b, 1.0),
+        ));
+        if top {
+            base.top_0()
+        } else {
+            base.bottom_0()
+        }
+    };
+    [(offset > 0.5).then(|| band(true)), (offset < max - 0.5).then(|| band(false))].into_iter().flatten().collect()
+}
+
+/// The kit's vertical scrollbar in the native card's look: a 2 dip thumb of the muted colour over the card, 7 dip in from the right edge, at least 24 tall, always shown while the entry scrolls. Input: the palette and the scroll handle. Return: the overlay.
+fn scrollbar(p: &Palette, scroll: &ScrollHandle) -> Div {
+    let thumb = p.thumb;
+    div().absolute().inset_0().child(
+        Scrollbar::vertical(scroll).id("entry-scrollbar").mode(ScrollbarMode::Always).viewport_from_layout().styles(move |s| {
+            s.track(|t| t.width(px(16.0))).thumb(move |t| t.bg(thumb).width(px(2.0)).inset(px(7.0)).radius(px(0.0)).min_length(px(24.0)))
+        }),
+    )
+}
