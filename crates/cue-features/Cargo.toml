@@ -1,0 +1,17 @@
+# File: crates/cue-features/Cargo.toml
+# Purpose: the GPUI port's feature behaviour, free of GPUI: the dictionary's event queue, open ownership, Lookup threads, keyboard rules and Search state on Cue's own `cue_lib`.
+# Contents: [package], [dependencies], [lints].
+
+[package]
+name = "cue-features"
+version = "0.0.0"
+publish = false
+license = "MIT"
+edition = "2021"
+
+[dependencies]
+cue_lib = { package = "cue", path = "../../src-tauri" }
+futures = "0.3"
+
+[lints]
+workspace = true

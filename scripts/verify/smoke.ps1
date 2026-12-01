@@ -2,7 +2,7 @@
 # Purpose: prove the hotkey path end to end on Windows: in Hold mode, injected Ctrl+Space must show the native overlay and open the microphone while the key is still held (Cue logs "audio: microphone opened" once the stream plays; Cue is fresh, so no earlier stream is open), the overlay must stay up while the key is held (a failed microphone abandons the recording and hides it early), and its one release must hide the overlay (no second press, so a release that does nothing fails). Without an installed speech model a press only flashes a notice that hides by itself, so smoke refuses to run then and exits 2 (never PASS). Needs a release build first (pnpm tauri build --no-bundle). The user's settings are set aside while it runs (the check presses the default shortcut) and put back after.
 # Contents: Shown, MicOpened, the installed-model gate, the press and release steps, the verdict.
 # Usage: pwsh scripts/verify/smoke.ps1 [-Exe path]
-param([string]$exe = (Join-Path $PSScriptRoot "..\..\src-tauri\target\release\cue.exe"))
+param([string]$exe = (Join-Path $PSScriptRoot "..\..\target\release\cue.exe"))
 . (Join-Path $PSScriptRoot "..\lib\wait.ps1")
 . (Join-Path $PSScriptRoot "..\lib\win32.ps1")
 . (Join-Path $PSScriptRoot "..\lib\keys.ps1")

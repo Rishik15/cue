@@ -87,7 +87,7 @@ jobs:
         id: hash
         shell: pwsh
         run: |
-          $files = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe)
+          $files = @(Get-ChildItem target/release/bundle/nsis/*-setup.exe)
           if ($files.Count -ne 1) { throw "Expected exactly one installer, found $($files.Count): $($files.Name -join ', ')" }
           $hash = (Get-FileHash $files[0].FullName -Algorithm SHA256).Hash.ToLower()
           "installer sha256: $hash"
@@ -95,15 +95,15 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cue-installer
-          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          path: target/release/bundle/nsis/*-setup.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cue-release
           retention-days: 7
           if-no-files-found: error
           path: |
-            src-tauri/target/release/cue.exe
-            src-tauri/target/release/bundle/nsis/*-setup.exe
+            target/release/cue.exe
+            target/release/bundle/nsis/*-setup.exe
             dist
 
   ci-success:

@@ -3,7 +3,7 @@
 # Contents: the install, start and uninstall steps with state waits, the verdict, then upgrade-check.ps1 (the 0.3.x upgrade path) on the clean state it leaves.
 # It deletes the Cue install and the Cue data folders of the current user, so it refuses to run when either exists unless -Force is given: use a clean machine, a VM or a throwaway account.
 # Usage: pwsh scripts/verify/installer-check.ps1 [-Installer path] [-Force]   (build first: pnpm tauri build)
-param([string]$Installer = (Get-ChildItem (Join-Path $PSScriptRoot "..\..\src-tauri\target\release\bundle\nsis\*-setup.exe") | Sort-Object LastWriteTime | Select-Object -Last 1).FullName, [switch]$Force)
+param([string]$Installer = (Get-ChildItem (Join-Path $PSScriptRoot "..\..\target\release\bundle\nsis\*-setup.exe") | Sort-Object LastWriteTime | Select-Object -Last 1).FullName, [switch]$Force)
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "..\lib\wait.ps1")
 . (Join-Path $PSScriptRoot "..\lib\win32.ps1")

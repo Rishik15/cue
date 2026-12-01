@@ -1,13 +1,19 @@
 # File: scripts/verify/gpui-check.ps1
 # Purpose: measure cue-gpui (the GPUI experiment) the way dictionary-check.ps1 measures Cue's webview dictionary (ADR 0021), with the release build: a known word selected in a small helper window, the dictionary shortcut (Left Ctrl + Left Alt + D) must open the Card; with nothing selected it must open the Search window. For each it reports press to shown (the window visible, and the app's own "shown" log line), private MB idle before the first window, while open and after close, then 20 more open and close cycles and the private MB after them (drift); it saves one screenshot of each window. Your settings and looked-up words are set aside and restored, and the clipboard's text is put back.
-# Contents: Stop-Gpui, Close-Window, Shot, Shown-Ms, Measure-Case, Cycles, Start-Host and the run.
+# Contents: Stop-Gpui, Close-Window, Shot, Type-Word, Seed-Recent, Drive-Search, Shown-Ms, Measure-Case, Cycles, Start-Host and the run.
 # -SearchOnly measures the Search window alone, pressed in an empty text box: nothing is selected, so nothing is copied and the clipboard is never touched (its sequence number is checked instead of the plain-text guard, which it turns into a no-op), and it runs whatever the clipboard holds.
-# Needs a release build first (scripts/gpui.ps1 run). Usage: powershell -File scripts/verify/gpui-check.ps1 [-Exe path] [-Shots folder] [-Cycles 20] [-SearchOnly]
+# -Seed opens a comma list of words from the Search window first (each typed, opened with Enter, closed), so its "Recent" list has rows; with an empty -Query, -Downs then walks that list.
+# -Query types letters into the Search window after its first screenshot, presses Down -Downs times and saves gpui-search-rows.png (the highlighted row's reveal); with -Open it then presses Enter and saves gpui-search-entry.png (the entry page, for its italics) before stepping back.
+# Needs a release build first (scripts/gpui.ps1 run). Usage: powershell -File scripts/verify/gpui-check.ps1 [-Exe path] [-Shots folder] [-Cycles 20] [-SearchOnly] [-Seed "a,b"] [-Query ho] [-Downs 7] [-Open]
 param(
-  [string]$Exe = (Join-Path $PSScriptRoot "..\..\src-gpui\target\release\cue-gpui.exe"),
+  [string]$Exe = (Join-Path $PSScriptRoot "..\..\target\release\cue-gpui.exe"),
   [string]$Shots = (Join-Path $env:TEMP "cue-gpui-shots"),
   [int]$Cycles = 20,
-  [switch]$SearchOnly
+  [switch]$SearchOnly,
+  [string]$Seed = "",
+  [string]$Query = "",
+  [int]$Downs = 0,
+  [switch]$Open
 )
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "..\lib\wait.ps1")
@@ -43,6 +49,31 @@ function Shot($name) {
   [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($r.Left, $r.Top, 0, 0, $bmp.Size)
   $bmp.Save((Join-Path $Shots $name), [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
 }
+# Types a word's letters (A to Z) into the window that has the keyboard. Input: the word.
+function Type-Word($w) { foreach ($c in $w.ToUpper().ToCharArray()) { Tap ([byte]$c) 0 } }
+# Opens each $Seed word from the Search window (press, type, Enter, then Escape back and closed), so it is recorded in Looked Up.
+function Seed-Recent {
+  foreach ($w in ($Seed -split "," | Where-Object { $_ })) {
+    Chord @($LCTRL, $LALT) 0x44 0x20
+    $null = Await "the Search window to take the keyboard" { [Win32]::GetForegroundWindow() -eq (Win $app.Id $null $title) } 5000
+    Type-Word $w; Start-Sleep -Milliseconds 400
+    Tap 0x0D 0x1C; Start-Sleep -Milliseconds 600
+    Tap 0x1B 0x01; Start-Sleep -Milliseconds 200
+    Close-Window
+  }
+}
+# Types $Query into the open Search window, presses Down $Downs times and saves gpui-search-rows.png; with $Open presses Enter, saves gpui-search-entry.png and steps back with Escape.
+function Drive-Search {
+  Type-Word $Query
+  Start-Sleep -Milliseconds 500
+  for ($i = 0; $i -lt $Downs; $i++) { Tap 0x28 0x50 $true; Start-Sleep -Milliseconds 60 }
+  Start-Sleep -Milliseconds 400
+  Shot "gpui-search-rows.png"
+  if (-not $Open) { return }
+  Tap 0x0D 0x1C; Start-Sleep -Milliseconds 800
+  Shot "gpui-search-entry.png"
+  Tap 0x1B 0x01; Start-Sleep -Milliseconds 300
+}
 # The ms from the press to the app's own "shown" line written since a log mark (the Card placed at its height, or the Search window holding the keyboard), or "-" when it never came. Input: the mark.
 function Shown-Ms($mark) {
   $m = [regex]::Match((Read-LogSince $mark), "dictionary: (card shown|search window has the keyboard) at (\d+) ms")
@@ -60,6 +91,7 @@ function Measure-Case($label, $shot, $want) {
   if ($want -eq "search") { $null = Await "the Search window to take the keyboard" { [Win32]::GetForegroundWindow() -eq (Win $app.Id $null $title) } 5000 }
   $open = Wait-Stable "private memory to settle while open" { (Snapshot $app.Id).PrivateMB } 0.5 30000
   Shot $shot
+  if ($want -eq "search" -and ($Query -or $Downs)) { Drive-Search }
   Close-Window
   $after = Wait-Stable "private memory to settle after close" { (Snapshot $app.Id).PrivateMB } 0.5 30000
   [pscustomobject]@{ Case = $label; VisibleMs = $ms; ShownMs = (Shown-Ms $mark); IdleMB = $cold.PrivateMB; OpenMB = $open; ClosedMB = $after }
@@ -122,6 +154,7 @@ try {
       Tap 0x27 0x4D $true
       $null = Await "the helper's selection to be gone" { (Win $helper.Id $null "Cue Dictionary Check Host Caret") -ne [IntPtr]::Zero } 5000
     }
+    Seed-Recent
     $rows += Measure-Case "search" "gpui-search.png" "search"
     $drift += Cycles "search" $Cycles
   } finally { Stop-Process $helper -Force -ErrorAction SilentlyContinue }

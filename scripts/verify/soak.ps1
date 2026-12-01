@@ -2,7 +2,7 @@
 # Purpose: prove the window features do not leak. Opens and closes the Grab Text selector 100 times and compares handles and GDI/USER objects before and after (private memory growth is printed as advisory); no extra Cue process may be left. Your settings.json is replaced by an onboarded one and restored afterwards.
 # Contents: Get-LeakCounts (memory, handles and GUI objects of one process), Selector, GrabCycle, state waits that throw on timeout, the warm-up and measured grab cycles, the leak checks.
 # Needs a release build first (scripts/cue.ps1 release). Usage: pwsh scripts/verify/soak.ps1 [-Exe path] [-Cycles 100]
-param([string]$Exe = (Join-Path $PSScriptRoot "..\..\src-tauri\target\release\cue.exe"), [int]$Cycles = 100)
+param([string]$Exe = (Join-Path $PSScriptRoot "..\..\target\release\cue.exe"), [int]$Cycles = 100)
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "..\lib\wait.ps1")
 . (Join-Path $PSScriptRoot "..\lib\win32.ps1")

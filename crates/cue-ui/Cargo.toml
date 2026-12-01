@@ -1,0 +1,17 @@
+# File: crates/cue-ui/Cargo.toml
+# Purpose: the GPUI port's presentation crate: Cue's theme as typed colours and the dictionary views (surface, entry, Card, Search) drawn from typed view data. No cue_lib, files, Win32 or app events.
+# Contents: [package], [dependencies], [lints].
+
+[package]
+name = "cue-ui"
+version = "0.0.0"
+publish = false
+license = "MIT"
+edition = "2021"
+
+[dependencies]
+gpui-kit = { workspace = true }
+serde_json = "1"
+
+[lints]
+workspace = true

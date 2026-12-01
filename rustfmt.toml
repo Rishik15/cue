@@ -1,0 +1,5 @@
+# File: rustfmt.toml
+# Purpose: rustfmt settings for every crate of the workspace (rustfmt reads this file from each source file's folder upward).
+# Contents: max_width, use_small_heuristics.
+max_width = 140
+use_small_heuristics = "Max"

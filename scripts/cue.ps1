@@ -11,8 +11,8 @@ $Rest = [string[]]$args
 . (Join-Path $PSScriptRoot "lib/vsenv.ps1")
 Set-Location (Join-Path $PSScriptRoot "..")
 $manifest = "src-tauri/Cargo.toml"
-$release = "src-tauri/target/release/cue.exe"
-$debug = "src-tauri/target/debug/cue.exe"
+$release = "target/release/cue.exe"
+$debug = "target/debug/cue.exe"
 $scratch = Join-Path ([IO.Path]::GetTempPath()) "cue"
 New-Item -ItemType Directory -Force $scratch | Out-Null
 
@@ -123,34 +123,35 @@ function Need-Release {
 # Runs the frontend checks: types, ESLint and theme contrast.
 function Invoke-FrontendCheck { Step "pnpm check" { pnpm check } }
 
-# Runs the checks: types and cargo check with -Quick, otherwise the frontend checks, rustfmt and clippy; adds Invoke-Deps with -Deps.
+# Runs the checks over the whole Cargo workspace (src-tauri and crates/*): types and cargo check with -Quick, otherwise the frontend checks, rustfmt and clippy; adds Invoke-Deps with -Deps.
 function Invoke-Check {
   if ($Quick) {
     Step "pnpm typecheck" { pnpm typecheck }
-    Step "cargo check" { cargo check --manifest-path $manifest }
+    Step "cargo check" { cargo check --workspace }
   } else {
     Invoke-FrontendCheck
-    Step "cargo fmt --check" { cargo fmt --manifest-path $manifest --check }
-    Step "cargo clippy" { cargo clippy --manifest-path $manifest --all-targets -- -D warnings }
+    Step "cargo fmt --check" { cargo fmt --all --check }
+    Step "cargo clippy" { cargo clippy --workspace --all-targets -- -D warnings }
   }
   if ($Deps) { Invoke-Deps }
 }
 
-# Runs cargo machete and cargo deny; throws when a tool is missing.
+# Runs cargo machete over the whole workspace, then cargo deny twice: the strict policy on the Tauri crate alone, then deny.toml (that policy plus the GPUI port's exceptions) over every member; throws when a tool is missing.
 function Invoke-Deps {
   $script:ok = $true
   Test-DepTools $true
   if (-not $script:ok) { throw "Install what is missing above, then run this again." }
-  Step "cargo machete" { cargo machete src-tauri }
-  Step "cargo deny" { cargo deny --manifest-path $manifest --config src-tauri/deny.toml check advisories bans sources }
+  Step "cargo machete" { cargo machete src-tauri crates }
+  Step "cargo deny (Tauri)" { cargo deny --manifest-path src-tauri/Cargo.toml --config src-tauri/deny.toml check advisories bans sources }
+  Step "cargo deny (workspace)" { cargo deny --config deny.toml check advisories bans sources }
 }
 
-# Runs cargo test in its own target folder with a static CRT. shortcut: the separate target directory and static CRT came from the old winsync and the cause of the TaskDialogIndirect start-up failure they work around is unverified, check on Windows before simplifying.
+# Runs cargo test for every workspace member in its own target folder with a static CRT. shortcut: the separate target directory and static CRT came from the old winsync and the cause of the TaskDialogIndirect start-up failure they work around is unverified, check on Windows before simplifying.
 function Invoke-Test {
   $shared = Use-SharedBuild "test" "dev" $manifest
-  $env:CARGO_TARGET_DIR = if ($shared) { $shared } else { "src-tauri\target\test" }
+  $env:CARGO_TARGET_DIR = if ($shared) { $shared } else { "target\test" }
   $env:RUSTFLAGS = "-C target-feature=+crt-static"
-  Step "cargo test" { cargo test --manifest-path $manifest }
+  Step "cargo test" { cargo test --workspace }
   Step "script self-checks" { Invoke-ScriptChecks }
 }
 

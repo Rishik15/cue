@@ -4,7 +4,7 @@
 # The menu window is the card plus a painted shadow margin of 14 dip on every side, so every probe is placed from the card's edge, never from the window's.
 # shortcut: Esc-Closes cannot tell a tap lost before Cue's hook from a delivered tap the menu ignored, so a bug that needs two delivered taps would pass; add a keyboard-hook delivery line to cue.log and retry only on a missing line.
 # Usage: pwsh scripts/verify/tray-smoke.ps1 [-Exe path] [-Shot menu.png]   (-Button 0x205 = right click up, default)
-param([string]$exe = (Join-Path $PSScriptRoot "..\..\src-tauri\target\debug\cue.exe"), [int]$button = 0x205, [string]$shot = (Join-Path $env:TEMP "cue-menu.png"))
+param([string]$exe = (Join-Path $PSScriptRoot "..\..\target\debug\cue.exe"), [int]$button = 0x205, [string]$shot = (Join-Path $env:TEMP "cue-menu.png"))
 . (Join-Path $PSScriptRoot "..\lib\require-unlocked.ps1")
 . (Join-Path $PSScriptRoot "..\lib\wait.ps1")
 . (Join-Path $PSScriptRoot "..\lib\win32.ps1")

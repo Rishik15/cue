@@ -3,7 +3,7 @@
 # Contents: the case.
 # Needs a release build and the English dictionary Pack installed. Usage: pwsh scripts/verify/dictionary-browser-check.ps1 [-Exe path] [-Browser path]
 param(
-  [string]$Exe = (Join-Path $PSScriptRoot "..\..\src-tauri\target\release\cue.exe"),
+  [string]$Exe = (Join-Path $PSScriptRoot "..\..\target\release\cue.exe"),
   [string]$Browser = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
 )
 $ErrorActionPreference = "Stop"

@@ -3,7 +3,7 @@
 # Contents: Close-Window, Shot, Measure-Case, Start-Host and the cases.
 # Needs a release build first (scripts/cue.ps1 release). Usage: pwsh scripts/verify/dictionary-check.ps1 [-Exe path] [-Shots folder] [-SlackMB 4]
 param(
-  [string]$Exe = (Join-Path $PSScriptRoot "..\..\src-tauri\target\release\cue.exe"),
+  [string]$Exe = (Join-Path $PSScriptRoot "..\..\target\release\cue.exe"),
   [string]$Shots = (Join-Path $PSScriptRoot "..\..\.scratch\dictionary-window\shots"),
   [double]$SlackMB = 4
 )

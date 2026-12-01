@@ -4,7 +4,7 @@
 # Needs a release build and a folder with the Parakeet v2 files plus silero_vad.onnx (default spike-model inside $env:CUE_LAB, which is cue-lab in your user folder if unset; copied into Cue's data dir for the test and removed after).
 # Usage: pwsh scripts/lab/speech-smoke.ps1 [-Exe path] [-Model folder]
 param(
-  [string]$Exe = (Join-Path $PSScriptRoot "..\..\src-tauri\target\release\cue.exe"),
+  [string]$Exe = (Join-Path $PSScriptRoot "..\..\target\release\cue.exe"),
   [string]$Model = (Join-Path $(if ($env:CUE_LAB) { $env:CUE_LAB } else { Join-Path $env:USERPROFILE "cue-lab" }) "spike-model")
 )
 $ErrorActionPreference = "Stop"

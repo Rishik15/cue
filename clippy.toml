@@ -1,0 +1,4 @@
+# File: clippy.toml
+# Purpose: clippy limits for every crate of the workspace: a function is at most 50 lines (clippy reads this file from each crate's folder upward).
+# Contents: too-many-lines-threshold.
+too-many-lines-threshold = 50

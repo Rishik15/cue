@@ -1,0 +1,20 @@
+# File: Cargo.toml
+# Purpose: the Cargo workspace: Cue's Tauri crate (src-tauri, `cue_lib`) and the GPUI port's crates (crates/*) build together with one lockfile, one target folder, one lint policy and one release profile (Cargo reads profiles at the workspace root only).
+# Contents: [workspace] (members, resolver), [workspace.dependencies] (the exact gpui-kit / gpui-pre pair), [workspace.lints.clippy] (function size capped at 50 lines in clippy.toml; CI runs clippy with -D warnings), [profile.release] (size-optimised: one codegen unit, fat LTO, stripped).
+
+[workspace]
+members = ["src-tauri", "crates/*"]
+resolver = "2"
+
+[workspace.dependencies]
+# gpui-kit 0.12.0 pins gpui-pre =0.3.15; only its unstyled `gpui-base` layer is used.
+gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre"] }
+
+[workspace.lints.clippy]
+too_many_lines = "warn"
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+opt-level = "s"
+strip = true

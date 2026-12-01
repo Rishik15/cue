@@ -2,7 +2,7 @@
 # Purpose: verify text insertion into a real app (Notepad) with a debug build, whose `--insert-test <text>` mode pastes like a finished dictation: the text arrives, and the paste leaves the clipboard (text and image) as it was. Your clipboard's text is put back at the end, and a clipboard holding more than plain text is refused before anything changes.
 # Contents: Save-And-Read, Run-Case (on a Notepad it starts and closes itself, Start-OwnedNotepad) and the three checks.
 # Usage: pwsh scripts/verify/insert-check.ps1 [-Exe path]   (build a debug exe first: cargo build --manifest-path src-tauri/Cargo.toml)
-param([string]$Exe = (Join-Path $PSScriptRoot "..\..\src-tauri\target\debug\cue.exe"))
+param([string]$Exe = (Join-Path $PSScriptRoot "..\..\target\debug\cue.exe"))
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "..\lib\wait.ps1")
 . (Join-Path $PSScriptRoot "..\lib\win32.ps1")

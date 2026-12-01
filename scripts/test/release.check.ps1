@@ -7,7 +7,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "..\lib\release.ps1")
 $root = Join-Path ([IO.Path]::GetTempPath()) "cue-release-check-$PID"
 try {
-  $exe = Join-Path $root "src-tauri\target\release\cue.exe"
+  $exe = Join-Path $root "target\release\cue.exe"
   $source = Join-Path $root "src-tauri\src\main.rs"
   $manifest = Join-Path $root "package.json"
   foreach ($f in $exe, $source, $manifest) { New-Item -ItemType File -Force $f | Out-Null }

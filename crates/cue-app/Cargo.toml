@@ -1,0 +1,30 @@
+# File: crates/cue-app/Cargo.toml
+# Purpose: the GPUI port's executable and composition root, `cue-gpui` (Cue's dictionary Card and Search window in GPUI) on Cue's own `cue_lib`: it wires the dictionary feature (`cue-features`) to the GPUI views (`cue-ui`), owns the windows, the tray and the Win32 calls. Lints and the release profile are the workspace's, so its numbers compare with Cue's.
+# Contents: [package], [[bin]] (keeps the exe name cue-gpui), [dependencies], [target] Win32 dependencies, [lints].
+
+[package]
+name = "cue-app"
+version = "0.0.0"
+publish = false
+license = "MIT"
+edition = "2021"
+
+[[bin]]
+name = "cue-gpui"
+path = "src/main.rs"
+
+[dependencies]
+cue_lib = { package = "cue", path = "../../src-tauri" }
+cue-features = { path = "../cue-features" }
+cue-ui = { path = "../cue-ui" }
+gpui-kit = { workspace = true }
+futures = "0.3"
+tray-icon = "0.25"
+png = "0.17"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging"] }
+
+[lints]
+workspace = true

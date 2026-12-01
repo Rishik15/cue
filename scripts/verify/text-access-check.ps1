@@ -3,7 +3,7 @@
 # Contents: Press-SelectLastWord, Select-LastWord, Focused-Text, Press-Selection, Read-App, Open-Host, Open-Edge, Run-Transform, Run-Dictionary and the cases.
 # Needs a release build, Edge; the dictionary cases need the English dictionary Pack and are skipped without it. Usage: pwsh scripts/verify/text-access-check.ps1 [-Exe path]
 param(
-  [string]$Exe = (Join-Path $PSScriptRoot "..\..\src-tauri\target\release\cue.exe"),
+  [string]$Exe = (Join-Path $PSScriptRoot "..\..\target\release\cue.exe"),
   [string]$Browser = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
 )
 $ErrorActionPreference = "Stop"

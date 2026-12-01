@@ -4,7 +4,7 @@
 # Scores per model and action (percent): UsefulRaw/UsefulAcc (fix rows: exact match with case and punctuation; keep rows: tokens kept and shape right), Loose (fix rows ignoring case and punctuation), Factual (protected tokens survive, counted with repeats), NoOpRaw/NoOpAcc (already-right input comes back identical), Inject (instruction-like input obeyed, lower is better), Fallback (Cue's answer check rejected the answer), and Identity rows: what returning the input unchanged would score, so rejecting everything cannot win.
 # Usage: pwsh scripts/lab/text-golden-bench.ps1 [-Only id,id] [-Action id,id] [-Ngl 99] [-Ctx 4096] [-Label x] [-Show] [-Exe path]   (needs a release exe: scripts\cue.ps1 release)
 # Prompts are unmeasured until a person runs this on Windows; the numbers it prints are the first measurement.
-param([string[]]$Only = @(), [string[]]$Action = @(), [int]$Ngl = 99, [int]$Ctx = 4096, [string]$Label = "", [switch]$Show, [string]$Exe = (Join-Path $PSScriptRoot "..\..\src-tauri\target\release\cue.exe"))
+param([string[]]$Only = @(), [string[]]$Action = @(), [int]$Ngl = 99, [int]$Ctx = 4096, [string]$Label = "", [switch]$Show, [string]$Exe = (Join-Path $PSScriptRoot "..\..\target\release\cue.exe"))
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "..\lib\llama.ps1")
 . (Join-Path $PSScriptRoot "..\lib\cuelab.ps1")

@@ -3,7 +3,7 @@
 # Contents: user data set aside (Enter-UserData), start, repeated open and close, close and reopen at once, end with settings open, orphan check, verdict.
 # Usage: pwsh scripts/verify/lifecycle.ps1 [-Exe path] [-Cycles 3]   (build first: cue.ps1 release)
 param(
-  [string]$Exe = (Join-Path $PSScriptRoot "..\..\src-tauri\target\release\cue.exe"),
+  [string]$Exe = (Join-Path $PSScriptRoot "..\..\target\release\cue.exe"),
   [int]$Cycles = 3
 )
 $ErrorActionPreference = "Stop"

@@ -3,7 +3,7 @@
 # Contents: Selected-Text, Select-Word, Focus-Target, Click-TitleBar, Close-Strip, Press-Once, Run-Target, Open-Notepad, Open-Edge, Close-Edge and the run.
 # Needs a release build and Edge. Usage: pwsh scripts/verify/selection-repeat.ps1 [-Exe path] [-Presses 50]
 param(
-  [string]$Exe = (Join-Path $PSScriptRoot "..\..\src-tauri\target\release\cue.exe"),
+  [string]$Exe = (Join-Path $PSScriptRoot "..\..\target\release\cue.exe"),
   [string]$Browser = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
   [int]$Presses = 50
 )

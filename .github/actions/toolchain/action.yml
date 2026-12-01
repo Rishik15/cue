@@ -24,8 +24,7 @@ runs:
     - if: inputs.rust == 'true'
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
-        workspaces: src-tauri
-        cache-directories: src-tauri/target/sherpa-onnx-prebuilt
+        cache-directories: target/sherpa-onnx-prebuilt
         prefix-key: v3-rust
     - if: inputs.rust == 'true' && runner.os == 'Windows'
       run: ./scripts/ci/sherpa-guard.ps1

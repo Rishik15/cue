@@ -2,7 +2,7 @@
 # Purpose: show which Cue thread burns CPU while idle (per-thread CPU delta over 60 s) and which module each thread starts in. Needs a release build first (pnpm tauri build --no-bundle).
 # Contents: the T.Name thread-description import, Mod, Snap, the start-up wait, the 60 s measurement window and the per-thread table.
 # Usage: pwsh scripts/verify/threads.ps1 [-Exe path]
-param([string]$exe = (Join-Path $PSScriptRoot "..\..\src-tauri\target\release\cue.exe"))
+param([string]$exe = (Join-Path $PSScriptRoot "..\..\target\release\cue.exe"))
 . (Join-Path $PSScriptRoot "..\lib\wait.ps1")
 . (Join-Path $PSScriptRoot "..\lib\proc.ps1")
 Add-Type @'

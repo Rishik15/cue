@@ -1,4 +1,0 @@
-# File: src-gpui/clippy.toml
-# Purpose: clippy limits for cue-gpui, the same as src-tauri: a function is at most 50 lines.
-# Contents: too-many-lines-threshold.
-too-many-lines-threshold = 50

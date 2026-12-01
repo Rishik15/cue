@@ -1,3 +1,0 @@
-# File: src-gpui/.gitignore
-# Purpose: keep cue-gpui build output out of git.
-/target/

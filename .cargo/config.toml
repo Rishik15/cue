@@ -1,0 +1,5 @@
+# File: .cargo/config.toml
+# Purpose: Cargo settings for every crate of the workspace (Cargo reads this file from the working folder upward, so builds from the root, src-tauri or a crate all get it).
+# Contents: [target.x86_64-pc-windows-msvc] rustflags: static C runtime on Windows so the installer does not depend on the Visual C++ Redistributable; control-flow guard makes a hijacked indirect call fail fast.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "control-flow-guard"]

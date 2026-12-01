@@ -4,7 +4,7 @@
 # Usage: pwsh scripts/lab/text-models-bench.ps1 [-Only id,id] [-Prompt old|new|new2|tag] [-Guard] [-Sampling t02|greedy|liquid] [-Spec none|ngram-simple] [-Ngl 99] [-Ctx 4096] [-CacheReuse 0] [-Passes 2] [-Label x] [-Show] [-Exe path]   (needs a release exe: scripts\cue.ps1 release; the shared guard sentence comes from `cue.exe --lab dump-tasks`, the prompt variants are historical experiments kept as they were)
 param(
   [string[]]$Only = @(), [string]$Prompt = "old", [switch]$Guard, [string]$Sampling = "t02", [string]$Spec = "none",
-  [int]$Ngl = 99, [int]$Ctx = 4096, [int]$CacheReuse = 0, [int]$Passes = 2, [string]$Label = "", [switch]$Show, [string]$Exe = (Join-Path $PSScriptRoot "..\..\src-tauri\target\release\cue.exe")
+  [int]$Ngl = 99, [int]$Ctx = 4096, [int]$CacheReuse = 0, [int]$Passes = 2, [string]$Label = "", [switch]$Show, [string]$Exe = (Join-Path $PSScriptRoot "..\..\target\release\cue.exe")
 )
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "..\lib\llama.ps1")

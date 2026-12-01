@@ -1,11 +1,11 @@
 # File: scripts/gpui.ps1
-# Purpose: build, check and start cue-gpui, the GPUI experiment (src-gpui: Cue's dictionary Card and Search window in GPUI), on Windows. From WSL: scripts/wsl/winsync ps scripts/gpui.ps1 [mode]. It runs instead of Cue, so every mode that starts it stops Cue first (both would fight over the shortcut).
-# Contents: Step; Stop-Both; the modes: run (default: stop Cue and cue-gpui, which holds its exe open, then release build and start cue-gpui in the tray), check (rustfmt, clippy -D warnings, tests), stop.
+# Purpose: build and start cue-gpui, the GPUI experiment (crates/cue-app with cue-ui and cue-features: Cue's dictionary Card and Search window in GPUI), on Windows. From WSL: scripts/wsl/winsync ps scripts/gpui.ps1 [mode]. It runs instead of Cue, so every mode that starts it stops Cue first (both would fight over the shortcut).
+# Contents: Step; Stop-Both; the modes: run (default: stop Cue and cue-gpui, which holds its exe open, then release build and start cue-gpui in the tray), stop. Its rustfmt, clippy and tests run with Cue's in scripts/cue.ps1 check and test, which cover the whole workspace.
 # Needs the Rust MSVC toolchain and Visual Studio's C++ tools with the Windows SDK (fxc.exe) and CMake, which lib/vsenv.ps1 puts on PATH; it installs nothing.
 param([string]$Mode = "run")
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "lib/vsenv.ps1")
-Set-Location (Join-Path $PSScriptRoot "..\src-gpui")
+Set-Location (Join-Path $PSScriptRoot "..")
 $exe = "target\release\cue-gpui.exe"
 
 # Prints a step name, runs a script block and throws when its exit code is not 0. Inputs: description, script block.
@@ -28,15 +28,10 @@ foreach ($tool in "cl.exe", "fxc.exe", "cmake.exe") {
 switch ($Mode) {
   "run" {
     Stop-Both
-    Step "cargo build --release (src-gpui)" { cargo build --release }
+    Step "cargo build --release (cue-app)" { cargo build --release -p cue-app }
     $p = Start-Process (Resolve-Path $exe) -PassThru
     Write-Host "cue-gpui started (pid $($p.Id)); it sits in the tray. Its log is $env:APPDATA\dev.cue.app\cue.log."
   }
-  "check" {
-    Step "cargo fmt --check (src-gpui)" { cargo fmt --check }
-    Step "cargo clippy (src-gpui)" { cargo clippy --all-targets -- -D warnings }
-    Step "cargo test (src-gpui)" { cargo test }
-  }
   "stop" { Stop-Both }
-  default { throw "Unknown mode '$Mode'. Modes: run, check, stop." }
+  default { throw "Unknown mode '$Mode'. Modes: run, stop." }
 }

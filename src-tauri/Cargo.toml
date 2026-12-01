@@ -1,6 +1,6 @@
 # File: src-tauri/Cargo.toml
-# Purpose: the Cue crate manifest: package metadata, dependencies, the Windows-only Win32 dependencies, clippy lint level and the size-optimised release profile.
-# Contents: [package], [lib] (named cue_lib so it cannot clash with the bin name on Windows, rust-lang/cargo#8519), [build-dependencies], [dependencies], [target] sections, [lints.clippy] (function size is capped at 50 lines in clippy.toml; CI runs clippy with -D warnings), [profile.release].
+# Purpose: the Cue crate manifest, a member of the root workspace (which holds the lint policy, the release profile, the lockfile and the target folder): package metadata, dependencies and the Windows-only Win32 dependencies.
+# Contents: [package], [lib] (named cue_lib so it cannot clash with the bin name on Windows, rust-lang/cargo#8519), [build-dependencies], [dependencies], [target] sections, [lints] (the workspace's), [dev-dependencies].
 
 [package]
 name = "cue"
@@ -85,14 +85,8 @@ windows = { version = "0.61", features = [
 ] }
 
 
-[lints.clippy]
-too_many_lines = "warn"
-
-[profile.release]
-codegen-units = 1
-lto = "fat"
-opt-level = "s"
-strip = true
+[lints]
+workspace = true
 
 [dev-dependencies]
 proptest = "1"

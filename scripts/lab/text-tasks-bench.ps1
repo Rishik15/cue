@@ -2,7 +2,7 @@
 # Purpose: rate the rewrite tasks (tidy_speech, bullet_list, summarize, simplify, make_shorter, make_formal, make_friendly) that have no reference answer. Reads each task's prompt and examples from the release exe (`cue.exe --lab dump-tasks`, so it cannot drift), runs bench/task_cases.tsv through llama-server like Cue does, and checks each answer by rule: protected tokens kept (ignoring case, spaces, commas and $, so "3 PM" counts as 3pm), bullets start with "- ", summary and tidy output not longer than the input, no filler left, order-like text not obeyed (not more than 3x the input). Prints a pass rate per task and model, and every answer with -Show so a person can read them.
 # Contents: the task table read from the app, Squash, Words, Check, the per-model server start (through scripts/lib/llama.ps1; the loop's finally stops every server it started, even on Ctrl+C), the case loop and the rate table. Refuses to start while another llama-server runs.
 # Usage: pwsh scripts/lab/text-tasks-bench.ps1 [-Only id] [-Passes 2] [-Show] [-Exe path]   (needs a release exe: scripts\cue.ps1 release)
-param([string[]]$Only = @(), [int]$Passes = 2, [switch]$Show, [string]$Exe = (Join-Path $PSScriptRoot "..\..\src-tauri\target\release\cue.exe"))
+param([string[]]$Only = @(), [int]$Passes = 2, [switch]$Show, [string]$Exe = (Join-Path $PSScriptRoot "..\..\target\release\cue.exe"))
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "..\lib\llama.ps1")
 . (Join-Path $PSScriptRoot "..\lib\cuelab.ps1")

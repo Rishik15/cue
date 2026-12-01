@@ -3,7 +3,7 @@
 # Contents: $ReleaseSources, Get-StaleSource (pure apart from reading file times).
 
 # The folders and manifests a release build reads, relative to the repo root. shortcut: Cargo.lock is left out because the release build rewrites it after the exe with the same content; a lock-only change (cargo update) is not caught until Cargo.toml or source changes too. Upgrade: compare the lock's hash recorded at build time.
-$ReleaseSources = @("src-tauri/src", "src", "src-tauri/Cargo.toml", "src-tauri/build.rs", "src-tauri/tauri.conf.json", "package.json", "pnpm-lock.yaml")
+$ReleaseSources = @("src-tauri/src", "src", "Cargo.toml", ".cargo", "src-tauri/Cargo.toml", "src-tauri/build.rs", "src-tauri/tauri.conf.json", "package.json", "pnpm-lock.yaml")
 
 # Finds a source file written after the exe. Inputs: repo root, path of an existing exe. Return: the first newer file's full path, or "" when none is newer.
 function Get-StaleSource($root, $exe) {
