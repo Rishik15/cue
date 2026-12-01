@@ -1,6 +1,6 @@
 # File: scripts/gpui.ps1
 # Purpose: build, check and start cue-gpui, the GPUI experiment (src-gpui: Cue's dictionary Card and Search window in GPUI), on Windows. From WSL: scripts/wsl/winsync ps scripts/gpui.ps1 [mode]. It runs instead of Cue, so every mode that starts it stops Cue first (both would fight over the shortcut).
-# Contents: Step; Stop-Both; the modes: run (default: release build, stop Cue and cue-gpui, start cue-gpui in the tray), check (rustfmt, clippy -D warnings, tests), stop.
+# Contents: Step; Stop-Both; the modes: run (default: stop Cue and cue-gpui, which holds its exe open, then release build and start cue-gpui in the tray), check (rustfmt, clippy -D warnings, tests), stop.
 # Needs the Rust MSVC toolchain and Visual Studio's C++ tools with the Windows SDK (fxc.exe) and CMake, which lib/vsenv.ps1 puts on PATH; it installs nothing.
 param([string]$Mode = "run")
 $ErrorActionPreference = "Stop"
@@ -27,8 +27,8 @@ foreach ($tool in "cl.exe", "fxc.exe", "cmake.exe") {
 }
 switch ($Mode) {
   "run" {
-    Step "cargo build --release (src-gpui)" { cargo build --release }
     Stop-Both
+    Step "cargo build --release (src-gpui)" { cargo build --release }
     $p = Start-Process (Resolve-Path $exe) -PassThru
     Write-Host "cue-gpui started (pid $($p.Id)); it sits in the tray. Its log is $env:APPDATA\dev.cue.app\cue.log."
   }
