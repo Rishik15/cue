@@ -136,6 +136,7 @@ pub fn open_card(cx: &mut App, id: u64, entry: Entry, anchor: Anchor, (rtl, sour
     }
     let opts = options(cx, window_rect(&first, anchor.scale), &anchor, false);
     let result = gpui_kit::open_window(opts, cx, |window, cx| {
+        crate::platform::borderless(window);
         crate::platform::no_activate(window);
         cx.new(|_| CardView::new(id, entry, anchor, (rtl, source), pressed))
     });
@@ -154,7 +155,10 @@ pub fn open_search(cx: &mut App, id: u64, anchor: Anchor, (recent, pack): (Vec<R
     }
     let opts = options(cx, window_rect(&at, anchor.scale), &anchor, true);
     let book = std::sync::Arc::new(host::dictionary::book());
-    let result = gpui_kit::open_window(opts, cx, |window, cx| cx.new(|cx| SearchView::new(id, (recent, pack, book), pressed, window, cx)));
+    let result = gpui_kit::open_window(opts, cx, |window, cx| {
+        crate::platform::borderless(window);
+        cx.new(|cx| SearchView::new(id, (recent, pack, book), pressed, window, cx))
+    });
     built(cx, result, id, false);
 }
 

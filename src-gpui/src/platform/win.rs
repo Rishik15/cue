@@ -1,11 +1,14 @@
 //! File: platform/win.rs
-//! Purpose: The Win32 side of the dictionary windows: a Card that a click never activates (`WS_EX_NOACTIVATE`, which GPUI's PopUp kind does not set, so the keyboard stays in the user's app), and moving a window to a placement in physical pixels without activating it.
-//! Contents: hwnd — a GPUI window's handle; no_activate — add `WS_EX_NOACTIVATE`; set_bounds — move and size in physical pixels.
+//! Purpose: The Win32 side of the dictionary windows: no frame drawn by the desktop (GPUI's PopUp is created as an overlapped window, so Windows 11's compositor draws its 1 px border and rounds its corners round the transparent margin, upstream zed #61508), a Card that a click never activates (`WS_EX_NOACTIVATE`, which GPUI's PopUp kind does not set, so the keyboard stays in the user's app), and moving a window to a placement in physical pixels without activating it.
+//! Contents: hwnd — a GPUI window's handle; borderless — no desktop border, square corners; no_activate — add `WS_EX_NOACTIVATE`; set_bounds — move and size in physical pixels.
 
 use cue_lib::host::Rect;
 use gpui_kit::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_NOACTIVATE, SWP_NOZORDER, WS_EX_NOACTIVATE,
 };
@@ -15,6 +18,20 @@ fn hwnd(window: &Window) -> Option<HWND> {
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(HWND(handle.hwnd.get() as *mut _)),
         _ => None,
+    }
+}
+
+/// Tells the desktop compositor to draw no border and no rounded corners round a window: the card draws its own edge inside the transparent margin. Before Windows 11 the attributes are unknown and refused, which is harmless there (no border is drawn). Input: the window. Return: whether both were set. Safety: as `no_activate`; each value is a local that outlives its call, passed with its own size.
+pub fn borderless(window: &Window) -> bool {
+    let Some(hwnd) = hwnd(window) else {
+        return false;
+    };
+    let (color, corner) = (DWMWA_COLOR_NONE, DWMWCP_DONOTROUND);
+    let size = |bytes: usize| u32::try_from(bytes).unwrap_or(4);
+    unsafe {
+        let border = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, (&raw const color).cast(), size(size_of_val(&color)));
+        let round = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const corner).cast(), size(size_of_val(&corner)));
+        border.is_ok() && round.is_ok()
     }
 }
 
