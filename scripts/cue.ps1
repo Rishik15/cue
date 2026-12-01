@@ -1,6 +1,6 @@
 # File: scripts/cue.ps1
 # Purpose: the one place that defines how Cue is set up, run, checked, tested, built and measured. Contributors, CI and the WSL helper (scripts/wsl/winsync) all call it, so a command exists once. Frontend modes also run under PowerShell 7 on Linux; everything else needs Windows.
-# Contents: the doctor (Test-Tools), the Visual Studio environment, package install, the harness runner, check, test (with Invoke-ScriptChecks, the scripts/test self-checks) and verify, the mode table (each mode's tool needs, help line and action: the one list of modes), Write-Usage and the dispatch.
+# Contents: the doctor (Test-Tools), the Visual Studio environment (lib/vsenv.ps1), package install, the harness runner, check, test (with Invoke-ScriptChecks, the scripts/test self-checks) and verify, the mode table (each mode's tool needs, help line and action: the one list of modes), Write-Usage and the dispatch.
 # Usage: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\cue.ps1 <mode> [-Quick] [-Deps] [harness arguments]   (`help` lists the modes)
 param([string]$Mode = "help", [switch]$Quick, [switch]$Deps)
 $ErrorActionPreference = "Stop"
@@ -8,6 +8,7 @@ $Rest = [string[]]$args
 . (Join-Path $PSScriptRoot "lib/splat.ps1")
 . (Join-Path $PSScriptRoot "lib/sharedbuild.ps1")
 . (Join-Path $PSScriptRoot "lib/release.ps1")
+. (Join-Path $PSScriptRoot "lib/vsenv.ps1")
 Set-Location (Join-Path $PSScriptRoot "..")
 $manifest = "src-tauri/Cargo.toml"
 $release = "src-tauri/target/release/cue.exe"
@@ -86,23 +87,6 @@ function Test-Tools($want) {
   if ($want -contains "webview") { Test-WebView }
   if ($want -contains "deptools") { Test-DepTools $true } elseif ($Mode -eq "setup") { Test-DepTools $false }
   if (-not $script:ok) { throw "Install what is missing above, then run this again." }
-}
-
-# Returns the Visual Studio install folder that has the C++ tools, or nothing.
-function Get-VsRoot {
-  $pf = ${env:ProgramFiles(x86)}
-  if (-not $pf) { return }
-  $vswhere = Join-Path $pf "Microsoft Visual Studio\Installer\vswhere.exe"
-  if (Test-Path $vswhere) { & $vswhere -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1 }
-}
-
-# Loads the Visual Studio build environment variables into this session unless they are already set.
-function Import-VsEnv {
-  if ($env:VSCMD_VER) { return }
-  $root = Get-VsRoot
-  $vcvars = if ($root) { Join-Path $root "VC\Auxiliary\Build\vcvars64.bat" }
-  if (-not $vcvars -or -not (Test-Path $vcvars)) { return }
-  cmd /c "`"$vcvars`" >nul && set" | ForEach-Object { if ($_ -match "^([^=]+)=(.*)$") { Set-Item "env:$($Matches[1])" $Matches[2] } }
 }
 
 # Runs pnpm install when node_modules is missing or older than the lockfile or package.json, or in setup mode.
