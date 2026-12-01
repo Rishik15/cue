@@ -19,13 +19,14 @@ const FONTS: [&[u8]; 3] = [
     include_bytes!("../../src-tauri/assets/fonts/Inter-SemiBold.ttf"),
 ];
 
-/// Sets up the resident host on GPUI's first turn: the kit, the fonts, the Search window's keys, the event queue and its task, the tray and the keyboard input (kept for the life of the process). A failure is logged; with no tray or no shortcut the process quits, as it could not be reached. Input: the app.
+/// Sets up the resident host on GPUI's first turn: the kit, the fonts, the Search window's keys, going headless again once the last window is gone, the event queue and its task, the tray and the keyboard input (kept for the life of the process). A failure is logged; with no tray or no shortcut the process quits, as it could not be reached. Input: the app.
 pub fn launch(cx: &mut App) {
     gpui_kit::base::init(cx);
     if let Err(e) = cx.text_system().add_fonts(FONTS.iter().map(|f| Cow::Borrowed(*f)).collect()) {
         host::note(&format!("gpui: Inter could not be loaded: {e}"));
     }
     crate::search::bind(cx);
+    cx.on_window_closed(|cx, _| popup::headless_when_empty(cx)).detach();
     let Some(queue) = events::install() else {
         return;
     };

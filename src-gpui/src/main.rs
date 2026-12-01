@@ -18,7 +18,7 @@ mod surface;
 mod theme;
 mod tray;
 
-/// Starts cue-gpui: DLL search hardened first, then Cue's data folders, log and settings, then GPUI with no window, kept alive until Quit. Return: the exit code, 1 when Windows names no data folder.
+/// Starts cue-gpui: DLL search hardened first, then Cue's data folders, log and settings, then GPUI with no window and headless (no DirectX device, no vsync thread: idle costs nothing), kept alive until Quit. Return: the exit code, 1 when Windows names no data folder.
 fn main() -> std::process::ExitCode {
     cue_lib::harden_process();
     if let Err(e) = cue_lib::host::start("cue.log") {
@@ -26,6 +26,9 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::FAILURE;
     }
     cue_lib::host::note("gpui: started");
-    gpui_kit::application().with_quit_mode(gpui_kit::QuitMode::Explicit).run(app::launch);
+    gpui_kit::application()
+        .with_quit_mode(gpui_kit::QuitMode::Explicit)
+        .with_windowing(gpui_kit::WindowingRequest::Headless)
+        .run(app::launch);
     std::process::ExitCode::SUCCESS
 }

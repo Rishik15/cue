@@ -1,14 +1,14 @@
 //! File: popup.rs
 //! Purpose: The one dictionary window: built at the press beside its anchor (a Card, or the Search window), and destroyed on close, so idle keeps no window, view or pack connection. Placement is cue_lib's (`placement`): sizes in dip become physical pixels at the anchor monitor's scale, the window is the placed card grown by the transparent margin, and GPUI gets it in that monitor's logical pixels.
-//! Contents: Popup / Open — the open window, if any, and the number of the last one; px_of / placed — the placement of a card of a size on an anchor; window_rect — the window round a placed card; options — the GPUI window options at a physical rectangle; open_card / open_search — build each; close / close_if — destroy it; is_open / is_card — what is up.
+//! Contents: windowed / headless_when_empty — attach GPUI to the display only while a window is up; Popup / Open — the open window, if any, and the number of the last one; px_of / placed — the placement of a card of a size on an anchor; window_rect — the window round a placed card; options — the GPUI window options at a physical rectangle; open_card / open_search — build each; close / close_if — destroy it; is_open / is_card — what is up.
 
 use std::time::Instant;
 
 use cue_lib::host::dictionary::{Entry, Recent};
 use cue_lib::host::{self, Anchor, FrontWatch, Kind, Placed, Rect, Request};
 use gpui_kit::{
-    px, size, AnyWindowHandle, App, AppContext, Bounds, Global, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowKind,
-    WindowOptions,
+    px, size, AnyWindowHandle, App, AppContext, Bounds, Global, GraphicalEnvironment, TitlebarOptions, WindowBackgroundAppearance,
+    WindowBounds, WindowKind, WindowOptions, WindowingRequest,
 };
 
 use crate::card::CardView;
@@ -75,6 +75,20 @@ fn options(cx: &App, r: Rect, scale: f32, focus: bool) -> WindowOptions {
     }
 }
 
+/// Attaches GPUI to the display (DirectX devices and the vsync thread) before a window is built; it starts headless. Input: the app.
+fn windowed(cx: &mut App) {
+    if cx.graphical_environment().is_none() {
+        cx.request_windowing(WindowingRequest::Windowed(GraphicalEnvironment::detect())).detach();
+    }
+}
+
+/// Detaches GPUI from the display once no window is left, so the DirectX devices and the vsync thread (a `DwmFlush` every frame) are gone at idle. Input: the app.
+pub fn headless_when_empty(cx: &mut App) {
+    if cx.windows().is_empty() && cx.graphical_environment().is_some() {
+        cx.request_windowing(WindowingRequest::Headless).detach();
+    }
+}
+
 /// The next window's number. Input: the app. Return: the number.
 fn next_id(cx: &mut App) -> u64 {
     let popup = cx.default_global::<Popup>();
@@ -88,6 +102,7 @@ pub fn open_card(cx: &mut App, entry: Entry, anchor: Anchor, rtl: bool, source: 
         return host::note("dictionary: no room for the card");
     };
     let id = next_id(cx);
+    windowed(cx);
     let opts = options(cx, window_rect(&first, anchor.scale), anchor.scale, false);
     let built = gpui_kit::open_window(opts, cx, |window, cx| {
         crate::platform::no_activate(window);
@@ -109,6 +124,7 @@ pub fn open_search(cx: &mut App, anchor: Anchor, recent: Vec<Recent>, pack: bool
         return host::note("dictionary: no room for the search window");
     };
     let id = next_id(cx);
+    windowed(cx);
     let opts = options(cx, window_rect(&at, anchor.scale), anchor.scale, true);
     let book = std::sync::Arc::new(host::dictionary::book());
     let built = gpui_kit::open_window(opts, cx, |window, cx| cx.new(|cx| SearchView::new(id, (recent, pack, book), pressed, window, cx)));
