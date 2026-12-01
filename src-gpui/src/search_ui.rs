@@ -1,9 +1,9 @@
 //! File: search_ui.rs
-//! Purpose: How the Search window draws, after `LookupField.tsx`, `LookupRows.tsx`, `DictPreview.tsx`, `LookupNote.tsx` and `LookupFooter.tsx`: spacing on the 4 dip grid (DESIGN.md); the 44 dip field row (16 dip magnifier, 15 dip text, 16 sides, 12 gap) over a hairline; the "Recent" label and 32 dip rows scrolling under it at 100 dip a wheel notch (radius 6, the typed letters bold, the part of speech muted italic, the highlighted row filled); the preview of the highlighted match (22/28 headword, fading out at the bottom); the quiet notes; the entry page in the Card's layout; the 32 dip footer (16 sides, 16 gap) with its key caps.
-//! Contents: Render for SearchView; field; body; RESULTS_NOTCH / results; row; preview; note; footer; cap.
+//! Purpose: How the Search window draws, after `LookupField.tsx`, `LookupRows.tsx`, `DictPreview.tsx`, `LookupNote.tsx` and `LookupFooter.tsx`: spacing on the 4 dip grid (DESIGN.md); the 44 dip field row (16 dip magnifier, 15 dip text, 16 sides, 12 gap) over a hairline; the "Recent" label and 32 dip rows scrolling under it at 100 dip a wheel notch with the page's 4 dip scrollbar only while they overflow (radius 6, the typed letters bold, the part of speech muted italic, the highlighted row filled); the preview of the highlighted match (22/28 headword, fading out at the bottom); the quiet notes; the entry page in the Card's layout; the 32 dip footer (16 sides, 16 gap) with its key caps.
+//! Contents: Render for SearchView; field; body; scrollbar — the results' scrollbar; RESULTS_NOTCH / results; row; preview; note; footer; cap.
 
 use gpui_kit::base::input::Input;
-use gpui_kit::base::{h_flex, v_flex};
+use gpui_kit::base::{h_flex, v_flex, Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     div, linear_color_stop, linear_gradient, px, relative, AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement,
@@ -62,7 +62,7 @@ fn field(s: &SearchView) -> Div {
         .child(div().flex_1().min_w_0().child(Input::new(&s.input)))
 }
 
-/// The stage under the field: the entry page, or the results in a column that scrolls on `SearchView::list` with the wheel overlay. Input: the view and the context. Return: the element.
+/// The stage under the field: the entry page, or the results in a column that scrolls on `SearchView::list` with the wheel overlay and its scrollbar. Input: the view and the context. Return: the element.
 fn body(s: &SearchView, cx: &mut Context<SearchView>) -> AnyElement {
     if s.nav.stage == Stage::Entry {
         let page = match (&s.entry, &s.failed) {
@@ -74,7 +74,17 @@ fn body(s: &SearchView, cx: &mut Context<SearchView>) -> AnyElement {
     }
     let list = div().id("results").size_full().flex().flex_col().overflow_y_scroll().track_scroll(&s.list).children(results(s, cx));
     let wheel = crate::entry::wheel(&s.list, RESULTS_NOTCH);
-    div().relative().flex_1().min_h_0().child(list).child(wheel).into_any_element()
+    div().relative().flex_1().min_h_0().child(list).child(wheel).child(scrollbar(&s.p, &s.list)).into_any_element()
+}
+
+/// The results' scrollbar as the webview's page scrollbar draws it (`::-webkit-scrollbar` in `styles.css`, on the 4 dip grid): a 4 dip round thumb of `--selected`, 4 dip in from the right edge and from each end, shown only while the results are taller than their area (the kit hides it when they fit, as `overflow-y: auto`). Input: the palette and the results' scroll handle. Return: the overlay.
+fn scrollbar(p: &Palette, list: &gpui_kit::ScrollHandle) -> Div {
+    let thumb = p.selected;
+    div().absolute().inset_0().child(
+        Scrollbar::vertical(list).id("results-scrollbar").mode(ScrollbarMode::Always).viewport_from_layout().styles(move |s| {
+            s.track(|t| t.width(px(12.0))).thumb(move |t| t.bg(thumb).width(px(4.0)).inset(px(4.0)).radius(px(2.0)))
+        }),
+    )
 }
 
 /// Dip scrolled by one wheel notch on the results: Chromium's 100 a notch, as the webview's list scrolls.

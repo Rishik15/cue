@@ -1,13 +1,14 @@
 //! File: entry.rs
-//! Purpose: A word's entry as `src/ui/DictCard.tsx` lays it out, shared by the Card and the Search window's entry page: a title pinned at the top ("Dictionary", or "<Language> - English"; 16/22, ink softened toward muted) with a 1.5 dip hairline through the middle of its capitals (centred on the title's line: Inter's capitals sit centred in it), then the scrolling entry (`LookupScroll.tsx`): each word 16.5/25 semibold with its part of speech beside it (12 muted), meanings 13/18 behind an 18 dip indent with their number (12 muted, only when there are several), examples 12/16 italic muted; spacing on the 4 dip grid (DESIGN.md): title 16 top, 12 under, its hairline 8 after it; gaps 4 after a head, 8 after each meaning, 4 before an example, 8 more before a further part of speech; paddings 20 sides, 20 bottom; a 2 dip thumb 8 dip in from the right edge, 40 dip a wheel notch, and 28 dip fades of the card colour at an edge with more text beyond it.
-//! Contents: title — the title for a pack's language; entry — the title and the scrolling entry; head — a section's head; sense — one numbered meaning; NOTCH / scroll_by — the fixed scroll step; fades — the 28 dip bands, painted from this frame's layout; wheel — the fixed step a wheel notch; scrollbar — the kit's thumb in the native card's look.
+//! Purpose: A word's entry as `src/ui/DictCard.tsx` lays it out, shared by the Card and the Search window's entry page: a title pinned at the top ("Dictionary", or "<Language> - English"; 16/22, ink softened toward muted) with a 1.5 dip hairline through the middle of its capitals (centred on the title's line: Inter's capitals sit centred in it), then the scrolling entry (`LookupScroll.tsx`): each word 16.5/25 semibold with its part of speech beside it (12 muted), meanings 13/18 behind an 18 dip indent with their number (12 muted, only when there are several), examples 12/16 italic muted; spacing on the 4 dip grid (DESIGN.md): title 16 top, 12 under, its hairline 8 after it; gaps 4 after a head, 8 after each meaning, 4 before an example, 8 more before a further part of speech; paddings 20 sides, 20 bottom; a 2 dip thumb 8 dip in from the right edge, drawn only while the entry overflows, 40 dip a wheel notch, and 28 dip fades of the card colour at an edge with more text beyond it.
+//! Contents: title — the title for a pack's language; entry — the title and the scrolling entry; head — a section's head; sense — one numbered meaning; NOTCH / scroll_by — the fixed scroll step; fades — the 28 dip bands, painted from this frame's layout; wheel — the fixed step a wheel notch; TRACK_CUT / Track — the scroll as the shorter track sees it; scrollbar — the kit's thumb in the native card's look.
 
 use cue_lib::host::dictionary::{Block, Entry, Sense};
-use gpui_kit::base::{h_flex, v_flex, Scrollbar, ScrollbarMode};
+use gpui_kit::base::{h_flex, v_flex, Scrollbar, ScrollbarHandle, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     canvas, div, fill, linear_color_stop, linear_gradient, point, px, size, AnyElement, Bounds, DispatchPhase, Div, FontWeight,
-    InteractiveElement, IntoElement, ParentElement, ScrollDelta, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Point, ScrollDelta, ScrollEvent, ScrollHandle, Size,
+    StatefulInteractiveElement, Styled,
 };
 
 use crate::theme::Palette;
@@ -162,13 +163,47 @@ pub fn wheel(scroll: &ScrollHandle, notch: f32) -> impl IntoElement {
     .inset_0()
 }
 
-/// The kit's vertical scrollbar in the native card's look: a 2 dip thumb of the muted colour over the card, 8 dip in from the right edge, at least 24 tall, running 8 dip under the title to 16 dip above the bottom (`.lookup-scroll` track margin), always shown while the entry scrolls. The kit takes the inset off both ends of the thumb after its minimum, so the minimum is 24 plus both insets and the track reaches 8 dip past each painted end. Input: the palette and the scroll handle. Return: the overlay.
+/// How far the scrollbar's track stops above the scroll area's bottom, in dip (its thumb then runs to 16 above it, `.lookup-scroll` track margin).
+const TRACK_CUT: f32 = 8.0;
+
+/// The entry's scroll as its scrollbar sees it: the track is `TRACK_CUT` shorter than the scroll area, so the content and the viewport are both counted that much shorter. The kit hides the bar when the content is no taller than its track; counted whole, content that fits (as tall as the area) would still be taller than the shorter track and the bar would show.
+#[derive(Clone)]
+struct Track(ScrollHandle);
+
+impl ScrollbarHandle for Track {
+    /// The scroll area's bounds less the cut at the bottom. Return: the bounds.
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        let mut bounds = self.0.bounds();
+        bounds.size.height -= px(TRACK_CUT);
+        bounds
+    }
+
+    /// The scroll offset. Return: the offset.
+    fn offset(&self) -> Point<Pixels> {
+        self.0.offset()
+    }
+
+    /// Scrolls to an offset. Input: the offset.
+    fn set_offset(&self, offset: Point<Pixels>) {
+        self.0.set_offset(offset);
+    }
+
+    /// The content's size less the cut, read live from this frame's layout. Return: the size.
+    fn content_size(&self) -> Size<Pixels> {
+        let (view, max) = (self.0.bounds().size, self.0.max_offset());
+        size(view.width + max.x, view.height + max.y - px(TRACK_CUT))
+    }
+}
+
+/// The kit's vertical scrollbar in the native card's look: a 2 dip thumb of the muted colour over the card, 8 dip in from the right edge, at least 24 tall, running 8 dip under the title to 16 dip above the bottom (`.lookup-scroll` track margin), shown only while the entry is taller than its area (as the webview's `overflow-y: auto`; no track or thumb when it fits). The kit takes the inset off both ends of the thumb after its minimum, so the minimum is 24 plus both insets and the track reaches 8 dip past each painted end. Input: the palette and the scroll handle. Return: the overlay.
 fn scrollbar(p: &Palette, scroll: &ScrollHandle) -> Div {
     let thumb = p.thumb;
-    div().absolute().top_0().bottom(px(8.0)).left_0().right_0().child(
-        Scrollbar::vertical(scroll).id("entry-scrollbar").mode(ScrollbarMode::Always).viewport_from_layout().styles(move |s| {
-            s.track(|t| t.width(px(16.0)))
-                .thumb(move |t| t.bg(thumb).width(px(2.0)).inset(px(8.0)).radius(px(0.0)).min_length(px(24.0 + 2.0 * 8.0)))
-        }),
+    div().absolute().top_0().bottom(px(TRACK_CUT)).left_0().right_0().child(
+        Scrollbar::vertical(&Track(scroll.clone())).id("entry-scrollbar").mode(ScrollbarMode::Always).viewport_from_layout().styles(
+            move |s| {
+                s.track(|t| t.width(px(16.0)))
+                    .thumb(move |t| t.bg(thumb).width(px(2.0)).inset(px(8.0)).radius(px(0.0)).min_length(px(24.0 + 2.0 * 8.0)))
+            },
+        ),
     )
 }
