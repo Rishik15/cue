@@ -1,11 +1,13 @@
 # File: scripts/verify/gpui-check.ps1
 # Purpose: measure cue-gpui (the GPUI experiment) the way dictionary-check.ps1 measures Cue's webview dictionary (ADR 0021), with the release build: a known word selected in a small helper window, the dictionary shortcut (Left Ctrl + Left Alt + D) must open the Card; with nothing selected it must open the Search window. For each it reports press to shown (the window visible, and the app's own "shown" log line), private MB idle before the first window, while open and after close, then 20 more open and close cycles and the private MB after them (drift); it saves one screenshot of each window. Your settings and looked-up words are set aside and restored, and the clipboard's text is put back.
 # Contents: Stop-Gpui, Close-Window, Shot, Shown-Ms, Measure-Case, Cycles, Start-Host and the run.
-# Needs a release build first (scripts/gpui.ps1 run). Usage: powershell -File scripts/verify/gpui-check.ps1 [-Exe path] [-Shots folder] [-Cycles 20]
+# -SearchOnly measures the Search window alone, pressed in an empty text box: nothing is selected, so nothing is copied and the clipboard is never touched (its sequence number is checked), and it runs whatever the clipboard holds.
+# Needs a release build first (scripts/gpui.ps1 run). Usage: powershell -File scripts/verify/gpui-check.ps1 [-Exe path] [-Shots folder] [-Cycles 20] [-SearchOnly]
 param(
   [string]$Exe = (Join-Path $PSScriptRoot "..\..\src-gpui\target\release\cue-gpui.exe"),
   [string]$Shots = (Join-Path $env:TEMP "cue-gpui-shots"),
-  [int]$Cycles = 20
+  [int]$Cycles = 20,
+  [switch]$SearchOnly
 )
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "..\lib\wait.ps1")
@@ -18,7 +20,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "..\lib\clipformats.ps1")
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $null = [Win32]::SetProcessDPIAware()
-$word = "water"; $title = "Cue Dictionary"
+$word = if ($SearchOnly) { "" } else { "water" }; $title = "Cue Dictionary"
 $pack = Join-Path $env:LOCALAPPDATA "dev.cue.app\models\dictionary\dictionary-en\dictionary.db"
 if (-not (Test-Path $pack)) { "SKIPPED: no dictionary Pack is installed ($pack not found)."; exit 0 }
 if (-not (Test-Path $Exe)) { throw "Build the release exe first (scripts\gpui.ps1 run). Not found: $Exe" }
@@ -93,8 +95,9 @@ function Start-Host {
   $p
 }
 
-Assert-TextClipboard
-$clipboard = [System.Windows.Forms.Clipboard]::GetText()
+
+$sequence = [Win32]::GetClipboardSequenceNumber()
+if (-not $SearchOnly) { Assert-TextClipboard; $clipboard = [System.Windows.Forms.Clipboard]::GetText() }
 Stop-Gpui
 Enter-UserData "cue-gpui"
 $rows = @(); $drift = @()
@@ -110,11 +113,13 @@ try {
   $cold = Snapshot $app.Id
   $helper = Start-Host
   try {
-    [System.Windows.Forms.Clipboard]::SetText("ORIGINAL CLIPBOARD")
-    $rows += Measure-Case "card" "gpui-card.png" "card"
-    $drift += Cycles "card" $Cycles
-    Tap 0x27 0x4D $true
-    $null = Await "the helper's selection to be gone" { (Win $helper.Id $null "Cue Dictionary Check Host Caret") -ne [IntPtr]::Zero } 5000
+    if (-not $SearchOnly) {
+      [System.Windows.Forms.Clipboard]::SetText("ORIGINAL CLIPBOARD")
+      $rows += Measure-Case "card" "gpui-card.png" "card"
+      $drift += Cycles "card" $Cycles
+      Tap 0x27 0x4D $true
+      $null = Await "the helper's selection to be gone" { (Win $helper.Id $null "Cue Dictionary Check Host Caret") -ne [IntPtr]::Zero } 5000
+    }
     $rows += Measure-Case "search" "gpui-search.png" "search"
     $drift += Cycles "search" $Cycles
   } finally { Stop-Process $helper -Force -ErrorAction SilentlyContinue }
@@ -124,7 +129,8 @@ try {
 } finally {
   Stop-Gpui
   try { Exit-UserData "cue-gpui" } finally {
-    if ($clipboard) { [System.Windows.Forms.Clipboard]::SetText($clipboard) } else { [System.Windows.Forms.Clipboard]::Clear() }
+    if ($SearchOnly) { Check "the clipboard was never touched" ($sequence -eq [Win32]::GetClipboardSequenceNumber()) }
+    elseif ($clipboard) { [System.Windows.Forms.Clipboard]::SetText($clipboard) } else { [System.Windows.Forms.Clipboard]::Clear() }
   }
 }
 Complete-Checks
