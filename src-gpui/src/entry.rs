@@ -1,5 +1,5 @@
 //! File: entry.rs
-//! Purpose: A word's entry as `src/ui/DictCard.tsx` lays it out, shared by the Card and the Search window's entry page: a title pinned at the top ("Dictionary", or "<Language> - English"; 16/22, ink softened toward muted) with a 1.5 dip hairline through the middle of its capitals, then the scrolling entry (`LookupScroll.tsx`): each word 16.5/25 semibold with its part of speech beside it (12 muted), meanings 13/18 behind an 18 dip indent with their number (12 muted, only when there are several), examples 12/16 italic muted; spacing on the 4 dip grid (DESIGN.md): title 16 top, 12 under, its hairline 8 after it; gaps 4 after a head, 8 after each meaning, 4 before an example, 8 more before a further part of speech; paddings 20 sides, 20 bottom; a 2 dip thumb 8 dip in from the right edge, 40 dip a wheel notch, and 28 dip fades of the card colour at an edge with more text beyond it.
+//! Purpose: A word's entry as `src/ui/DictCard.tsx` lays it out, shared by the Card and the Search window's entry page: a title pinned at the top ("Dictionary", or "<Language> - English"; 16/22, ink softened toward muted) with a 1.5 dip hairline through the middle of its capitals (centred on the title's line: Inter's capitals sit centred in it), then the scrolling entry (`LookupScroll.tsx`): each word 16.5/25 semibold with its part of speech beside it (12 muted), meanings 13/18 behind an 18 dip indent with their number (12 muted, only when there are several), examples 12/16 italic muted; spacing on the 4 dip grid (DESIGN.md): title 16 top, 12 under, its hairline 8 after it; gaps 4 after a head, 8 after each meaning, 4 before an example, 8 more before a further part of speech; paddings 20 sides, 20 bottom; a 2 dip thumb 8 dip in from the right edge, 40 dip a wheel notch, and 28 dip fades of the card colour at an edge with more text beyond it.
 //! Contents: title — the title for a pack's language; entry — the title and the scrolling entry; head — a section's head; sense — one numbered meaning; NOTCH / scroll_by — the fixed scroll step; fades — the 28 dip bands, painted from this frame's layout; wheel — the fixed step a wheel notch; scrollbar — the kit's thumb in the native card's look.
 
 use cue_lib::host::dictionary::{Block, Entry, Sense};
@@ -25,12 +25,12 @@ pub fn title(language: &str) -> String {
 pub fn entry(p: &Palette, e: &Entry, scroll: &ScrollHandle) -> Div {
     let heading = h_flex()
         .flex_none()
-        .items_start()
+        .items_center()
         .px(px(20.0))
         .pt(px(16.0))
         .pb(px(12.0))
         .child(div().text_size(px(16.0)).line_height(px(22.0)).text_color(p.title).child(title(&e.language)))
-        .child(div().mt(px(9.15)).ml(px(8.0)).h(px(1.5)).min_w_0().flex_1().bg(p.title_rule));
+        .child(div().ml(px(8.0)).h(px(1.5)).min_w_0().flex_1().bg(p.title_rule));
     let blocks = e.blocks.iter().enumerate().map(|(i, block)| {
         let word = (i == 0 || e.blocks[i - 1].word != block.word).then_some(block.word.as_str());
         let many = block.senses.len() > 1;
@@ -84,14 +84,17 @@ fn head(p: &Palette, word: Option<&str>, block: &Block) -> AnyElement {
         .into_any_element()
 }
 
-/// One meaning: its number centred in the 18 dip indent on the gloss's first line (none when it is the only one), the gloss in 13/18 and the example under it in 12/16 italic muted. Input: the palette, the number and the sense. Return: the element.
+/// How far Inter's baseline sits below the middle of its line, per dip of font size: (ascent - descent) / 2 from the bundled fonts' metrics (1984 and 494 of 2048 units), as GPUI centres the ascent plus descent in the line height.
+const INTER_DROP: f32 = (1984.0 - 494.0) / 2048.0 / 2.0;
+
+/// One meaning: its number centred in the 18 dip indent on the gloss's first baseline (none when it is the only one; its line is taller by the difference in drops, so the 12 and 13 dip baselines meet with both lines' tops aligned), the gloss in 13/18 and the example under it in 12/16 italic muted. Input: the palette, the number and the sense. Return: the element.
 fn sense(p: &Palette, number: Option<usize>, s: &Sense) -> Div {
     let number = div()
         .w(px(18.0))
         .flex_none()
         .text_center()
         .text_size(px(12.0))
-        .line_height(px(18.0))
+        .line_height(px(18.0 + 2.0 * INTER_DROP * (13.0 - 12.0)))
         .text_color(p.muted)
         .child(number.map(|n| n.to_string()).unwrap_or_default());
     let example = s
@@ -159,12 +162,13 @@ pub fn wheel(scroll: &ScrollHandle, notch: f32) -> impl IntoElement {
     .inset_0()
 }
 
-/// The kit's vertical scrollbar in the native card's look: a 2 dip thumb of the muted colour over the card, 8 dip in from the right edge, at least 24 tall, on a track 8 dip under the title to 16 dip above the bottom (`.lookup-scroll` track margin), always shown while the entry scrolls. Input: the palette and the scroll handle. Return: the overlay.
+/// The kit's vertical scrollbar in the native card's look: a 2 dip thumb of the muted colour over the card, 8 dip in from the right edge, at least 24 tall, running 8 dip under the title to 16 dip above the bottom (`.lookup-scroll` track margin), always shown while the entry scrolls. The kit takes the inset off both ends of the thumb after its minimum, so the minimum is 24 plus both insets and the track reaches 8 dip past each painted end. Input: the palette and the scroll handle. Return: the overlay.
 fn scrollbar(p: &Palette, scroll: &ScrollHandle) -> Div {
     let thumb = p.thumb;
-    div().absolute().top(px(8.0)).bottom(px(16.0)).left_0().right_0().child(
+    div().absolute().top_0().bottom(px(8.0)).left_0().right_0().child(
         Scrollbar::vertical(scroll).id("entry-scrollbar").mode(ScrollbarMode::Always).viewport_from_layout().styles(move |s| {
-            s.track(|t| t.width(px(16.0))).thumb(move |t| t.bg(thumb).width(px(2.0)).inset(px(8.0)).radius(px(0.0)).min_length(px(24.0)))
+            s.track(|t| t.width(px(16.0)))
+                .thumb(move |t| t.bg(thumb).width(px(2.0)).inset(px(8.0)).radius(px(0.0)).min_length(px(24.0 + 2.0 * 8.0)))
         }),
     )
 }

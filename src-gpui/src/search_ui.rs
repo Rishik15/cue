@@ -80,7 +80,7 @@ fn body(s: &SearchView, cx: &mut Context<SearchView>) -> AnyElement {
 /// Dip scrolled by one wheel notch on the results: Chromium's 100 a notch, as the webview's list scrolls.
 const RESULTS_NOTCH: f32 = 100.0;
 
-/// The results stage, laid out as children of the scrolling column so each row is one of its items (`SearchView::reveal`): the no-pack note, the no-match note, a blank while the first answer is out, the empty note, or the "Recent" label or nothing, the rows (8 dip in from the sides, 4 above the first and 8 under the last), then the preview taking the room left. Input: the view and the context. Return: the elements.
+/// The results stage, laid out as children of the scrolling column so each row is one of its items (`SearchView::reveal`): the no-pack note, the no-match note, a blank while the first answer is out, the empty note, or the "Recent" label or nothing, the rows (8 dip in from the sides, 4 above the first, then an 8 dip spacer: a child, since GPUI measures the scroll extent from its children's border boxes and a last margin would add none), then the preview taking the room left. Input: the view and the context. Return: the elements.
 fn results(s: &SearchView, cx: &mut Context<SearchView>) -> Vec<AnyElement> {
     let rows = s.rows();
     if !s.pack {
@@ -101,19 +101,19 @@ fn results(s: &SearchView, cx: &mut Context<SearchView>) -> Vec<AnyElement> {
     let label = (!s.querying())
         .then(|| div().flex_none().px(px(16.0)).pt(px(8.0)).pb(px(4.0)).text_size(px(12.0)).text_color(s.p.muted).child("Recent"));
     let preview = s.matches().get(s.nav.sel).map(|h| preview(&s.p, &h.word, &h.pos, &h.gloss));
-    let last = rows.len();
-    let rows = rows.iter().enumerate().map(|(i, r)| row(s, (i, last), r, &query, cx).into_any_element()).collect::<Vec<_>>();
-    label.map(IntoElement::into_any_element).into_iter().chain(rows).chain(preview.map(IntoElement::into_any_element)).collect()
+    let rows = rows.iter().enumerate().map(|(i, r)| row(s, i, r, &query, cx).into_any_element()).collect::<Vec<_>>();
+    let tail = div().flex_none().h(px(8.0)).into_any_element();
+    label
+        .map(IntoElement::into_any_element)
+        .into_iter()
+        .chain(rows)
+        .chain([tail])
+        .chain(preview.map(IntoElement::into_any_element))
+        .collect()
 }
 
-/// One row: 32 dip, 8 dip in from the list's sides (4 above the first, 8 under the last), radius 6, the word with the letters the query matched in bold, its part of speech on the right in 12 dip muted italic; filled when highlighted; the pointer highlights it and a click opens it. Input: the view, its index with the number of rows, the word and part of speech, the query and the context. Return: the element.
-fn row(
-    s: &SearchView,
-    (i, last): (usize, usize),
-    (word, pos): &(String, String),
-    query: &str,
-    cx: &mut Context<SearchView>,
-) -> impl IntoElement {
+/// One row: 32 dip, 8 dip in from the list's sides (4 above the first), radius 6, the word with the letters the query matched in bold, its part of speech on the right in 12 dip muted italic; filled when highlighted; the pointer highlights it and a click opens it. Input: the view, its index, the word and part of speech, the query and the context. Return: the element.
+fn row(s: &SearchView, i: usize, (word, pos): &(String, String), query: &str, cx: &mut Context<SearchView>) -> impl IntoElement {
     let bold = matched(word, query);
     let split = word.char_indices().nth(bold).map_or(word.len(), |(at, _)| at);
     let (head, tail) = word.split_at(split);
@@ -125,7 +125,6 @@ fn row(
         .gap(px(8.0))
         .mx(px(8.0))
         .when(i == 0, |d| d.mt(px(4.0)))
-        .when(i + 1 == last, |d| d.mb(px(8.0)))
         .px(px(12.0))
         .rounded(px(6.0))
         .text_size(px(13.0))
