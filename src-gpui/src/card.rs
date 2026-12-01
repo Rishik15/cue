@@ -44,7 +44,7 @@ impl CardView {
         CardView { id, entry, anchor, rtl, source, p, scroll, notch: None, settled: false, shown: false, pressed }
     }
 
-    /// The content measured `height` dip: the Card is placed at that height (at most 320), its window moved there, its notch put at the word and its click-away watch started on its bounds; then, if the word's window is still in front, it is shown and goes to Looked Up (written off this thread). A Card that cannot be placed, moved or watched (it would stay up through clicks elsewhere), or whose app left the front, is closed unseen. Runs once. Input: the height, the window and the context.
+    /// The content measured `height` dip: the Card is placed at that height (at most 320), its window moved there, its notch put at the word and its click-away watch started on the card's own bounds (a click on the transparent margin round it is outside); then, if the word's window is still in front, it is shown and goes to Looked Up (written off this thread). A Card that cannot be placed, moved or watched (it would stay up through clicks elsewhere), or whose app left the front, is closed unseen. Runs once. Input: the height, the window and the context.
     fn settle(&mut self, height: Pixels, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.settled, true) {
             return;
@@ -52,8 +52,8 @@ impl CardView {
         let h = f32::from(height).clamp(1.0, CARD_MAX_H);
         let at = placed(&self.anchor, Kind::Card, (CARD_W, h), self.rtl);
         let rect = at.as_ref().map(|at| window_rect(at, self.anchor.scale));
-        let moved = rect.filter(|r| crate::platform::set_bounds(window, *r));
-        let watch = moved.and_then(|r| host::watch_front(self.id, r, self.source, on_leave));
+        let moved = rect.is_some_and(|r| crate::platform::set_bounds(window, r));
+        let watch = at.as_ref().filter(|_| moved).and_then(|at| host::watch_front(self.id, at.rect, self.source, on_leave));
         let (Some(at), Some(watch)) = (at.filter(|_| host::in_front(self.source)), watch) else {
             host::note("dictionary: card closed unseen: no room, not moved, not watched or the app left the front");
             return send(Event::Close(self.id));

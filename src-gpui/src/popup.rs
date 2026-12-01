@@ -1,6 +1,6 @@
 //! File: popup.rs
 //! Purpose: The one dictionary window: built at the press beside its anchor (a Card, or the Search window), and destroyed on close, so idle keeps no window, view or pack connection. Placement is cue_lib's (`placement`): sizes in dip become physical pixels at the anchor monitor's scale, the window is the placed card grown by the transparent margin, and GPUI gets it in that monitor's logical pixels.
-//! Contents: phase — a timing line of a press; windowed / headless_when_empty / closed — attach GPUI to the display only while a window is up, and forget a window the system destroyed; Popup / Open — the open window, if any; px_of / placed — the placement of a card of a size on an anchor; window_rect — the window round a placed card; on_work — whether a display is the anchor's monitor; options — the GPUI window options at a physical rectangle; built — keep a built window or go headless again; open_card / open_search — build each; close / close_if — destroy it; is_open / is_card — what is up; tests.
+//! Contents: phase — a timing line of a press; windowed / headless_when_empty / closed — attach GPUI to the display only while a window is up, and forget a window the system destroyed; Popup / Open — the open window, if any; px_of / placed — the placement of a card of a size on an anchor; window_rect — the window round a placed card; on_work — whether a display is the anchor's monitor; options — the GPUI window options at a physical rectangle; built — keep a built window or go headless again; open_card / open_search — build each; close / close_if — destroy it, ending its watch; is_open / is_card — what is up; tests.
 
 use std::time::Instant;
 
@@ -16,7 +16,7 @@ use crate::events::set_card_up;
 use crate::search::SearchView;
 use crate::surface::{CARD_MAX_H, CARD_W, MARGIN, SEARCH};
 
-/// The window that is up: its handle, its number (the generation of the open that built it), whether it is a Card, and a Card's click-away watch (dropped with it).
+/// The window that is up: its handle, its number (the generation of the open that built it), whether it is a Card, and its click-away watch (dropped with it).
 pub struct Open {
     pub window: AnyWindowHandle,
     pub id: u64,
@@ -152,8 +152,8 @@ pub fn open_card(cx: &mut App, id: u64, entry: Entry, anchor: Anchor, (rtl, sour
     }
 }
 
-/// Builds Search window `id` at its fixed 360 by 360 dip beside the anchor (centred when there is none); it takes the keyboard (raised past the foreground lock). Input: the app, its number, the anchor, the recent words with whether a pack is installed, and the moment of the press. Return: none; a failure is logged.
-pub fn open_search(cx: &mut App, id: u64, anchor: Anchor, (recent, pack): (Vec<Recent>, bool), pressed: Instant) {
+/// Builds Search window `id` at its fixed 360 by 360 dip beside the anchor (centred when there is none); it takes the keyboard (raised past the foreground lock), and once it has it the view starts cue_lib's click-away watch on the card's bounds (`SearchView::follow`). Input: the app, its number, the anchor, the recent words with whether a pack is installed, the window the shortcut was pressed in and the moment of the press. Return: none; a failure is logged.
+pub fn open_search(cx: &mut App, id: u64, anchor: Anchor, (recent, pack, source): (Vec<Recent>, bool, isize), pressed: Instant) {
     let Some(at) = placed(&anchor, Kind::Search, (SEARCH, SEARCH), false) else {
         return host::note("dictionary: no room for the search window");
     };
@@ -166,7 +166,7 @@ pub fn open_search(cx: &mut App, id: u64, anchor: Anchor, (recent, pack): (Vec<R
     let result = gpui_kit::open_window(opts, cx, |window, cx| {
         crate::platform::borderless(window);
         crate::platform::raise(window);
-        cx.new(|cx| SearchView::new(id, (recent, pack, book), pressed, window, cx))
+        cx.new(|cx| SearchView::new(id, (recent, pack, book), (at.rect, source), pressed, window, cx))
     });
     if built(cx, result, id, false) {
         phase("window built", pressed);

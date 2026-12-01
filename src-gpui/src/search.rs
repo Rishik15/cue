@@ -1,16 +1,16 @@
 //! File: search.rs
-//! Purpose: The Search window in GPUI, after `src/lookup/LookupApp.tsx`: 360 by 360 dip on the surface (radius 14), the field (the kit's Input) with its hairline, then the recent words or up to five prefix matches with a preview of the highlighted one, the full entry in the Card's layout after Enter or a click, and the footer of keys. The keys are `nav`'s rules, bound like Zed's picker above the field's own bindings; Escape steps back from an entry, then closes; a click on the margin, or the window losing the keyboard once it held it (ADR 0023), closes it. Searches and entries are read off the GPUI thread on the window's kept Book (dropped with the window).
-//! Contents: actions Up / Down / Confirm / Back and bind — its keys; Found / answer — a query's answer, kept only for the query on screen; clip — the query cut to its longest; SearchView — the view; new; activation — the close on a lost keyboard; querying / matches / rows / words / no_match — what is listed; typed / searched / key / reveal / pick / apply / define / opened — the handlers. Drawing is `search_ui`.
+//! Purpose: The Search window in GPUI, after `src/lookup/LookupApp.tsx`: 360 by 360 dip on the surface (radius 14), the field (the kit's Input) with its hairline, then the recent words or up to five prefix matches with a preview of the highlighted one, the full entry in the Card's layout after Enter or a click, and the footer of keys. The keys are `nav`'s rules, bound like Zed's picker above the field's own bindings; Escape steps back from an entry, then closes; a click on the margin or anywhere outside the card (cue_lib's click-away watch, started once it has the keyboard), or the window losing the keyboard once it held it (ADR 0023), closes it. Searches and entries are read off the GPUI thread on the window's kept Book (dropped with the window).
+//! Contents: actions Up / Down / Confirm / Back and bind — its keys; Found / answer — a query's answer, kept only for the query on screen; clip — the query cut to its longest; SearchView — the view; new; follow — the click-away watch; activation — the watch once it has the keyboard, the close on a lost keyboard; querying / matches / rows / words / no_match — what is listed; typed / searched / key / reveal / pick / apply / define / opened — the handlers. Drawing is `search_ui`.
 
 use std::sync::Arc;
 use std::time::Instant;
 
 use cue_lib::host::dictionary::{self as dict, Book, Entry, Hit, Recent};
-use cue_lib::host::{self};
+use cue_lib::host::{self, Rect};
 use gpui_kit::base::input::{InputEditorStyle, InputEvent, InputState};
 use gpui_kit::{App, AppContext, Context, Entity, FocusHandle, KeyBinding, ScrollHandle, Subscription, Window};
 
-use crate::events::{send, Event};
+use crate::events::{on_leave, send, Event};
 use crate::nav::{Effect, Key, Nav, Stage};
 use crate::theme::{palette, Palette};
 
@@ -59,7 +59,7 @@ fn clip(value: &str) -> Option<String> {
     (value.chars().count() > MAX_QUERY).then(|| value.chars().take(MAX_QUERY).collect())
 }
 
-/// The Search window's state, with the entry page's scroll (`scroll`) and the results' (`list`).
+/// The Search window's state, with the entry page's scroll (`scroll`) and the results' (`list`), and the card's bounds with the window the shortcut was pressed in, for its click-away watch (`follow`).
 pub struct SearchView {
     pub id: u64,
     pub p: Palette,
@@ -76,15 +76,17 @@ pub struct SearchView {
     pub page: FocusHandle,
     pub shown: bool,
     held: bool,
+    watched: (Rect, isize),
     pressed: Instant,
     _subs: Vec<Subscription>,
 }
 
 impl SearchView {
-    /// A Search window with an empty field that has the keyboard. Input: its number, the recent words, whether a pack is installed and the window's Book, the moment of the press, the window and the context. Return: the view.
+    /// A Search window with an empty field that has the keyboard. Input: its number, the recent words, whether a pack is installed and the window's Book, the card's physical bounds with the window the shortcut was pressed in, the moment of the press, the window and the context. Return: the view.
     pub fn new(
         id: u64,
         (recent, pack, book): (Vec<Recent>, bool, Arc<Book>),
+        watched: (Rect, isize),
         pressed: Instant,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -132,16 +134,30 @@ impl SearchView {
             page,
             shown: false,
             held: false,
+            watched,
             pressed,
             _subs: subs,
         }
     }
 
+    /// Starts cue_lib's click-away watch on the card's bounds, as a Card's: a click anywhere else (the desktop, the taskbar, another window, Cue's own included) or another program coming to the front closes the window. Started once it has the keyboard, so the window in front is its own and not taken for the user leaving (opened from the tray, the taskbar is in front until then); without it the window still closes when it loses the keyboard. Input: the context.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let (bounds, source) = self.watched;
+        let watch = host::watch_front(self.id, bounds, source, on_leave);
+        if watch.is_none() {
+            host::note("dictionary: search window not watched for clicks away");
+        }
+        if let Some(open) = cx.default_global::<crate::popup::Popup>().open.as_mut().filter(|o| o.id == self.id) {
+            open.watch = watch;
+        }
+    }
+
     /// The window took or lost the keyboard: a loss after it held it closes it (ADR 0023), unless the window is still in front (a passing loss while Windows settles the raise, which Cue's webview window also sees and ignores). Input: the window and the context.
-    fn activation(&mut self, window: &mut Window, _: &mut Context<Self>) {
+    fn activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if window.is_window_active() {
             if !self.held {
                 host::note(&format!("dictionary: search window has the keyboard at {} ms", self.pressed.elapsed().as_millis()));
+                self.follow(cx);
             }
             self.held = true;
         } else if self.held && !crate::platform::in_front(window) {

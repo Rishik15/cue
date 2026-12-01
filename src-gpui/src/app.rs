@@ -118,7 +118,7 @@ fn show(shown: Shown, id: u64, pressed: Instant, cx: &mut App) {
     }
     match shown {
         Shown::Card { entry, anchor, rtl, source } => popup::open_card(cx, id, entry, anchor, (rtl, source), pressed),
-        Shown::Search { anchor, recent, pack, .. } => popup::open_search(cx, id, anchor, (recent, pack), pressed),
+        Shown::Search { anchor, recent, pack, source } => popup::open_search(cx, id, anchor, (recent, pack, source), pressed),
         Shown::Notice(_) => host::note("dictionary: notice shown"),
         Shown::Nothing => {}
     }
