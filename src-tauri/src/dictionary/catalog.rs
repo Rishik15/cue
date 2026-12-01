@@ -1,6 +1,6 @@
 //! File: dictionary/catalog.rs
 //! Purpose: The dictionary packs Cue offers (one per language, glosses in English): where each is downloaded from, its pinned size and SHA-256, and where it lives on disk.
-//! Contents: Pack / PACKS — the list; find / installed / installed_packs — lookups; path — the unpacked database; reading / changing / changed — the gate between reading a pack and changing it; wanted / unpack / swap_in / recover / remove / delete — download, unpack (into a temp folder, then swapped in) and delete one pack.
+//! Contents: Pack / PACKS — the list; find / installed / installed_packs — lookups; installed_in — the installed pack files under a local data folder (for an executable with no app handle); path — the unpacked database; reading / changing / changed — the gate between reading a pack and changing it; wanted / unpack / swap_in / recover / remove / delete — download, unpack (into a temp folder, then swapped in) and delete one pack.
 //! A pack is a zip of one `dictionary.db`, kept in this repository (`packs/`) and downloaded from its raw address. Nothing ships inside the app or the installer.
 //! One gate (`GATE`) stands between every read of a pack and every change of one (the swap and the delete): a read holds its side while it opens or queries a pack, a change takes the other side, so it waits for the reads in progress, holds the new ones back, drops the Search window's kept `Book` (`window::release_all`, the only owner of it) and only then touches the files. A read held back opens the new pack; a failed change leaves the old one as it was. The lock order is always the gate, then the window's `BOOK`.
 
@@ -79,7 +79,22 @@ pub fn find(id: &str) -> Option<&'static Pack> {
 
 /// Under the models folder, so "Remove All Cue Data" deletes it too.
 fn root(app: &AppHandle) -> Option<PathBuf> {
-    Some(app.path().app_local_data_dir().ok()?.join("models").join("dictionary"))
+    Some(root_in(&app.path().app_local_data_dir().ok()?))
+}
+
+/// The dictionary folder under the local data folder `local`. Input: the folder. Return: the path.
+fn root_in(local: &Path) -> PathBuf {
+    local.join("models").join("dictionary")
+}
+
+/// Every pack whose database is under the local data folder `local`, as the Book takes them. Input: the folder. Return: each pack's id, name and database file.
+pub(crate) fn installed_in(local: &Path) -> Vec<super::book::PackFile> {
+    PACKS
+        .iter()
+        .map(|p| (p, root_in(local).join(p.id).join(DATABASE)))
+        .filter(|(_, f)| f.is_file())
+        .map(|(p, f)| (p.id, p.name, f))
+        .collect()
 }
 
 /// The folder of `pack`. Input: the app and the pack. Return: the path, None when Cue has no data folder.

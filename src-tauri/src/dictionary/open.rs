@@ -15,7 +15,7 @@ use crate::placement;
 /// The open event the page receives.
 const OPEN_EVENT: &str = "dict-open";
 /// How many recent words the empty search window lists.
-const RECENT: usize = 8;
+pub(super) const RECENT: usize = 8;
 
 /// Opens the Card for a selected word below (or above) its first line, its notch pointing at the middle of the word (`anchor`: the selection asked at the press; a caret or the pointer when the app gives no selection, centred when nothing is known): its Entry, one session; the Entry is recorded in Looked Up once the Card is published. Input: the app, the lookup's number, the word's window, the anchor question, the selected text and its Entry.
 pub(super) fn open_card(app: &AppHandle, id: u64, (source, place): (isize, Pending), text: &str, entry: Entry) {

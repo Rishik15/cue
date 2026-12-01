@@ -1,6 +1,6 @@
 //! File: log.rs
 //! Purpose: Cue's activity log: one line per notable event (a grab and what it read, every problem shown to the user) in `cue.log` in the data folder, next to `crash.log`, so what Cue did can be read afterwards.
-//! Contents: init — where the log lives; note — append one line; stage — a startup stage line with its time and thread; write_entry — the open-and-retry write; append — the shared writer (also used for `crash.log`): timestamped, cut so the whole entry fits the entry cap, written in one call, and moved aside past a size cap; frame / room_for — pure entry and rotation arithmetic.
+//! Contents: init / init_in — where the log lives (the app's data folder, or a folder and file name given by another executable); note — append one line; stage — a startup stage line with its time and thread; write_entry — the open-and-retry write; append — the shared writer (also used for `crash.log`): timestamped, cut so the whole entry fits the entry cap, written in one call, and moved aside past a size cap; frame / room_for — pure entry and rotation arithmetic.
 //! Callers pass events and error text only, never what the user typed, said or named.
 //! Nothing here runs while idle: a line is written only when something happens.
 
@@ -27,10 +27,15 @@ const MAX_ENTRY: usize = 8 * 1024;
 
 /// Remembers where `cue.log` lives, creating the data folder. Input: the app handle. Returns nothing; without a data folder `note` does nothing.
 pub fn init(app: &AppHandle) {
+    init_in(app.path().app_data_dir().ok(), "cue.log");
+}
+
+/// Remembers that the log is `name` in `dir`, creating the folder. Input: the folder (None: no log) and the file name. Returns nothing; without a folder `note` does nothing.
+pub fn init_in(dir: Option<PathBuf>, name: &str) {
     let _ = BEGAN.set(Instant::now());
-    if let Ok(dir) = app.path().app_data_dir() {
+    if let Some(dir) = dir {
         let _ = std::fs::create_dir_all(&dir);
-        let _ = LOG.set(dir.join("cue.log"));
+        let _ = LOG.set(dir.join(name));
     }
 }
 

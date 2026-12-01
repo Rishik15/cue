@@ -1,6 +1,6 @@
 //! File: input/app.rs
 //! Purpose: Starts input inside the app: the settings-backed store, the effects thread that runs shortcut actions and observers off the hook thread, and the Windows pump that owns the hook. Everything here may touch Tauri and settings; the reducer behind it may not.
-//! Contents: SettingsStore — bindings and switches in settings.json; ChannelSink — the bounded queue to the effects thread; emit_dirty — what the effects thread sends to the window each time it wakes; start — builds and starts everything; launch — the core, shared state, sink and hook that `start` and `bare::start_bare` share; refresh_enabled — re-reads the on/off switches for the running input.
+//! Contents: QUEUE / SettingsStore / ChannelSink — the effects queue's length, bindings and switches in settings.json, and the bounded queue to the effects thread (shared with `headless`); emit_dirty — what the effects thread sends to the window each time it wakes; start — builds and starts everything; launch — the core, shared state, sink and hook that `start` and `bare::start_bare` share; refresh_enabled — re-reads the on/off switches for the running input.
 
 use std::sync::atomic::AtomicU32;
 use std::sync::mpsc::{self, SyncSender};
@@ -20,10 +20,10 @@ use super::mailbox::Mailbox;
 use super::save::Store;
 use super::shared::{install_global, Shared};
 
-const QUEUE: usize = 256;
+pub(super) const QUEUE: usize = 256;
 
 /// Bindings and the on/off switches in settings.json, under the names the page and the features already use.
-struct SettingsStore;
+pub(super) struct SettingsStore;
 
 impl Store for SettingsStore {
     /// The stored combination; an old `null` from a cleared shortcut counts as never set.
@@ -44,7 +44,7 @@ impl Store for SettingsStore {
 }
 
 /// The queue from the input thread to the effects thread. `send` never blocks; a full queue returns false, the input module fails open, and a release that was refused is owed and still runs (`Gens::owe`).
-struct ChannelSink(SyncSender<Effect>);
+pub(super) struct ChannelSink(pub(super) SyncSender<Effect>);
 
 impl Sink for ChannelSink {
     /// Queues the effect.

@@ -6,6 +6,7 @@
 //! - `run_speech_worker` — the engine process entry
 //! - `run_lab` — `cue --lab <command>`, the app surface the lab scripts read (see `lab`)
 //! - `insert_test` — debug-only text insertion for `scripts/verify/insert-check.ps1`
+//! - `host` — the Tauri-free face for the GPUI experiment `cue-gpui`
 
 mod actions;
 mod anchor;
@@ -17,6 +18,7 @@ mod dictionary;
 mod fsutil;
 mod grab;
 mod guard;
+pub mod host;
 mod input;
 mod lab;
 mod lock;

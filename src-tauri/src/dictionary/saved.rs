@@ -1,8 +1,9 @@
 //! File: dictionary/saved.rs
 //! Purpose: Looked Up and what uses it: the connection, the commands of the Dictionary page's Looked Up list, recording an Entry the user saw (read first, recorded only once the page shows it) (a Card, or one opened in the Search window) and the Recent words the Search window lists.
-//! Contents: words_conn — open (and create) `words.db` in the data folder; list_words / delete_word — commands for the page; record — add an Entry to Looked Up; hold / take_seen — entries read but not yet shown; Recent / recent — the newest words for the Search window.
+//! Contents: words_conn / words_conn_in — open (and create) `words.db` in the app's data folder or a given one; list_words / delete_word — commands for the page; record / record_with — add an Entry to Looked Up; hold / take_seen — entries read but not yet shown; Recent / recent / recent_with — the newest words for the Search window.
 
 use crate::lock::lock;
+use std::path::Path;
 use std::sync::Mutex;
 
 use serde::Serialize;
@@ -13,8 +14,12 @@ use super::words;
 
 /// Opens the saved-words database, creating the data folder and the file on first use. Input: the app. Return: the connection; Err says what could not be created.
 pub(super) fn words_conn(app: &AppHandle) -> Result<rusqlite::Connection, String> {
-    let dir = app.path().app_data_dir().map_err(|e| format!("No place to keep Looked Up: {e}"))?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create the data folder: {e}"))?;
+    words_conn_in(&app.path().app_data_dir().map_err(|e| format!("No place to keep Looked Up: {e}"))?)
+}
+
+/// Opens the saved-words database in the data folder `dir`, creating the folder and the file on first use. Input: the folder. Return: the connection; Err says what could not be created.
+pub(super) fn words_conn_in(dir: &Path) -> Result<rusqlite::Connection, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("Could not create the data folder: {e}"))?;
     words::open(&dir.join("words.db"))
 }
 
@@ -47,13 +52,20 @@ fn row_of(entry: &Entry, added: i64) -> Option<words::Saved> {
 
 /// Writes a lookup to the Looked Up list (first meaning only). A failure is only logged: the window must show whatever happens to the list. The Dictionary page reloads on the `words-changed` event this sends instead of on every window focus. Input: the app and the entry that was shown. Return: none.
 pub(super) fn record(app: &AppHandle, entry: &Entry) {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-    let Some(row) = row_of(entry, now) else { return };
-    if let Err(e) = words_conn(app).and_then(|mut conn| words::record(&mut conn, entry.pack, &entry.key, &row)) {
-        crate::log::note(&format!("dictionary: {e}"));
-        return;
+    if record_with(|| words_conn(app), entry) {
+        let _ = tauri::Emitter::emit(app, "words-changed", ());
     }
-    let _ = tauri::Emitter::emit(app, "words-changed", ());
+}
+
+/// Writes a lookup to the Looked Up list (first meaning only) on the connection `open` gives; a failure is only logged. Input: what opens the connection (called only when the entry has a meaning) and the entry. Return: whether it was written.
+pub(super) fn record_with(open: impl FnOnce() -> Result<rusqlite::Connection, String>, entry: &Entry) -> bool {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let Some(row) = row_of(entry, now) else { return false };
+    if let Err(e) = open().and_then(|mut conn| words::record(&mut conn, entry.pack, &entry.key, &row)) {
+        crate::log::note(&format!("dictionary: {e}"));
+        return false;
+    }
+    true
 }
 
 /// The most entries read but not yet shown that are kept (a user opens one word at a time, so a few cover every overlap).
@@ -96,7 +108,12 @@ pub struct Recent {
 
 /// The newest looked-up words, newest first. Input: the app and how many. Return: the words; empty when the list cannot be read (the window opens without it).
 pub(super) fn recent(app: &AppHandle, limit: usize) -> Vec<Recent> {
-    let Ok(rows) = words_conn(app).and_then(|conn| words::recent(&conn, limit)) else { return Vec::new() };
+    recent_with(words_conn(app), limit)
+}
+
+/// The newest looked-up words on a connection, newest first. Input: the connection (or why it could not be opened) and how many. Return: the words; empty when the list cannot be read.
+pub(super) fn recent_with(conn: Result<rusqlite::Connection, String>, limit: usize) -> Vec<Recent> {
+    let Ok(rows) = conn.and_then(|conn| words::recent(&conn, limit)) else { return Vec::new() };
     rows.into_iter().map(|(word, pos)| Recent { word, pos }).collect()
 }
 

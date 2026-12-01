@@ -1,7 +1,7 @@
 //! File: dictionary/mod.rs
 //! Purpose: The dictionary shortcut: with a word selected it opens a Card below the word (a webview window whose notch points at its middle), with nothing selected a search window at the caret or the pointer (both through `crate::placement`). One window and one page serve both; the window exists only while shown.
 //! Contents: on_press / start / cancel / escape / cancel_for / stopped — the shortcut starts a lookup or closes the window (`State::press` decides; the press's window-level target is taken at once), Escape drops a lookup or closes a card, each with its reason, and the waits of a read are woken; is_looking / card_up / dismiss_on_typing — what the other shortcuts and the keyboard hook ask; installed_book — the packs as one book; owns — whether a window label is the dictionary's.
-//! `flow` runs one lookup, `open` publishes its card or search window, `close` is every way a window ends (`dismiss`, `on_focus`, `forget`). `book` answers the two questions (a word's entry, the words that start with a prefix), `state` the session and handshake, `window` the webview window, `commands` what the page calls, `lookup` the selection read. The window is never built ahead and never kept: idle costs nothing. Packs are opened read-only (`pack`): an entry per question, the search of an open window on one connection kept until the window closes or a pack changes (`catalog` holds the gate between reads and a pack's swap or delete); every card lookup and every opened entry is recorded in `words` (`saved` has the Looked Up page's commands).
+//! `flow` runs one lookup, `open` publishes its card or search window, `close` is every way a window ends (`dismiss`, `on_focus`, `forget`). `book` answers the two questions (a word's entry, the words that start with a prefix), `state` the session and handshake, `window` the webview window, `commands` what the page calls, `lookup` the selection read, `headless` the same Lookup for an executable with no Tauri app. The window is never built ahead and never kept: idle costs nothing. Packs are opened read-only (`pack`): an entry per question, the search of an open window on one connection kept until the window closes or a pack changes (`catalog` holds the gate between reads and a pack's swap or delete); every card lookup and every opened entry is recorded in `words` (`saved` has the Looked Up page's commands).
 
 pub mod book;
 pub mod catalog;
@@ -9,6 +9,7 @@ mod close;
 pub mod commands;
 mod decide;
 mod flow;
+pub mod headless;
 mod label;
 mod lookup;
 mod open;
