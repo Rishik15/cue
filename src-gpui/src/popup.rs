@@ -1,6 +1,6 @@
 //! File: popup.rs
 //! Purpose: The one dictionary window: built at the press beside its anchor (a Card, or the Search window), and destroyed on close, so idle keeps no window, view or pack connection. Placement is cue_lib's (`placement`): sizes in dip become physical pixels at the anchor monitor's scale, the window is the placed card grown by the transparent margin, and GPUI gets it in that monitor's logical pixels.
-//! Contents: windowed / headless_when_empty / closed — attach GPUI to the display only while a window is up, and forget a window the system destroyed; Popup / Open — the open window, if any; px_of / placed — the placement of a card of a size on an anchor; window_rect — the window round a placed card; on_work — whether a display is the anchor's monitor; options — the GPUI window options at a physical rectangle; built — keep a built window or go headless again; open_card / open_search — build each; close / close_if — destroy it; is_open / is_card — what is up; tests.
+//! Contents: phase — a timing line of a press; windowed / headless_when_empty / closed — attach GPUI to the display only while a window is up, and forget a window the system destroyed; Popup / Open — the open window, if any; px_of / placed — the placement of a card of a size on an anchor; window_rect — the window round a placed card; on_work — whether a display is the anchor's monitor; options — the GPUI window options at a physical rectangle; built — keep a built window or go headless again; open_card / open_search — build each; close / close_if — destroy it; is_open / is_card — what is up; tests.
 
 use std::time::Instant;
 
@@ -81,8 +81,13 @@ fn options(cx: &App, r: Rect, a: &Anchor, focus: bool) -> WindowOptions {
     }
 }
 
-/// Attaches GPUI to the display (DirectX devices and the vsync thread) before a window is built; it starts headless. Windows applies the switch at once. Input: the app. Return: whether GPUI is attached (a failure is logged).
-fn windowed(cx: &mut App) -> bool {
+/// Logs how long after the press a step of an open was reached (`gpui: <step> at N ms`), so each phase of a press can be timed from the log. Input: the step and the moment of the press.
+pub fn phase(step: &str, pressed: Instant) {
+    host::note(&format!("gpui: {step} at {} ms", pressed.elapsed().as_millis()));
+}
+
+/// Attaches GPUI to the display (DirectX devices and the vsync thread); it starts headless. Called at the press, so the attach runs while the selection is read, and again before a window is built (then a no-op). Windows applies the switch at once. Input: the app. Return: whether GPUI is attached (a failure is logged).
+pub fn windowed(cx: &mut App) -> bool {
     if cx.graphical_environment().is_none() {
         cx.request_windowing(WindowingRequest::Windowed(GraphicalEnvironment::detect())).detach();
     }
@@ -134,6 +139,7 @@ pub fn open_card(cx: &mut App, id: u64, entry: Entry, anchor: Anchor, (rtl, sour
     if !windowed(cx) {
         return;
     }
+    phase("display attached", pressed);
     let opts = options(cx, window_rect(&first, anchor.scale), &anchor, false);
     let result = gpui_kit::open_window(opts, cx, |window, cx| {
         crate::platform::borderless(window);
@@ -141,6 +147,7 @@ pub fn open_card(cx: &mut App, id: u64, entry: Entry, anchor: Anchor, (rtl, sour
         cx.new(|_| CardView::new(id, entry, anchor, (rtl, source), pressed))
     });
     if built(cx, result, id, true) {
+        phase("window built", pressed);
         set_card_up(true);
     }
 }
@@ -153,6 +160,7 @@ pub fn open_search(cx: &mut App, id: u64, anchor: Anchor, (recent, pack): (Vec<R
     if !windowed(cx) {
         return;
     }
+    phase("display attached", pressed);
     let opts = options(cx, window_rect(&at, anchor.scale), &anchor, true);
     let book = std::sync::Arc::new(host::dictionary::book());
     let result = gpui_kit::open_window(opts, cx, |window, cx| {
@@ -160,7 +168,9 @@ pub fn open_search(cx: &mut App, id: u64, anchor: Anchor, (recent, pack): (Vec<R
         crate::platform::raise(window);
         cx.new(|cx| SearchView::new(id, (recent, pack, book), pressed, window, cx))
     });
-    built(cx, result, id, false);
+    if built(cx, result, id, false) {
+        phase("window built", pressed);
+    }
 }
 
 /// Destroys the open window, ending a Card's watch. Input: the app.

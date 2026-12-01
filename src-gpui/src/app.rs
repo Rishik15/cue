@@ -46,10 +46,15 @@ pub fn launch(cx: &mut App) {
     }
 }
 
-/// Runs each queued event on the GPUI thread; the task sleeps until one arrives. Input: the queue and the async app.
+/// Runs each queued event on the GPUI thread; the task sleeps until one arrives. After each, with no window up and no open in flight, GPUI detaches from the display again (an open that showed nothing attached it at its press). Input: the queue and the async app.
 async fn run_events(mut queue: futures::channel::mpsc::UnboundedReceiver<Event>, cx: &mut gpui_kit::AsyncApp) {
     while let Some(event) = queue.next().await {
-        cx.update(|cx| handle(event, cx));
+        cx.update(|cx| {
+            handle(event, cx);
+            if !events::busy() {
+                popup::headless_when_empty(cx);
+            }
+        });
     }
 }
 
@@ -71,6 +76,7 @@ fn handle(event: Event, cx: &mut App) {
         Event::OpenSearch if !popup::is_open(cx) => {
             if let Some(id) = events::begin() {
                 lookup::open_search(id);
+                popup::windowed(cx);
             }
         }
         Event::OpenSearch => {}
@@ -78,8 +84,10 @@ fn handle(event: Event, cx: &mut App) {
     }
 }
 
-/// A Dictionary press: closes the window that is up, or drops the open in flight (pressed again, or the tray's), or starts a Lookup under a new generation. Input: what was taken at the press and the app.
+/// A Dictionary press: closes the window that is up, or drops the open in flight (pressed again, or the tray's), or starts a Lookup under a new generation and attaches GPUI to the display while its selection is read. Input: what was taken at the press and the app.
 fn on_press(asked: Asked, cx: &mut App) {
+    let asked_at = asked.press.at;
+    popup::phase("press reached the app", asked_at);
     if popup::is_open(cx) {
         return popup::close(cx);
     }
@@ -88,11 +96,14 @@ fn on_press(asked: Asked, cx: &mut App) {
     }
     if let Some(id) = events::begin() {
         lookup::start(asked, id);
+        popup::windowed(cx);
+        popup::phase("display attached early", asked_at);
     }
 }
 
 /// Shows what an open decided as window `id`, logging the decision as Cue does; a window is shown only while the window the shortcut was pressed in is still in front, checked here right before it is built. Input: the outcome, its generation, the moment of the press or click and the app.
 fn show(shown: Shown, id: u64, pressed: Instant, cx: &mut App) {
+    popup::phase("decision reached the app", pressed);
     let name = match &shown {
         Shown::Card { .. } => "card",
         Shown::Search { .. } => "search",

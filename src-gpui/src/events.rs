@@ -1,6 +1,6 @@
 //! File: events.rs
 //! Purpose: Everything that reaches the GPUI thread from elsewhere, as one queue: a Dictionary press, Escape and typed keys from cue_lib's keyboard hook, a finished Lookup, the Card's click-away watch and the tray menu. Senders run on other threads and never block; the GPUI thread drains the queue in one task, woken only when something arrives, so idle costs nothing.
-//! Contents: Event — what can arrive (a press with what was taken at it, Escape, a typed key, what an open decided, a window to close by number, the tray's items); QUEUE / install / send — the queue; CARD_UP / card_up / set_card_up — whether a Card is up, read on the hook thread; Owner / OWNER — the one open in flight, by generation; begin / dropped / finish / cancel — on the one owner; the input hooks (on_press, on_escape, on_typing, on_leave) and hooks — cue_lib's Hooks over them; tests.
+//! Contents: Event — what can arrive (a press with what was taken at it, Escape, a typed key, what an open decided, a window to close by number, the tray's items); QUEUE / install / send — the queue; CARD_UP / card_up / set_card_up — whether a Card is up, read on the hook thread; Owner / OWNER — the one open in flight, by generation; begin / dropped / busy / finish / cancel — on the one owner; the input hooks (on_press, on_escape, on_typing, on_leave) and hooks — cue_lib's Hooks over them; tests.
 
 use std::time::Instant;
 
@@ -79,6 +79,11 @@ impl Owner {
         self.wanted.compare_exchange(generation, 0, Ordering::AcqRel, Ordering::Acquire).is_ok()
     }
 
+    /// Whether an open is in flight. Return: the answer.
+    pub fn busy(&self) -> bool {
+        self.wanted.load(Ordering::Acquire) != 0
+    }
+
     /// Drops the open in flight. Return: whether one was in flight.
     pub fn cancel(&self) -> bool {
         self.wanted.swap(0, Ordering::AcqRel) != 0
@@ -93,6 +98,11 @@ pub fn begin() -> Option<u64> {
 /// Why open `generation` stopped, None while it is wanted. Input: the generation. Return: the reason.
 pub fn dropped(generation: u64) -> Option<Stop> {
     OWNER.dropped(generation)
+}
+
+/// Whether an open is in flight. Return: the answer.
+pub fn busy() -> bool {
+    OWNER.busy()
 }
 
 /// Ends open `generation`. Input: the generation. Return: whether it was still wanted.
@@ -146,7 +156,9 @@ mod tests {
         assert!(first.is_some());
         assert_eq!(owner.begin(), None);
         assert!(owner.dropped(first.unwrap_or(0)).is_none());
+        assert!(owner.busy());
         assert!(owner.finish(first.unwrap_or(0)));
+        assert!(!owner.busy());
         assert!(owner.begin().is_some());
     }
 
