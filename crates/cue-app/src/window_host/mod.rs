@@ -131,7 +131,7 @@ pub fn reveal(cx: &mut App, id: u64, window: &gpui_kit::Window) -> bool {
     true
 }
 
-/// Gives window `id` the keyboard with Tauri's `focus_window` (as `dictionary/window.rs` `show`), off the GPUI thread since it waits up to 1.5 s, then hands the slot's answer (`Slot::took`: stale ignored, a refusal closes, the first take asks for the watch) to `then` on the GPUI thread. Input: the app, the generation, its window and what acts on the answer. Return: false when the window has no handle.
+/// Gives window `id` the keyboard with Tauri's `focus_window` (as `dictionary/window.rs` `show`), off the GPUI thread since it waits up to 1.5 s, then hands the slot's answer (`Slot::took`: stale ignored, a refusal keeps the window, the first take asks for the watch) to `then` on the GPUI thread. Input: the app, the generation, its window and what acts on the answer. Return: false when the window has no handle.
 pub fn take_keyboard(cx: &mut App, id: u64, window: &gpui_kit::Window, then: impl FnOnce(Focus, &mut App) + 'static) -> bool {
     let Some(handle) = crate::platform::handle(window) else {
         return false;

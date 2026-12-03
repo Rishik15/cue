@@ -146,12 +146,12 @@ impl<W> Slot<W> {
         }
     }
 
-    /// Tauri's `focus_window` answered for window `id`: when it took the keyboard, as a take (`focus`: the first asks for the click-away watch and marks it held); when it did not, the window closes, as Tauri's search window that cannot take the keyboard. A stale generation is ignored. Input: the generation and whether the window took the keyboard. Return: what to do.
+    /// Tauri's `focus_window` answered for window `id`: when it took the keyboard, as a take (`focus`: the first asks for the click-away watch and marks it held); when it did not, the window stays, as Tauri's (`focus_window(h) || set_focus().is_ok()` never fails in practice) and its own activation event marks it held later. A stale generation is ignored. Input: the generation and whether the window took the keyboard. Return: what to do.
     pub fn took(&mut self, id: u64, took: bool) -> Focus {
         match (self.up.as_ref().is_some_and(|u| u.id == id), took) {
             (false, _) => Focus::Keep,
             (true, true) => self.focus(id, true, true),
-            (true, false) => Focus::Close,
+            (true, false) => Focus::Keep,
         }
     }
 
@@ -237,7 +237,7 @@ mod tests {
         let mut slot = search_up(8);
         assert_eq!(slot.took(7, false), Focus::Keep);
         assert_eq!(slot.took(7, true), Focus::Keep);
-        assert_eq!(slot.took(8, false), Focus::Close);
+        assert_eq!(slot.took(8, false), Focus::Keep);
         assert_eq!(slot.took(8, true), Focus::First);
         assert_eq!(slot.took(8, true), Focus::Keep);
         let mut seen = search_up(9);
