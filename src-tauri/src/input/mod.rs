@@ -47,23 +47,23 @@ pub use app::{refresh_enabled, start};
 pub use bare::start_bare;
 pub use bridge::{window_closed, Bridge};
 pub use catalog::CATALOG;
+pub use chord::{Chord, Part};
 pub use core::{Edge, Origin, Verdict};
 pub use driver::{ArmOutcome, Runtime};
 pub use effects::Sink;
 pub use headless::{start_headless, Hooks};
 pub use health::Health;
-pub use key::Mods;
+pub use key::{Key, Mods};
 pub use keymap::{is_phantom_ctrl, slot};
 pub use lift::{lift, KeyBatch, KeyStep, LiftGuard};
 pub use popup::{PopupKey, Rect};
 pub use press::{wake_waiters, Press, Stop};
+pub use save::admissible;
 pub use shared::{activity_mark, Mark};
 
 #[cfg(test)]
 pub use {
     catalog::{Catalog, Spec},
-    chord::Chord,
     error::InputError,
-    key::Key,
     view::{CatalogView, Event, Phase, Reason, RecorderView, Update},
 };

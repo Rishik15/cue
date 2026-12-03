@@ -11,11 +11,11 @@ use gpui_kit::{
 };
 
 use super::interact::{amount, focus_handle, focused, own_activation, pointer, track, Look, On};
-use super::style::{floating, ring, shadow, BODY, SMALL};
+use super::style::{edge, floating, ring, BODY, SMALL};
 use crate::glyphs::{icon, turned, Icon};
 use crate::motion::{animate, popup_spec, CHEVRON, HOVER, PRESS, SHADOW};
 use crate::state::{Key, Menu};
-use crate::tokens::{blend, fade, Tokens};
+use crate::tokens::{blend, Tokens};
 
 /// One option: its label, the small hint at its right, and whether it carries the microphone icon.
 #[derive(Clone)]
@@ -103,11 +103,7 @@ fn trigger(s: &Select, window: &mut Window, cx: &mut App) -> AnyElement {
         .border_1()
         .border_color(t.line)
         .bg(blend(t.control, t.control_hover, hover))
-        .shadow(vec![
-            shadow(fade(t.hi, 1.0 - lift), 1.0, 0.0, 0.0, true),
-            shadow(fade(t.drop, 1.0 - lift), 1.0, 0.0, 0.0, false),
-            shadow(fade(t.drop, lift), 1.0, 2.0, 0.0, true),
-        ])
+        .shadow(edge(&t, lift))
         .text_color(t.ink)
         .text_size(px(BODY))
         .line_height(px(18.0))

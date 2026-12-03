@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/app.rs
 //! Purpose: The resident host: it starts in the tray with no window, keeps GPUI alive with none (QuitMode::Explicit), loads Inter, starts cue_lib's keyboard input with the Dictionary shortcut, and runs every event on the GPUI thread in one task that sleeps until one arrives. A press runs Cue's own decision: a Card at the word, the Search window, or a Notice (logged).
-//! Contents: FONTS — the bundled Inter faces; launch — set everything up; run_events — the event task; handle — one event; on_press — a shortcut press; show — what a Lookup decided.
+//! Contents: FONTS — the bundled Inter faces; launch — set everything up; launch_kit — the dev Kit window alone; run_events — the event task; handle — one event; on_press — a shortcut press; show — what a Lookup decided.
 
 use std::borrow::Cow;
 
@@ -46,6 +46,16 @@ pub fn launch(cx: &mut App) {
             cx.quit();
         }
     }
+}
+
+/// Sets up the dev Kit window (`--kit`): the kit, the fonts and the window, which ends the process when closed. Input: the app.
+pub fn launch_kit(cx: &mut App) {
+    gpui_kit::base::init(cx);
+    if let Err(e) = cx.text_system().add_fonts(FONTS.iter().map(|f| Cow::Borrowed(*f)).collect()) {
+        host::note(&format!("gpui: Inter could not be loaded: {e}"));
+    }
+    cx.on_window_closed(|cx, _| cx.quit()).detach();
+    crate::kit::open(cx);
 }
 
 /// Runs each queued event on the GPUI thread; the task sleeps until one arrives. After each, with no window up and no open in flight, GPUI detaches from the display again (an open that showed nothing attached it at its press). Input: the queue and the async app.

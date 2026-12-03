@@ -1,10 +1,10 @@
 //! File: crates/cue-ui/src/kit/style.rs
 //! Purpose: The few measures and shapes every kit component shares: the type sizes of the design (body 13.33, row title 14, small 12), the soft layered shadows of a floating surface and of a raised control, and the keyboard focus ring.
-//! Contents: BODY / TITLE / SMALL / KEY / HINT_WIDTH — text sizes and the hint's width (dip); floating — a floating surface's shadow stack; ring — the focus ring; shadow — one box shadow.
+//! Contents: BODY / TITLE / SMALL / KEY / HINT_WIDTH / TEXT_COLUMN / LIST_INSET — text sizes, the hint's width and the text column (dip); floating — a floating surface's shadow stack; edge — a raised control's shadows; ring — the focus ring; shadow — one box shadow.
 
 use gpui_kit::{div, point, px, BoxShadow, Div, Hsla, Styled};
 
-use crate::tokens::Tokens;
+use crate::tokens::{fade, Tokens};
 
 /// Body text: 13.33 dip on an 18 dip line, as the Artifact's root.
 pub const BODY: f32 = 13.33;
@@ -14,6 +14,9 @@ pub const TITLE: f32 = 14.0;
 pub const SMALL: f32 = 12.0;
 /// 52 characters of a 12 dip hint: the checked-in Inter Regular's zero advances 1292/2048 em, 7.5703125 dip at 12 dip, so the CSS `max-width: 52ch` is 393.65625 dip.
 pub const HINT_WIDTH: f32 = 393.65625;
+/// The one text column of every surface (dip), and the inset of a list within its card (dip): a list's rows pad the difference.
+pub const TEXT_COLUMN: f32 = 16.0;
+pub const LIST_INSET: f32 = 4.0;
 /// A key cap's legend: 11 dip on a 14 dip line.
 pub const KEY: f32 = 11.0;
 
@@ -30,6 +33,15 @@ pub fn floating(t: &Tokens, drops: [f32; 3]) -> Vec<BoxShadow> {
         shadow(black(drops[0]), 2.0, 4.0, 0.0, false),
         shadow(black(drops[1]), 8.0, 16.0, 0.0, false),
         shadow(black(drops[2]), 24.0, 40.0, 0.0, false),
+    ]
+}
+
+/// A raised control's edge at a press: the lit top edge and the drop line fade out as an inner shadow fades in. Input: the tokens and the press (0 to 1). Return: the shadows.
+pub fn edge(t: &Tokens, press: f32) -> Vec<BoxShadow> {
+    vec![
+        shadow(fade(t.hi, 1.0 - press), 1.0, 0.0, 0.0, true),
+        shadow(fade(t.drop, 1.0 - press), 1.0, 0.0, 0.0, false),
+        shadow(fade(t.drop, press), 1.0, 2.0, 0.0, true),
     ]
 }
 

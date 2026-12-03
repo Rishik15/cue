@@ -1,6 +1,6 @@
 # File: deny.toml
 # Purpose: cargo-deny policy for the whole Cargo workspace (src-tauri plus the GPUI port's crates/*), run by scripts/cue.ps1 deps after the strict Tauri-only check with src-tauri/deny.toml. It is that policy plus the GPUI port's exceptions; keep the shared part identical to src-tauri/deny.toml.
-# Contents: the Windows-only graph, advisories with the ignored ones and why (GPUI ones last), bans with the known duplicates (Tauri's and sherpa-onnx's, then the GPUI port's exact versions), allowed sources.
+# Contents: the Windows-only graph with dev-dependencies (GPUI's test support is a dev-dependency of cue-ui and is checked like the rest), advisories with the ignored ones and why (GPUI ones last), bans with the known duplicates (Tauri's and sherpa-onnx's, then the GPUI port's exact versions), allowed sources.
 # Advisory ignores match by ID across the whole graph and cannot be scoped to a member; the Tauri-only run is what keeps them from hiding a Tauri-side advisory.
 # Licences are listed in THIRD_PARTY_NOTICES.md and reviewed by hand when a dependency is added.
 
@@ -68,6 +68,14 @@ skip = [
   { crate = "string_cache@0.8.9", reason = "Only the GPUI port's exact-pinned gpui-kit =0.12.0 / gpui-pre =0.3.15 tree uses this release. Drop when GPUI replaces Tauri or the pins move." },
   { crate = "string_cache_codegen@0.5.4", reason = "Only the GPUI port's exact-pinned gpui-kit =0.12.0 / gpui-pre =0.3.15 tree uses this release. Drop when GPUI replaces Tauri or the pins move." },
   { crate = "tendril@0.4.3", reason = "Only the GPUI port's exact-pinned gpui-kit =0.12.0 / gpui-pre =0.3.15 tree uses this release. Drop when GPUI replaces Tauri or the pins move." },
+  { crate = "bit-set@0.11.1", reason = "Only the GPUI port's exact-pinned gpui-pre =0.3.15 tree uses this release (proptest, in the test support of the cue-ui dev-dependency and in gpui-pre). Drop when GPUI replaces Tauri or the pin moves." },
+  { crate = "bit-vec@0.10.1", reason = "Only the GPUI port's exact-pinned gpui-pre =0.3.15 tree uses this release (proptest, in the test support of the cue-ui dev-dependency and in gpui-pre). Drop when GPUI replaces Tauri or the pin moves." },
+  { crate = "convert_case@0.11.0", reason = "Only the GPUI port's exact-pinned gpui-pre =0.3.15 tree uses this release (proptest-macro, in the test support of the cue-ui dev-dependency and in gpui-pre). Drop when GPUI replaces Tauri or the pin moves." },
+  { crate = "cpufeatures@0.3.1", reason = "Only the GPUI port's exact-pinned gpui-pre =0.3.15 tree uses this release (chacha20, via proptest, in the test support of the cue-ui dev-dependency and in gpui-pre). Drop when GPUI replaces Tauri or the pin moves." },
+  { crate = "quick-error@1.2.3", reason = "Only the GPUI port's exact-pinned gpui-pre =0.3.15 tree uses this release (rusty-fork, via proptest, in the test support of the cue-ui dev-dependency and in gpui-pre). Drop when GPUI replaces Tauri or the pin moves." },
+  { crate = "pollster@0.2.5", reason = "Only the GPUI port's exact-pinned gpui-pre =0.3.15 tree uses this release (postage, in the test support of the cue-ui dev-dependency and in gpui-pre). Drop when GPUI replaces Tauri or the pin moves." },
+  { crate = "thiserror@1.0.69", reason = "Only the GPUI port's exact-pinned gpui-pre =0.3.15 tree uses this release (postage, in the test support of the cue-ui dev-dependency and in gpui-pre). Drop when GPUI replaces Tauri or the pin moves." },
+  { crate = "thiserror-impl@1.0.69", reason = "Only the GPUI port's exact-pinned gpui-pre =0.3.15 tree uses this release (postage, in the test support of the cue-ui dev-dependency and in gpui-pre). Drop when GPUI replaces Tauri or the pin moves." },
 ]
 
 [sources]

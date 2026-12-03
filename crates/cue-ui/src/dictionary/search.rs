@@ -121,20 +121,23 @@ fn body(p: &Palette, page: Page, (scroll, list): (&ScrollHandle, &ScrollHandle),
         .flex_1()
         .min_h_0()
         .child(column)
-        .child(list_fade(p.card, list))
+        .child(list_fade(p.card, list, false))
         .child(wheel(list, RESULTS_NOTCH))
         .child(scrollbar(p, list))
         .into_any_element()
 }
 
-/// The 28 dip fade of the card colour over the bottom of the results while more rows are below (none when they fit or are scrolled to the end), across the whole width and under the scrollbar; square, since the footer is below it. Decided when painted, from this frame's layout. Input: the card colour and the results' scroll handle. Return: the overlay.
-fn list_fade(card: Hsla, list: &ScrollHandle) -> impl IntoElement {
+/// The 28 dip fades of the card colour over the results' edges with more rows beyond them (none when they fit; the top one only when `top`, and the bottom one is cut at the end), across the whole width and under the scrollbar; square, since the footer is below. Decided when painted, from this frame's layout. Input: the card colour, the results' scroll handle and whether the top edge fades too. Return: the overlay.
+pub(crate) fn list_fade(card: Hsla, list: &ScrollHandle, top: bool) -> impl IntoElement {
     let list = list.clone();
     canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {
-            if beyond(-f32::from(list.offset().y), f32::from(list.max_offset().y)).1 {
-                window.paint_quad(band(bounds, bounds.size.width, false, card, (0.0, 0.0)));
+            let (above, below) = beyond(-f32::from(list.offset().y), f32::from(list.max_offset().y));
+            for (at_top, shown) in [(true, top && above), (false, below)] {
+                if shown {
+                    window.paint_quad(band(bounds, bounds.size.width, at_top, card, (0.0, 0.0)));
+                }
             }
         },
     )

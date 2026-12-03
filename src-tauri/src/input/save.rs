@@ -1,6 +1,6 @@
 //! File: input/save.rs
 //! Purpose: Saving bindings in order. A candidate is validated against the pending-latest set (the stored bindings with every queued save applied), admitted to a bounded queue, written by one writer thread, and only a durable write activates it. A failed write rebases the set and re-checks what was queued behind it.
-//! Contents: Store — where bindings live; validate — whole-set rules; Job / Pending — the ordered queue; Writer — the lazy writer thread.
+//! Contents: Store — where bindings live; admissible — the rules for one combination; validate — whole-set rules; Job / Pending — the ordered queue; Writer — the lazy writer thread.
 
 use crate::lock::lock;
 use std::collections::VecDeque;
@@ -29,8 +29,8 @@ type Write = (u64, &'static str, Chord);
 /// Called on the writer thread with a ticket and the result of its write.
 pub type Done = Arc<dyn Fn(u64, Result<(), String>) + Send + Sync>;
 
-/// Whether `chord` may become shortcut `idx`'s binding given every other binding (None for a row that is inactive).
-pub fn validate(specs: &[Spec], others: &[Option<Chord>], idx: usize, chord: &Chord) -> Result<(), InputError> {
+/// Whether `chord` is a combination Cue accepts at all: not the reserved bare Escape, and usable (a modifier with a key, an F-key, or enough modifiers alone).
+pub fn admissible(chord: &Chord) -> Result<(), InputError> {
     if chord.reserved() {
         return Err(InputError::Reserved);
     }
@@ -39,6 +39,12 @@ pub fn validate(specs: &[Spec], others: &[Option<Chord>], idx: usize, chord: &Ch
             "Add a modifier key (Ctrl, Alt, Shift, Win) or use an F-key. A modifier alone needs two, or Alt or Win.".into(),
         ));
     }
+    Ok(())
+}
+
+/// Whether `chord` may become shortcut `idx`'s binding given every other binding (None for a row that is inactive).
+pub fn validate(specs: &[Spec], others: &[Option<Chord>], idx: usize, chord: &Chord) -> Result<(), InputError> {
+    admissible(chord)?;
     let others = others.iter().enumerate().filter(|(i, _)| *i != idx).filter_map(|(i, c)| c.map(|c| (i, c)));
     for (i, other) in others {
         if other.intersects(chord) {

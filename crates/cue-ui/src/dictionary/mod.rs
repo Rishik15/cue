@@ -8,6 +8,9 @@ mod search;
 mod surface;
 
 pub use card::card;
+#[cfg(test)]
+pub(crate) use entry::beyond;
 pub use entry::{scroll_by, Block, Entry, Sense, NOTCH};
+pub(crate) use search::list_fade;
 pub use search::{reveal, search, Intent, OnIntent, Page, Preview, Results, Row, Search};
 pub use surface::{fade_in, framed, Edge, CARD_MAX_H, CARD_W, MARGIN, SEARCH};

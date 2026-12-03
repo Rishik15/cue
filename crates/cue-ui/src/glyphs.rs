@@ -79,7 +79,7 @@ fn metrics(icon: Icon) -> (f32, f32, f32) {
         Icon::SearchBold => (14.0, 1.75, 14.0),
         Icon::Mic => (12.0, 1.25, 12.0),
         Icon::Warning => (16.0, 1.5, 16.0),
-        Icon::Enter => (12.0, 2.0 * 12.0 / 24.0, 24.0),
+        Icon::Enter => (12.0, 1.0, 24.0),
     }
 }
 

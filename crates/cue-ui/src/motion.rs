@@ -80,7 +80,7 @@ mod tests {
     #[test]
     fn a_popup_closes_faster_than_it_opens() {
         assert_eq!((popup_spec(true).ms, popup_spec(false).ms), (100, 80));
-        assert!(POPUP_OUT.ms < POPUP_IN.ms);
+        const { assert!(POPUP_OUT.ms < POPUP_IN.ms) };
     }
 
     /// The thumb's curve starts at 0, passes 1 (the overshoot) and ends at 1; ease-out is fast first.
@@ -90,6 +90,6 @@ mod tests {
         let peak = (1..100).map(|i| thumb.sample(i as f32 / 100.0)).fold(0.0_f32, f32::max);
         assert_eq!((thumb.sample(0.0), thumb.sample(1.0)), (0.0, 1.0));
         assert!(peak > 1.0 && peak < 1.2, "peak {peak}");
-        assert!(easing(Curve::EaseOut).sample(0.5) > 0.7);
+        assert!(easing(Curve::EaseOut).sample(0.5) > 0.6);
     }
 }

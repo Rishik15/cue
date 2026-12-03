@@ -1,15 +1,15 @@
 //! File: crates/cue-ui/src/kit/button.rs
 //! Purpose: The button (Artifact v19): primary (accent fill, 500 label), secondary (a raised control: lit top edge, 1 dip ring, drop line) and text (no fill, a quiet hover), 32 high with 16 dip padding and 8 dip corners; danger recolours the label. Hover brightens the fill over 120 ms (a primary button's brightness, label included, switches at once), a press sinks the button 1 dip over 90 ms and trades its edge light for an inner shadow; disabled is 45 percent and inert; the keyboard's focus shows a 2 dip ring.
-//! Contents: Kind — the three buttons; Button — the component and its builder; Button::render; fill — the fill at a hover amount; edge — the shadows of a raised button at a press.
+//! Contents: Kind — the three buttons; Button — the component and its builder; Button::render; fill — the fill at a hover amount.
 
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    div, px, App, BoxShadow, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role, SharedString,
+    div, px, App, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role, SharedString,
     StatefulInteractiveElement, Styled, Window,
 };
 
 use super::interact::{activate, amount, focus_handle, focused, pointer, track, Click, Look};
-use super::style::{ring, shadow, BODY};
+use super::style::{edge, ring, BODY};
 use crate::motion::{animate, HOVER, PRESS, SHADOW};
 use crate::tokens::{blend, brighten, fade, Tokens};
 
@@ -97,15 +97,6 @@ fn fill(t: &Tokens, kind: Kind, hover: f32) -> Hsla {
     }
 }
 
-/// A raised button's edge at a press: the lit top edge and the drop line fade out as an inner shadow fades in. Input: the tokens and the press (0 to 1). Return: the shadows.
-fn edge(t: &Tokens, press: f32) -> Vec<BoxShadow> {
-    vec![
-        shadow(fade(t.hi, 1.0 - press), 1.0, 0.0, 0.0, true),
-        shadow(fade(t.drop, 1.0 - press), 1.0, 0.0, 0.0, false),
-        shadow(fade(t.drop, press), 1.0, 2.0, 0.0, true),
-    ]
-}
-
 impl RenderOnce for Button {
     /// The button: 32 high, its fill and label for its kind, its edge and its place at the press, dimmed and inert when disabled, with its ring when the keyboard focused it.
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -126,7 +117,6 @@ impl RenderOnce for Button {
         } else {
             t.ink
         };
-        let raised = self.kind != Kind::Text && !self.disabled;
         let body = div()
             .id(id)
             .role(Role::Button)
@@ -143,7 +133,7 @@ impl RenderOnce for Button {
             .border_1()
             .border_color(if self.kind == Kind::Secondary { t.line } else { Hsla::transparent_black() })
             .bg(fill(&t, self.kind, if primary { lit } else { hover }))
-            .when_some(raised.then(|| edge(&t, lift)), |d, s| d.shadow(s))
+            .when(self.kind != Kind::Text && !self.disabled, |d| d.shadow(edge(&t, lift)))
             .text_color(label)
             .text_size(px(BODY))
             .line_height(px(18.0))
