@@ -4,9 +4,10 @@
 
 use std::time::Instant;
 
+use cue_data::dictionary::book::Entry;
+use cue_domain::placement::{Anchor, Kind, Side, ARROW_INSET};
 use cue_features::dictionary::{on_leave, send, Event};
-use cue_lib::host::dictionary::Entry;
-use cue_lib::host::{self, Anchor, Kind, Side, ARROW_INSET};
+use cue_lib::host;
 use cue_ui::dictionary::{card, fade_in, framed, Edge, CARD_MAX_H, CARD_W};
 use cue_ui::theme::{palette, Palette};
 use gpui_kit::base::motion;

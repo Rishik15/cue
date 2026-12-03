@@ -15,6 +15,9 @@ path = "src/main.rs"
 
 [dependencies]
 cue_lib = { package = "cue", path = "../../src-tauri" }
+cue-data = { path = "../cue-data" }
+cue-domain = { path = "../cue-domain" }
+cue-platform = { path = "../cue-platform" }
 cue-features = { path = "../cue-features" }
 cue-ui = { path = "../cue-ui" }
 gpui-kit = { workspace = true }

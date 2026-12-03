@@ -15,8 +15,8 @@ mod shot;
 use windows::Win32::Foundation::RECT;
 
 use super::palette::resolve;
-use super::theme::system_uses_dark_theme;
 use crate::platform::{Image, Theme};
+use cue_platform::system_uses_dark_theme;
 pub use select::close as close_selector;
 use select::pick;
 use shot::Shot;

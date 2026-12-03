@@ -4,7 +4,8 @@
 
 use std::time::Instant;
 
-use cue_lib::host::{self, dictionary};
+use cue_lib::host::dictionary;
+use cue_runtime::log;
 
 use super::events::{dropped, finish, send, Event};
 
@@ -30,6 +31,6 @@ pub fn open_search(id: u64) {
 fn spawn(id: u64, body: impl FnOnce() + Send + 'static) {
     if let Err(e) = std::thread::Builder::new().name("define".into()).stack_size(STACK).spawn(body) {
         finish(id);
-        host::note(&format!("dictionary: could not start the lookup: {e}"));
+        log::note(&format!("dictionary: could not start the lookup: {e}"));
     }
 }

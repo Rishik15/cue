@@ -2,7 +2,8 @@
 //! Purpose: The Search window's state without GPUI: the keyboard rules (`nav`), the recent words, whether a pack is installed and the last search answer, kept only for the query on screen; what the results stage lists follows from it (`listing`). The app owns the field, the scroll and the threads, and feeds this state what was typed and what came back.
 //! Contents: MAX_QUERY / clip — the query cut to its longest; Found / answer — a query's answer, kept only for the query on screen; Listing — what the results stage shows; SearchState — new, typed, searched, querying, matches, rows, words, no_match, listing, preview, item; tests.
 
-use cue_lib::host::dictionary::{fold_query, Hit, Recent};
+use cue_data::dictionary::book::{fold_query, Hit};
+use cue_lib::host::dictionary::Recent;
 
 use super::nav::Nav;
 

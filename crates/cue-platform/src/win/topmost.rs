@@ -7,7 +7,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowPos, HWND_TOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
 };
 
-use crate::platform::Rect;
+use cue_domain::geometry::Rect;
 
 /// Puts `window` at the top of the topmost band without moving, resizing or activating it. Input: a window handle. Safety: a stale handle only makes the call fail. Safety: A plain call on a window handle; a window that is gone just makes it fail.
 pub fn float_window(window: isize) {

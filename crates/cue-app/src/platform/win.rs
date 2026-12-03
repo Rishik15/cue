@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicIsize, Ordering};
 
-use cue_lib::host::Rect;
+use cue_domain::geometry::Rect;
 use gpui_kit::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{GetLastError, SetLastError, HWND, LPARAM, LRESULT, NO_ERROR, WPARAM};

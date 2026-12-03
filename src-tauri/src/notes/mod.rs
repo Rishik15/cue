@@ -9,12 +9,13 @@ mod image;
 mod link;
 mod math;
 pub(crate) mod start;
-mod store;
 mod timer;
 mod welcome;
 mod window;
 
 pub use window::handle as window_handle;
+
+use cue_data::notes::store;
 
 use crate::lock::lock;
 use std::path::PathBuf;

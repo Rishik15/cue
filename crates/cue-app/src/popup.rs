@@ -4,8 +4,12 @@
 
 use std::time::Instant;
 
-use cue_lib::host::dictionary::{Entry, Recent};
-use cue_lib::host::{self, Anchor, FrontWatch, Kind, Placed, Rect, Request};
+use cue_data::dictionary::book::Entry;
+use cue_domain::geometry::Rect;
+use cue_domain::placement::{Anchor, Kind, Placed, Request};
+use cue_lib::host;
+use cue_lib::host::dictionary::Recent;
+use cue_platform::FrontWatch;
 use gpui_kit::{
     px, size, AnyWindowHandle, App, AppContext, Bounds, Global, GraphicalEnvironment, Pixels, TitlebarOptions, WindowBackgroundAppearance,
     WindowBounds, WindowId, WindowKind, WindowOptions, WindowingRequest,
@@ -205,7 +209,7 @@ pub fn is_card(cx: &mut App) -> bool {
 #[cfg(test)]
 mod tests {
     use super::on_work;
-    use cue_lib::host::Rect;
+    use cue_domain::geometry::Rect;
     use gpui_kit::{point, px, size, Bounds};
 
     /// A display's work area in its own logical pixels: the physical one divided by its scale, as GPUI's Windows display does.

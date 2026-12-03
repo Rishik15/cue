@@ -7,14 +7,14 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::super::fonts::Private;
-use super::super::monitor::at_point;
 use super::super::palette::resolve;
-use super::super::theme::system_uses_dark_theme;
 use super::draw::{self, Palette, Surface};
 use super::lease;
 use super::{create_window, place, present, repaint, shadow, State, CHOICE, STATE};
 use crate::input::PopupLease;
 use crate::platform::{MenuEntry, Point, Theme};
+use cue_platform::monitor::at_point;
+use cue_platform::system_uses_dark_theme;
 
 /// An open menu. Fields are filled as steps succeed; `Drop` releases what is there.
 pub struct Session {

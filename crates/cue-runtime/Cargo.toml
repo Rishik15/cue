@@ -1,0 +1,13 @@
+# File: crates/cue-runtime/Cargo.toml
+# Purpose: Cue's thread and logging primitives shared by the Tauri app (`cue_lib`) and the GPUI port: the lock policy, the activity log and the panic guard. No Tauri, GPUI or OS-specific dependency.
+# Contents: [package], [lints].
+
+[package]
+name = "cue-runtime"
+version = "0.0.0"
+publish = false
+license = "MIT"
+edition = "2021"
+
+[lints]
+workspace = true

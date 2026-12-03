@@ -128,7 +128,7 @@ proptest! {
 /// The fold agrees with the page's (`fold` in `src/lookup/nav.ts`) on every case of the fixture both read: U+FEFF stays, U+0085 is white space, runs collapse, curly apostrophes and case fold.
 #[test]
 fn the_fold_agrees_with_the_pages_on_the_shared_cases() {
-    let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../src/lookup/fold-cases.json")).expect("fixture");
+    let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../../src/lookup/fold-cases.json")).expect("fixture");
     assert!(cases.len() > 10);
     for case in cases {
         let (input, folded) = (case["input"].as_str().expect("input"), case["folded"].as_str().expect("folded"));

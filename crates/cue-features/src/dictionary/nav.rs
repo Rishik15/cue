@@ -2,7 +2,7 @@
 //! Purpose: The Search window's keyboard and stage rules as pure functions, ported from `src/lookup/nav.ts` so both windows behave alike: which row is highlighted, when Enter opens an entry, what Escape does at each stage, and how many letters of a word the query matched (for the bold letters).
 //! Contents: Key — the keys the rules see; Stage; Nav — the state; Effect; Nav::typed — the query changed; Nav::pick — a row chosen by the pointer; Nav::press — a key at a stage; Nav::answers — whether an entry's reply is for the page open; matched — the letters a query covers; tests.
 
-use cue_lib::host::dictionary::fold_query;
+use cue_data::dictionary::book::fold_query;
 
 /// The keys the rules handle; every other key is the field's or the entry's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

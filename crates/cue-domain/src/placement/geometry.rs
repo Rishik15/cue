@@ -4,7 +4,7 @@
 
 use super::rect::{fitted, height, inner, narrow, sane, shared, solid, width};
 use super::{Kind, Placed, Request, Side, ARROW_OFFSET};
-use crate::platform::Rect;
+use crate::geometry::Rect;
 
 /// The gap between the anchor and a Card in dip, with the arrow in it: the native card's 8 dip arrow and the 3 dip left between its tip and the line.
 const GAP_CARD: f64 = 11.0;

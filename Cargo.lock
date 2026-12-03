@@ -1767,6 +1767,10 @@ version = "0.3.6"
 dependencies = [
  "base64 0.22.1",
  "cpal",
+ "cue-data",
+ "cue-domain",
+ "cue-platform",
+ "cue-runtime",
  "getrandom 0.3.4",
  "minisign-verify",
  "proptest",
@@ -1794,7 +1798,10 @@ name = "cue-app"
 version = "0.0.0"
 dependencies = [
  "cue",
+ "cue-data",
+ "cue-domain",
  "cue-features",
+ "cue-platform",
  "cue-ui",
  "futures",
  "gpui-kit",
@@ -1805,12 +1812,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "cue-data"
+version = "0.0.0"
+dependencies = [
+ "cue-runtime",
+ "proptest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "cue-domain"
+version = "0.0.0"
+dependencies = [
+ "proptest",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cue-features"
 version = "0.0.0"
 dependencies = [
  "cue",
+ "cue-data",
+ "cue-runtime",
  "futures",
 ]
+
+[[package]]
+name = "cue-platform"
+version = "0.0.0"
+dependencies = [
+ "cue-domain",
+ "cue-runtime",
+ "windows 0.61.3",
+]
+
+[[package]]
+name = "cue-runtime"
+version = "0.0.0"
 
 [[package]]
 name = "cue-ui"

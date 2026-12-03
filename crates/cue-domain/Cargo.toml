@@ -1,0 +1,22 @@
+# File: crates/cue-domain/Cargo.toml
+# Purpose: Cue's pure rules shared by the Tauri app (`cue_lib`) and the GPUI port: the text actions, the rules' shape and evaluation, screen geometry values, window placement and text sanitising. No Tauri, GPUI, OS or file dependency.
+# Contents: [package], [dependencies], [lints], [dev-dependencies].
+
+[package]
+name = "cue-domain"
+version = "0.0.0"
+publish = false
+license = "MIT"
+edition = "2021"
+
+[dependencies]
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+# The JSON actions keep the keys in their order and numbers exactly as written, as in cue_lib.
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+proptest = "1"

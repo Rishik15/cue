@@ -3,7 +3,7 @@
 //! Contents: line — the line; edges — a rectangle as text.
 
 use super::{Anchor, Placed};
-use crate::platform::Rect;
+use crate::geometry::Rect;
 
 /// The log line of one placement: the window, whether it is the first placement or a re-placement, the anchor's source, line count and bounding rectangle, the monitor's work area and scale, the size asked for, the window's rectangle and side, and how long the anchor took from the press. Input: the window's name, whether it is the first, the anchor, the size in px and the result. Return: the line.
 pub fn line(window: &str, first: bool, anchor: &Anchor, size: (i32, i32), placed: &Placed) -> String {

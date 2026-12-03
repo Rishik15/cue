@@ -1,14 +1,14 @@
 //! File: rules/mod.rs
 //! Purpose: Rules that route text events through exact actions: hold the saved rules and run the matching ones for an event. Costs nothing until a rule exists: the file is read once at start and an empty list is skipped.
 //! Contents: init — load the saved rules; publish — make a compiled list the current one; run — apply the rules for a trigger to a text and note which matched; Chosen — one saved action offered, fixed at the offer (run, record, output); matching — the choices a selection press offers; choose — a row id back to its choice while it is still current; model_task_for — the first text-model task a trigger would run.
-//! `model` is the rule shape, `storage` the rules.json file, `commands` what the Rules page calls, `condition` the match tests, `engine` the pure evaluation, `log` the run history.
+//! `model` is the rule shape, `condition` the match tests and `engine` the pure evaluation (all three `cue_domain`'s), `storage` the rules.json file, `commands` what the Rules page calls, `log` the run history.
 
 pub mod commands;
-mod condition;
-mod engine;
 mod log;
-pub mod model;
 mod storage;
+
+use cue_domain::rules::engine;
+pub use cue_domain::rules::model;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock, RwLock};

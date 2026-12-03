@@ -1,11 +1,18 @@
 //! File: geometry.rs
 //! Purpose: Where the selection is on the screen, as the platform answers it (`selection_geometry`): the source that answered and one rectangle per visual line of the selection (or the caret, or a box round the pointer at the press), in physical pixels, with the work area and scale of its monitor. The rules here are pure, so they are tested without the OS.
-//! Contents: Source — which source answered (with `name` for the log); Geometry — the answer; usable — the check every rectangle passes (solid, 4 to 200 dip high, inside the target's window); caret_line — a caret as a one-line rectangle; around — the pointer's box; on_line / union — whether a character is on a visual line, and two rectangles joined; Ends / boundary_lines / edge_line — a long selection's complete first and last lines, measured from its ends; bridged — those lines with a window-wide block over the unmeasured lines between them.
+//! Contents: Rect — a rectangle on the screen in physical pixels; Source — which source answered (with `name` for the log); Geometry — the answer; usable — the check every rectangle passes (solid, 4 to 200 dip high, inside the target's window); caret_line — a caret as a one-line rectangle; around — the pointer's box; on_line / union — whether a character is on a visual line, and two rectangles joined; Ends / boundary_lines / edge_line — a long selection's complete first and last lines, measured from its ends; bridged — those lines with a window-wide block over the unmeasured lines between them.
 //! All edge arithmetic is widened to i64 and saturated back, so hostile coordinates cannot overflow.
 
 use std::ops::ControlFlow;
 
-use super::Rect;
+/// A rectangle on the screen in physical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
 
 /// Which source gave the selection's place, best first: UI Automation's selected range, IAccessible2's selected characters (Gecko), the caret of the target's GUI thread, the MSAA caret object, the pointer at the press; `PointerBusy` is the pointer used without asking the app because an earlier question was still in flight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
