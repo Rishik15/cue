@@ -1,6 +1,6 @@
 # File: scripts/verify/dictionary-check.ps1
 # Purpose: measure and prove the dictionary window end to end on Windows with the release build: a known word is put in a text box of a small helper window (a plain Windows text box, so the selection reads like any app's) and selected, the dictionary shortcut (Left Ctrl + Left Alt + D) is pressed and the Card must appear; then the same with nothing selected, which must open the Search window. For each it reports the time from the key press to the window being shown, the private MB of Cue and its web view processes while the window is open, and the private MB after it closed, and, which is checked, back at the idle figure Cue had before the window opened; it saves a screenshot of each in light and dark theme. Skips with a message when no dictionary Pack is installed. Your settings, notes and looked-up words are set aside and restored; the clipboard's text is put back, and a clipboard holding more than plain text is refused before anything changes.
-# Contents: Close-Window, Shot, Measure-Case, Start-Host and the cases.
+# Contents: Close-Window, Shot, Measure-Case and the cases (the helper window is lib/dictionary-host.ps1).
 # Needs a release build first (scripts/cue.ps1 release). Usage: pwsh scripts/verify/dictionary-check.ps1 [-Exe path] [-Shots folder] [-SlackMB 4]
 param(
   [string]$Exe = (Join-Path $PSScriptRoot "..\..\target\release\cue.exe"),
@@ -17,9 +17,10 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "..\lib\check.ps1")
 . (Join-Path $PSScriptRoot "..\lib\userdata.ps1")
 . (Join-Path $PSScriptRoot "..\lib\clipformats.ps1")
+. (Join-Path $PSScriptRoot "..\lib\dictionary-host.ps1")
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $null = [Win32]::SetProcessDPIAware()
-$word = "water"; $title = "Cue Dictionary"
+$title = "Cue Dictionary"
 $pack = Join-Path $env:LOCALAPPDATA "dev.cue.app\models\dictionary\dictionary-en\dictionary.db"
 if (-not (Test-Path $pack)) { "SKIPPED: no dictionary Pack is installed ($pack not found); install the English Pack in Cue's settings and run this again."; exit 0 }
 if (-not (Test-Path $Exe)) { throw "Build the release exe first (scripts\cue.ps1 release). Not found: $Exe" }
@@ -56,23 +57,6 @@ function Measure-Case($label, $shot, $want) {
   "{0}: press to shown {1} ms; private MB idle {2} -> open {3} -> closed {4}; processes {5} -> {6}" -f $label, $ms, $cold.PrivateMB, $open, $after, $cold.Procs, $procs
   Check "$label : back to idle (+$SlackMB MB, same processes)" ($after -le $cold.PrivateMB + $SlackMB -and $procs -le $cold.Procs)
 }
-# The helper window's code: a form with one text box that holds the word, selected and focused. Its title says its state: "Starting" until the word is selected and focused, then the plain title, and "Caret" once a key leaves no selection.
-$hostCode = @"
-Add-Type -AssemblyName System.Windows.Forms
-`$f = New-Object Windows.Forms.Form; `$f.Text = 'Cue Dictionary Check Host Starting'; `$f.TopMost = `$true; `$f.StartPosition = 'CenterScreen'; `$f.Width = 400; `$f.Height = 120
-`$t = New-Object Windows.Forms.TextBox; `$t.Font = New-Object Drawing.Font('Segoe UI', 20); `$t.Text = '$word'; `$t.Dock = 'Top'; `$f.Controls.Add(`$t)
-`$f.Add_Shown({ `$f.Activate(); `$t.Focus(); `$t.SelectAll(); `$f.Text = 'Cue Dictionary Check Host' })
-`$t.Add_KeyUp({ if (`$t.SelectionLength -eq 0) { `$f.Text = 'Cue Dictionary Check Host Caret' } })
-[Windows.Forms.Application]::Run(`$f)
-"@
-# Starts the helper window and waits until it holds the keyboard with its word selected. Returns its process.
-function Start-Host {
-  $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($hostCode))
-  $p = Start-Process powershell -ArgumentList "-NoProfile", "-STA", "-EncodedCommand", $encoded -PassThru
-  $null = Await "the helper window to take the keyboard with its word selected" { $h = Win $p.Id $null "Cue Dictionary Check Host"; $h -ne [IntPtr]::Zero -and [Win32]::GetForegroundWindow() -eq $h } 20000
-  $p
-}
-
 Assert-TextClipboard
 $clipboard = [System.Windows.Forms.Clipboard]::GetText()
 Enter-UserData

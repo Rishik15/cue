@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/platform/win.rs
-//! Purpose: The Win32 side of the dictionary windows: no frame drawn by the desktop (GPUI's PopUp is created as an overlapped window, so Windows gives it a caption, whose edge shows as a thin line above the transparent margin, and Windows 11's compositor draws its 1 px border and rounds its corners, upstream zed #61508), a Card that a click never activates (`WS_EX_NOACTIVATE`, which GPUI's PopUp kind does not set, and a window procedure answering `WM_MOUSEACTIVATE` with `MA_NOACTIVATE`, since GPUI's answers `MA_ACTIVATE`, which overrides the style; the keyboard stays in the user's app, as Cue's tray menu `popup/mod.rs`), and moving a window to a placement in physical pixels without activating it.
-//! Contents: hwnd — a GPUI window's handle; set_style — set a window word, logging a warning when Windows refuses; raise — take the foreground; in_front — whether it is the window in front; borderless — popup style, no desktop border, square corners; GPUI_PROC / card_proc — GPUI's window procedure and the Card's in front of it; no_activate — add `WS_EX_NOACTIVATE` and `card_proc`; set_bounds — move and size in physical pixels.
+//! Purpose: The Win32 side of the dictionary windows: no frame drawn by the desktop (GPUI's PopUp is created as an overlapped window, so Windows gives it a caption, whose edge shows as a thin line above the transparent margin, and Windows 11's compositor draws its 1 px border and rounds its corners, upstream zed #61508), a Card that a click never activates (`WS_EX_NOACTIVATE`, which GPUI's PopUp kind does not set, and a window procedure answering `WM_MOUSEACTIVATE` with `MA_NOACTIVATE`, since GPUI's answers `MA_ACTIVATE`, which overrides the style; the keyboard stays in the user's app, as Cue's tray menu `popup/mod.rs`), moving a window to a placement in physical pixels without activating it, and showing a window built hidden, topmost and without activating it (as Tauri's `show` with `topmost.rs` `float_window`).
+//! Contents: hwnd — a GPUI window's handle; set_style — set a window word, logging a warning when Windows refuses; raise — take the foreground; in_front — whether it is the window in front; borderless — popup style, no desktop border, square corners; GPUI_PROC / card_proc — GPUI's window procedure and the Card's in front of it; no_activate — add `WS_EX_NOACTIVATE` and `card_proc`; set_bounds — move and size in physical pixels; show — show it topmost without activating.
 
 use std::sync::atomic::{AtomicIsize, Ordering};
 
@@ -12,9 +12,9 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, MA_NOACTIVATE,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WINDOW_LONG_PTR_INDEX, WM_MOUSEACTIVATE, WNDPROC, WS_CAPTION,
-    WS_EX_NOACTIVATE, WS_POPUP,
+    CallWindowProcW, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, MA_NOACTIVATE,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WINDOW_LONG_PTR_INDEX, WM_MOUSEACTIVATE,
+    WNDPROC, WS_CAPTION, WS_EX_NOACTIVATE, WS_POPUP,
 };
 
 /// The Win32 handle of a GPUI window. Input: the window. Return: the handle, None when GPUI gives none.
@@ -104,4 +104,13 @@ pub fn set_bounds(window: &Window, rect: Rect) -> bool {
     };
     let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
     unsafe { SetWindowPos(hwnd, None, rect.left, rect.top, w, h, SWP_NOACTIVATE | SWP_NOZORDER).is_ok() }
+}
+
+/// Shows a window built hidden at the top of the topmost band, without moving, resizing or activating it: the keyboard stays where it is (a window that takes it is raised after, `raise`). Input: the window. Return: whether Windows showed it. Safety: as `no_activate`.
+pub fn show(window: &Window) -> bool {
+    let Some(hwnd) = hwnd(window) else {
+        return false;
+    };
+    let flags = SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+    unsafe { SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags).is_ok() }
 }

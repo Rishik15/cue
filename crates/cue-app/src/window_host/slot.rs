@@ -1,0 +1,252 @@
+//! File: crates/cue-app/src/window_host/slot.rs
+//! Purpose: The WindowHost's decisions, free of GPUI and Win32 so they are tested on their own: what a window is (`WindowSpec`: its role, physical bounds from cue_lib's placement, its monitor, the window that must stay in front, how it activates and what closes it), the one window up under its generation (`Slot`), which callbacks may act on it (a stale generation never touches a replacement), whether it may be revealed, what a keyboard change does under its close policy, and which display is the anchor's physical monitor.
+//! Contents: Role, Activation, ClosePolicy, WindowSpec (card / search); Up — the window up; Focus — what a keyboard change asks; Slot — put / take / take_if / take_where / keep_watch / revealable / focus / role; on_monitor; tests.
+
+use cue_lib::host::{FrontWatch, Rect};
+use gpui_kit::{Bounds, Pixels};
+
+/// Which window a spec builds: a dictionary Card at a word, or the Search window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Card,
+    Search,
+}
+
+/// How a window is brought up: never activated, even by a click (`WS_EX_NOACTIVATE` and `MA_NOACTIVATE`), or raised to take the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activation {
+    NoActivate,
+    Foreground,
+}
+
+/// What closes a window besides an explicit close: cue_lib's click-away watch, which must be running before it is revealed, or losing the keyboard once it held it (ADR 0023; its click-away watch starts once it has the keyboard).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClosePolicy {
+    ClickAway,
+    FocusLeaves,
+}
+
+/// A window to build: its role, its bounds in physical pixels (already resolved by cue_lib's placement), the work area and scale of the anchor's monitor, the window that must still be in front when it is revealed (0: not judged), its activation and its close policy.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowSpec {
+    pub role: Role,
+    pub bounds: Rect,
+    pub work: Rect,
+    pub scale: f32,
+    pub source: isize,
+    pub activation: Activation,
+    pub close: ClosePolicy,
+}
+
+impl WindowSpec {
+    /// A Card: never activated, closed by the click-away watch. Input: the bounds, the monitor's work area and scale, and the word's window. Return: the spec.
+    pub fn card(bounds: Rect, (work, scale): (Rect, f32), source: isize) -> Self {
+        WindowSpec { role: Role::Card, bounds, work, scale, source, activation: Activation::NoActivate, close: ClosePolicy::ClickAway }
+    }
+
+    /// The Search window: raised to take the keyboard, closed when it loses it. Input: as `card`. Return: the spec.
+    pub fn search(bounds: Rect, (work, scale): (Rect, f32), source: isize) -> Self {
+        WindowSpec { role: Role::Search, bounds, work, scale, source, activation: Activation::Foreground, close: ClosePolicy::FocusLeaves }
+    }
+}
+
+/// The window up: its handle, its generation (the number of the open that built it), its spec, its click-away watch (dropping it removes the hooks) and whether it has held the keyboard.
+pub struct Up<W> {
+    pub window: W,
+    pub id: u64,
+    pub spec: WindowSpec,
+    pub watch: Option<FrontWatch>,
+    held: bool,
+}
+
+impl<W> Up<W> {
+    /// A window just built: no watch, never held the keyboard. Input: its handle, generation and spec. Return: the entry.
+    pub fn new(window: W, id: u64, spec: WindowSpec) -> Self {
+        Up { window, id, spec, watch: None, held: false }
+    }
+}
+
+/// What a keyboard change of a window asks of its owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Focus {
+    Keep,
+    First,
+    Close,
+}
+
+/// The one window up, if any. Every callback names a generation, and only the window of that generation answers it.
+pub struct Slot<W> {
+    up: Option<Up<W>>,
+}
+
+impl<W> Default for Slot<W> {
+    /// No window up.
+    fn default() -> Self {
+        Slot { up: None }
+    }
+}
+
+impl<W> Slot<W> {
+    /// Makes `up` the window up. Input: the entry. Return: the window it replaced, for the caller to destroy.
+    pub fn put(&mut self, up: Up<W>) -> Option<Up<W>> {
+        self.up.replace(up)
+    }
+
+    /// Takes the window up. Return: it, None when none is.
+    pub fn take(&mut self) -> Option<Up<W>> {
+        self.up.take()
+    }
+
+    /// Takes the window up only when it is generation `id`: a late close of an older window does nothing. Input: the generation. Return: the window taken.
+    pub fn take_if(&mut self, id: u64) -> Option<Up<W>> {
+        self.up.take_if(|u| u.id == id)
+    }
+
+    /// Takes the window up when its handle matches (the system destroyed it). Input: the match. Return: the window taken.
+    pub fn take_where(&mut self, is: impl Fn(&W) -> bool) -> Option<Up<W>> {
+        self.up.take_if(|u| is(&u.window))
+    }
+
+    /// Keeps a click-away watch for window `id`; a watch for a window no longer up is dropped at once, ending its hooks. Input: the generation and the watch. Return: whether it was kept.
+    pub fn keep_watch(&mut self, id: u64, watch: FrontWatch) -> bool {
+        match self.up.as_mut().filter(|u| u.id == id) {
+            Some(up) => up.watch.replace(watch).is_none(),
+            None => false,
+        }
+    }
+
+    /// What revealing window `id` needs: its activation and the window that must still be in front. None for a stale generation, or for a click-away window without its watch (it would stay up through clicks elsewhere). Input: the generation. Return: the two.
+    pub fn revealable(&self, id: u64) -> Option<(Activation, isize)> {
+        let up = self.up.as_ref().filter(|u| u.id == id)?;
+        let watched = up.spec.close != ClosePolicy::ClickAway || up.watch.is_some();
+        watched.then_some((up.spec.activation, up.spec.source))
+    }
+
+    /// Window `id` took or lost the keyboard: the first take asks for its click-away watch; a loss after it held the keyboard closes a focus-leaves window, unless it is still in front (a passing loss while Windows settles the raise). A stale generation is ignored. Input: the generation, whether it is active now and whether it is in front. Return: what to do.
+    pub fn focus(&mut self, id: u64, active: bool, in_front: bool) -> Focus {
+        let Some(up) = self.up.as_mut().filter(|u| u.id == id) else {
+            return Focus::Keep;
+        };
+        if active {
+            return if std::mem::replace(&mut up.held, true) { Focus::Keep } else { Focus::First };
+        }
+        if up.held && !in_front && up.spec.close == ClosePolicy::FocusLeaves {
+            Focus::Close
+        } else {
+            Focus::Keep
+        }
+    }
+
+    /// The role of the window up. Return: it, None when none is.
+    pub fn role(&self) -> Option<Role> {
+        self.up.as_ref().map(|u| u.spec.role)
+    }
+}
+
+/// Whether a display is the anchor's physical monitor: its work area, in its own logical pixels, is the anchor's physical work area at the anchor's scale. Logical rectangles of displays at different scales can overlap, so a point is never compared across them. Input: the display's work area, the anchor's work area and scale. Return: the answer.
+pub fn on_monitor(visible: Bounds<Pixels>, work: Rect, scale: f32) -> bool {
+    let near = |logical: Pixels, physical: i32| (f32::from(logical) * scale - physical as f32).abs() < 1.0;
+    let (o, s) = (visible.origin, visible.size);
+    near(o.x, work.left) && near(o.y, work.top) && near(o.x + s.width, work.right) && near(o.y + s.height, work.bottom)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{on_monitor, Activation, Focus, Slot, Up, WindowSpec};
+    use cue_lib::host::Rect;
+    use gpui_kit::{point, px, size, Bounds, Pixels};
+
+    const R: Rect = Rect { left: 0, top: 0, right: 10, bottom: 10 };
+
+    /// A slot with Search window `id` up (handle `id` too).
+    fn search_up(id: u64) -> Slot<u64> {
+        let mut slot = Slot::default();
+        slot.put(Up::new(id, id, WindowSpec::search(R, (R, 1.0), 7)));
+        slot
+    }
+
+    /// A display's work area in its own logical pixels: the physical one divided by its scale, as GPUI's Windows display does.
+    fn logical(r: Rect, scale: f32) -> Bounds<Pixels> {
+        let at = |v: i32| px(v as f32 / scale);
+        Bounds::new(point(at(r.left), at(r.top)), size(at(r.right - r.left), at(r.bottom - r.top)))
+    }
+
+    /// A late close of an older window never takes the replacement; its own generation does.
+    #[test]
+    fn a_stale_close_never_closes_the_replacement() {
+        let mut slot = search_up(2);
+        assert!(slot.take_if(1).is_none());
+        assert!(slot.role().is_some());
+        assert_eq!(slot.take_if(2).map(|u| u.id), Some(2));
+        assert!(slot.take_if(2).is_none());
+    }
+
+    /// A focus change of an older window does nothing; the open one's first take asks for its watch once.
+    #[test]
+    fn a_stale_focus_is_ignored() {
+        let mut slot = search_up(2);
+        assert_eq!(slot.focus(1, false, false), Focus::Keep);
+        assert_eq!(slot.focus(2, true, true), Focus::First);
+        assert_eq!(slot.focus(2, true, true), Focus::Keep);
+        assert_eq!(slot.focus(1, false, false), Focus::Keep);
+    }
+
+    /// Losing the keyboard closes the Search window only after it held it and once it is no longer in front.
+    #[test]
+    fn focus_leaves_closes_only_after_held_and_out_of_front() {
+        let mut slot = search_up(3);
+        assert_eq!(slot.focus(3, false, false), Focus::Keep);
+        slot.focus(3, true, true);
+        assert_eq!(slot.focus(3, false, true), Focus::Keep);
+        assert_eq!(slot.focus(3, false, false), Focus::Close);
+    }
+
+    /// A Card is never closed by focus (it never holds the keyboard; its watch closes it) and is not revealed before its watch runs.
+    #[test]
+    fn a_card_needs_its_watch_and_ignores_focus() {
+        let mut slot = Slot::default();
+        slot.put(Up::new(0_u64, 4, WindowSpec::card(R, (R, 1.0), 9)));
+        assert_eq!(slot.revealable(4), None);
+        slot.focus(4, true, true);
+        assert_eq!(slot.focus(4, false, false), Focus::Keep);
+        assert_eq!(search_up(5).revealable(5), Some((Activation::Foreground, 7)));
+        assert_eq!(search_up(5).revealable(4), None);
+    }
+
+    /// The system destroying the window takes it by handle; another handle leaves it.
+    #[test]
+    fn the_system_close_matches_by_handle() {
+        let mut slot = search_up(6);
+        assert!(slot.take_where(|w| *w == 5).is_none());
+        assert!(slot.take_where(|w| *w == 6).is_some());
+        assert!(slot.role().is_none());
+    }
+
+    /// Mixed DPI: a 100% primary (0..1920) and a 200% secondary to its right (1920..4480), whose logical rectangle (960..2240) overlaps the primary's. An anchor on the secondary picks the secondary only.
+    #[test]
+    fn overlapping_logical_rects_pick_the_physical_monitor() {
+        let primary = Rect { left: 0, top: 0, right: 1920, bottom: 1040 };
+        let secondary = Rect { left: 1920, top: 0, right: 4480, bottom: 1400 };
+        assert!(logical(primary, 1.0).contains(&point(px(1300.0), px(300.0))));
+        assert!(logical(secondary, 2.0).contains(&point(px(1300.0), px(300.0))));
+        assert!(on_monitor(logical(secondary, 2.0), secondary, 2.0));
+        assert!(!on_monitor(logical(primary, 1.0), secondary, 2.0));
+        assert!(on_monitor(logical(primary, 1.0), primary, 1.0));
+        assert!(!on_monitor(logical(secondary, 2.0), primary, 1.0));
+    }
+
+    /// Monitors left of and above the primary (negative coordinates) at 100%, 150% and 200% each match only themselves, despite fractional rounding.
+    #[test]
+    fn negative_coordinates_at_each_scale() {
+        let monitors = [
+            (Rect { left: -1920, top: 0, right: 0, bottom: 1040 }, 1.0),
+            (Rect { left: -2561, top: -1440, right: -1, bottom: -47 }, 1.5),
+            (Rect { left: -3840, top: 1080, right: -1, bottom: 3200 }, 2.0),
+        ];
+        for (i, (work, scale)) in monitors.iter().enumerate() {
+            for (j, (other, other_scale)) in monitors.iter().enumerate() {
+                assert_eq!(on_monitor(logical(*other, *other_scale), *work, *scale), i == j, "monitor {i} against {j}");
+            }
+        }
+    }
+}

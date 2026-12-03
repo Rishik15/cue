@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/card.rs
-//! Purpose: The Card of a selected word: its lifecycle around `cue_ui`'s Card content (the entry with its notch at the word, 300 dip wide and as tall as its content up to 320). The window is built at the tallest card; the first layout measures the content, the Card is placed again at its own height and its window moved there, its click-away watch starts on those bounds, and only then does it fade and rise in (110 ms, `.float-card`). It never takes the keyboard: Escape, typing, a click away and the shortcut close it (`app`).
-//! Contents: edge_of — which card edge carries the notch; CardView — the view; CardView::new; settle — place at the measured height, move the window, start the watch, show (or close a Card that could not be placed, moved or watched, or whose app left the front); Render — the framed Card; tests.
+//! Purpose: The Card of a selected word: its lifecycle around `cue_ui`'s Card content (the entry with its notch at the word, 300 dip wide and as tall as its content up to 320). The window is built hidden at the tallest card (`WindowHost`); the first layout measures the content, the Card is placed again at its own height and its window moved there, its click-away watch starts on those bounds, the host reveals it once the word's window is still in front, and only then does it fade and rise in (110 ms, `.float-card`). It never takes the keyboard: Escape, typing, a click away and the shortcut close it (`app`).
+//! Contents: edge_of — which card edge carries the notch; CardView — the view; CardView::new; settle — place at the measured height, move the window, start the watch, reveal it (or close a Card that could not be placed, moved, watched or revealed); Render — the framed Card; tests.
 
 use std::time::Instant;
 
@@ -12,7 +12,8 @@ use cue_ui::theme::{palette, Palette};
 use gpui_kit::base::motion;
 use gpui_kit::{AppContext, Context, IntoElement, Pixels, Render, ScrollHandle, Window};
 
-use crate::popup::{placed, px_of, window_rect, Popup};
+use crate::popup::{placed, px_of, window_rect};
+use crate::window_host;
 
 /// The edge the notch is on for the side of the text the card sits on (a card below the text points up from its top edge). Input: the side. Return: the edge, None for a centred card.
 fn edge_of(side: Side) -> Option<Edge> {
@@ -63,7 +64,7 @@ impl CardView {
         }
     }
 
-    /// The content measured `height` dip: the Card is placed at that height (at most 320), its window moved there, its notch put at the word and its click-away watch started on the card's own bounds (a click on the transparent margin round it is outside); then, if the word's window is still in front, it is shown and goes to Looked Up (written off this thread). A Card that cannot be placed, moved or watched (it would stay up through clicks elsewhere), or whose app left the front, is closed unseen. Runs once. Input: the height, the window and the context.
+    /// The content measured `height` dip: the Card is placed at that height (at most 320), its window moved there, its notch put at the word and its click-away watch started on the card's own bounds (a click on the transparent margin round it is outside); then the host reveals it (only while the word's window is still in front) and it goes to Looked Up (written off this thread). A Card that cannot be placed, moved, watched (it would stay up through clicks elsewhere) or revealed is closed unseen. Runs once. Input: the height, the window and the context.
     fn settle(&mut self, height: Pixels, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.settled, true) {
             return;
@@ -72,16 +73,15 @@ impl CardView {
         let at = placed(&self.anchor, Kind::Card, (CARD_W, h), self.rtl);
         let rect = at.as_ref().map(|at| window_rect(at, self.anchor.scale));
         let moved = rect.is_some_and(|r| crate::platform::set_bounds(window, r));
+        window.bounds_changed(cx);
         let watch = at.as_ref().filter(|_| moved).and_then(|at| host::watch_front(self.id, at.rect, self.source, on_leave));
-        let (Some(at), Some(watch)) = (at.filter(|_| host::in_front(self.source)), watch) else {
-            host::note("dictionary: card closed unseen: no room, not moved, not watched or the app left the front");
+        let kept = watch.is_some_and(|w| window_host::keep_watch(cx, self.id, w));
+        let Some(at) = at.filter(|_| kept && window_host::reveal(cx, self.id, window)) else {
+            host::note("dictionary: card closed unseen: no room, not moved, not watched or not revealed");
             return send(Event::Close(self.id));
         };
         let scale = self.anchor.scale;
         self.notch = edge_of(at.side).zip(at.arrow(px_of(ARROW_INSET as f32, scale)).map(|a| a as f32 / scale));
-        if let Some(open) = cx.default_global::<Popup>().open.as_mut().filter(|o| o.id == self.id) {
-            open.watch = Some(watch);
-        }
         self.shown = true;
         host::note(&format!("dictionary: card shown at {} ms", self.pressed.elapsed().as_millis()));
         let entry = self.entry.clone();

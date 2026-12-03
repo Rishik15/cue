@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/search.rs
-//! Purpose: The Search window's GPUI view, after `src/lookup/LookupApp.tsx`: it holds the field (the kit's Input), the scrolls and the window's kept Book (dropped with the window) around the feature's Search state (`SearchState`), and draws with `cue_ui::dictionary::search`. The keys are the state's rules, bound like Zed's picker above the field's own bindings; Escape steps back from an entry, then closes; a click on the margin or anywhere outside the card (cue_lib's click-away watch, started once it has the keyboard), or the window losing the keyboard once it held it (ADR 0023), closes it. Searches and entries are read off the GPUI thread on the Book.
-//! Contents: actions Up / Down / Confirm / Back and bind — its keys; SearchView — the view; new; follow — the click-away watch; activation — the watch once it has the keyboard, the close on a lost keyboard; typed / searched / key / reveal / intent / apply / define / opened — the handlers; page — what the view draws under the field; Render.
+//! Purpose: The Search window's GPUI view, after `src/lookup/LookupApp.tsx`: it holds the field (the kit's Input), the scrolls and the window's kept Book (dropped with the window) around the feature's Search state (`SearchState`), and draws with `cue_ui::dictionary::search`. The keys are the state's rules, bound like Zed's picker above the field's own bindings; Escape steps back from an entry, then closes; a click on the margin or anywhere outside the card (cue_lib's click-away watch, started once it has the keyboard), or the window losing the keyboard once it held it (ADR 0023, decided by the WindowHost), closes it. Searches and entries are read off the GPUI thread on the Book.
+//! Contents: actions Up / Down / Confirm / Back and bind — its keys; SearchView — the view; new; follow — the click-away watch; activation — the host's answer to a keyboard change (the watch, or a close); typed / searched / key / reveal / intent / apply / define / opened — the handlers; page — what the view draws under the field; Render.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -16,6 +16,8 @@ use gpui_kit::{
     App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, KeyBinding, MouseButton, Render, ScrollHandle,
     Subscription, Window,
 };
+
+use crate::window_host::{self, Focus};
 
 gpui_kit::actions!(lookup, [Up, Down, Confirm, Back]);
 
@@ -36,7 +38,7 @@ pub fn bind(cx: &mut App) {
     ]);
 }
 
-/// The Search window: its number, palette and Book, the feature's state, the field, the open entry (as drawn) or why it failed, the entry page's scroll (`scroll`) and the results' (`list`), the entry page's focus, whether it is shown and has held the keyboard, and the card's bounds with the window the shortcut was pressed in, for its click-away watch (`follow`).
+/// The Search window: its number, palette and Book, the feature's state, the field, the open entry (as drawn) or why it failed, the entry page's scroll (`scroll`) and the results' (`list`), the entry page's focus, whether it is shown, and the card's bounds with the window the shortcut was pressed in, for its click-away watch (`follow`).
 pub struct SearchView {
     id: u64,
     p: Palette,
@@ -49,7 +51,6 @@ pub struct SearchView {
     list: ScrollHandle,
     page: FocusHandle,
     shown: bool,
-    held: bool,
     watched: (Rect, isize),
     pressed: Instant,
     _subs: Vec<Subscription>,
@@ -103,35 +104,30 @@ impl SearchView {
             list: ScrollHandle::new(),
             page: cx.focus_handle(),
             shown: false,
-            held: false,
             watched,
             pressed,
             _subs: subs,
         }
     }
 
-    /// Starts cue_lib's click-away watch on the card's bounds, as a Card's: a click anywhere else (the desktop, the taskbar, another window, Cue's own included) or another program coming to the front closes the window. Started once it has the keyboard, so the window in front is its own and not taken for the user leaving (opened from the tray, the taskbar is in front until then); without it the window still closes when it loses the keyboard. Input: the context.
+    /// Starts cue_lib's click-away watch on the card's bounds, as a Card's, kept by the WindowHost: a click anywhere else (the desktop, the taskbar, another window, Cue's own included) or another program coming to the front closes the window. Started once it has the keyboard, so the window in front is its own and not taken for the user leaving (opened from the tray, the taskbar is in front until then); without it the window still closes when it loses the keyboard. Input: the context.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let (bounds, source) = self.watched;
-        let watch = host::watch_front(self.id, bounds, source, on_leave);
-        if watch.is_none() {
+        let kept = host::watch_front(self.id, bounds, source, on_leave).is_some_and(|w| window_host::keep_watch(cx, self.id, w));
+        if !kept {
             host::note("dictionary: search window not watched for clicks away");
-        }
-        if let Some(open) = cx.default_global::<crate::popup::Popup>().open.as_mut().filter(|o| o.id == self.id) {
-            open.watch = watch;
         }
     }
 
-    /// The window took or lost the keyboard: a loss after it held it closes it (ADR 0023), unless the window is still in front (a passing loss while Windows settles the raise, which Cue's webview window also sees and ignores). Input: the window and the context.
+    /// The window took or lost the keyboard; the WindowHost decides under its close policy: the first take starts the click-away watch, a loss after it held it closes it unless the window is still in front (ADR 0023; a passing loss while Windows settles the raise, which Cue's webview window also sees and ignores). Input: the window and the context.
     fn activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if window.is_window_active() {
-            if !self.held {
+        match window_host::focus(cx, self.id, window.is_window_active(), crate::platform::in_front(window)) {
+            Focus::First => {
                 host::note(&format!("dictionary: search window has the keyboard at {} ms", self.pressed.elapsed().as_millis()));
                 self.follow(cx);
             }
-            self.held = true;
-        } else if self.held && !crate::platform::in_front(window) {
-            send(Event::Close(self.id));
+            Focus::Close => send(Event::Close(self.id)),
+            Focus::Keep => {}
         }
     }
 

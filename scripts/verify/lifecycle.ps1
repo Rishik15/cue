@@ -1,6 +1,6 @@
 # File: scripts/verify/lifecycle.ps1
-# Purpose: the hard check that stays on every pull request: the release app starts, shows its tray, opens and closes settings repeatedly, ends with only its own process, and leaves no orphan process when it is ended while settings is open. It asserts states and process counts, never memory or CPU numbers (those are tracked by bench). With -Gpui it checks cue-gpui, which has no settings window yet: it starts, shows its tray, is one process at idle and leaves no orphan when ended.
-# Contents: Test-Settings (repeated open and close, close and reopen at once), user data set aside (Enter-UserData), start, Test-Settings unless -Gpui, end, orphan check, verdict.
+# Purpose: the hard check that stays on every pull request: the release app starts, shows its tray, opens and closes settings repeatedly, ends with only its own process, and leaves no orphan process when it is ended while settings is open. It asserts states and process counts, never memory or CPU numbers (those are tracked by bench). With -Gpui it checks cue-gpui, which has no settings window yet: it starts, shows its tray and is one process at idle; a second launch exits and opens the Search window in the first, closing that last window leaves the process resident, and it reopens, $Cycles times; `--quit` ends it with no process left.
+# Contents: Test-Settings (repeated open and close, close and reopen at once), Test-Resident (-Gpui: second launch, close the last window, reopen), Stop-Gpui (-Gpui: the explicit quit), user data set aside (Enter-UserData), start, Test-Settings or Test-Resident, end, orphan check, verdict.
 # Usage: pwsh scripts/verify/lifecycle.ps1 [-Exe path] [-Cycles 3] [-Gpui]   (build first: cue.ps1 release, or scripts/gpui.ps1 for -Gpui with -Exe target\release\cue-gpui.exe)
 param(
   [string]$Exe = (Join-Path $PSScriptRoot "..\..\target\release\cue.exe"),
@@ -38,6 +38,30 @@ function Test-Settings {
   }
 }
 
+# Launches cue-gpui again $Cycles times while it runs: each second launch must exit and have the first open its Search window; closing that window (WM_CLOSE, as the system closes it) must leave the first resident with no window, ready to open again.
+function Test-Resident {
+  $title = "Cue Dictionary"
+  for ($i = 1; $i -le $Cycles; $i++) {
+    $second = Start-Process $Exe -PassThru
+    $null = Await "the second launch $i to exit" { $second.HasExited } 15000
+    $null = Await "the first to open its window after launch $i" { Visible $p.Id $null $title } 15000
+    Check "second launch ${i}: exits, the first opens its window, one process" ((-not $p.HasExited) -and @(Get-Process cue-gpui -ErrorAction SilentlyContinue).Count -eq 1)
+    $null = [Win32]::PostMessage((Win $p.Id $null $title), 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
+    $null = Await "the window to close in round $i" { (Win $p.Id $null $title) -eq [IntPtr]::Zero } 15000
+    $null = Wait-Stable "the thread count to settle after close $i" { (Snapshot $p.Id $true).Threads } 0 30000
+    Check "closing the last window ${i}: still running, one process, no window" ((-not $p.HasExited) -and (Snapshot $p.Id $true).Procs -eq 1 -and (Win $p.Id $null $title) -eq [IntPtr]::Zero)
+  }
+}
+
+# Quits cue-gpui the explicit way, as the tray's Quit does: `--quit` asks the running one through its single-instance event. Checks that it exits by itself and that no cue-gpui process is left.
+function Stop-Gpui {
+  $asker = Start-Process $Exe -ArgumentList "--quit" -PassThru
+  $null = Await "the --quit launch to exit" { $asker.HasExited } 15000
+  $quit = $null -ne (WaitUntil { $p.HasExited } 15000)
+  Check "--quit ends the running app by itself" $quit
+  Check "no cue-gpui process is left" ($quit -and -not (Get-Process cue-gpui -ErrorAction SilentlyContinue))
+}
+
 $p = $null
 $target = if ($Gpui) { "cue-gpui", $null } else { "cue", "Cue" }
 if ($Gpui) { Stop-Cue }
@@ -50,10 +74,10 @@ try {
   Check "tray window appears" $true
   $null = Wait-Stable "the thread count to stop changing after start" { (Snapshot $p.Id $true).Threads } 0 30000
   Check "idle app is one process" ((Snapshot $p.Id $true).Procs -eq 1)
-  if (-not $Gpui) { Test-Settings }
+  if ($Gpui) { Test-Resident } else { Test-Settings }
   $kids = @(Tree $p.Id $true | Where-Object { $_.Id -ne $p.Id } | ForEach-Object Id)
   if (-not $Gpui) { Check "settings open has web view child processes" ($kids.Count -gt 0) }
-  Stop-Process -Id $p.Id -Force
+  if ($Gpui) { Stop-Gpui } else { Stop-Process -Id $p.Id -Force }
   $gone = (-not $kids) -or $null -ne (WaitUntil { -not (Get-Process -Id $kids -ErrorAction SilentlyContinue) } 15000)
   Check "no child process outlives the app" $gone
   if ($kids) { Get-Process -Id $kids -ErrorAction SilentlyContinue | Stop-Process -Force }
