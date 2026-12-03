@@ -10,7 +10,7 @@ mod rect;
 #[cfg(test)]
 mod tests;
 
-use crate::platform::Rect;
+use crate::geometry::Rect;
 
 pub use display::anchor;
 pub use geometry::{centred, place, regrow, resize};

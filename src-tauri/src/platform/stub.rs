@@ -24,11 +24,6 @@ pub fn replace_rich(_erase: usize, _text: &str, _html: &str, _back: usize, _opti
     Err(unavailable())
 }
 
-/// Twin of the Windows `work_area_of`: no monitor is known here.
-pub fn work_area_of(_handle: isize) -> Option<(super::Rect, f32)> {
-    None
-}
-
 /// Twin of the Windows `run_installer`: always fails, nothing is started.
 pub fn run_installer(_path: &std::path::Path, _args: &str) -> Result<bool, String> {
     Err("Starting the installer is not available on this platform yet.".into())
@@ -313,29 +308,6 @@ pub fn selection_geometry(_target: &super::Target, _deadline: std::time::Instant
     None
 }
 
-/// Twin of the Windows `FrontWatch`: holds nothing.
-pub struct FrontWatch;
-
-/// Twin of the Windows `in_front`: there is no foreground to lose, so the word's window always counts as in front.
-pub fn in_front(_window: isize) -> bool {
-    true
-}
-
-/// Twin of the Windows `roots`: no window has a root, so both are 0.
-pub fn roots(_window: isize) -> (isize, isize) {
-    (0, 0)
-}
-
-/// Twin of the Windows `class_and_owner`: no window has a class or an owner.
-pub fn class_and_owner(_window: isize) -> (String, bool) {
-    (String::new(), false)
-}
-
-/// Twin of the Windows `watch_front`: nothing is watched, so no window may be shown.
-pub fn watch_front(_id: u64, _bounds: super::Rect, _source: isize, _on_leave: fn(u64)) -> Option<FrontWatch> {
-    None
-}
-
 /// Twin of the Windows `focused_is_password`: false.
 pub fn focused_is_password() -> bool {
     false
@@ -348,20 +320,6 @@ pub fn clipboard_text() -> Option<String> {
 
 /// Twin of the Windows `play_wav`: silent.
 pub fn play_wav(_wav: Vec<u8>) {}
-
-/// Twin of the Windows `system_uses_dark_theme`: false.
-pub fn system_uses_dark_theme() -> bool {
-    false
-}
-
-/// Twin of the Windows `float_window`: the window is left alone.
-pub fn float_window(_window: isize) {}
-
-/// Twin of the Windows `place_window`: the window is left alone.
-pub fn place_window(_window: isize, _bounds: super::Rect) {}
-
-/// Twin of the Windows `hide_window`: the window is left alone.
-pub fn hide_window(_window: isize) {}
 
 /// Twin of the Windows `local_time`: 1970-01-01 until this platform has a clock, so placeholders still work, with that date.
 pub fn local_time() -> super::LocalTime {

@@ -3,7 +3,7 @@
 //! Contents: Store — the file path, the current snapshot and the writer lock; open — read the file; snapshot / refusal / is_newer — reads; update — change keys, save atomically, then publish.
 //! A change is applied to a copy, saved, and only then swapped in, so a failed save needs no rollback and a refused or failed change is never visible to readers or to the next save.
 
-use crate::lock::{lock, read_lock, write_lock};
+use cue_runtime::lock::{lock, read_lock, write_lock};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 

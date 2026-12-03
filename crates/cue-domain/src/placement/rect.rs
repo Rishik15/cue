@@ -2,7 +2,7 @@
 //! Purpose: Rectangle arithmetic for placement that cannot overflow: sizes and overlaps in 64 bits, saturating narrowing, the usable area inside a work area's edge margin.
 //! Contents: grown — a rectangle with a border added; sane / narrow — a safe scale and a saturating i32; width / height / solid / intersect / shared — measures of rectangles; inner — the work area less its margin; fitted — a size cut to an area.
 
-use crate::platform::Rect;
+use crate::geometry::Rect;
 
 /// The margin kept from the work area's edge, in dip.
 const EDGE: f64 = 8.0;

@@ -12,7 +12,7 @@ use windows::Win32::Foundation::{COLORREF, HWND, POINT, SIZE};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::super::monitor::{at_point, under_cursor, Display};
+use cue_platform::monitor::{at_point, under_cursor, Display};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::canvas::Canvas;

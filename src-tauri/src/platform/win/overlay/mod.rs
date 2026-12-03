@@ -24,9 +24,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use super::fonts::Private;
 use super::host::register_class;
 use super::palette::{resolve, Palette};
-use super::theme::system_uses_dark_theme;
 use canvas::{Canvas, Frame, BASE_WIDTH, HEIGHT};
 use caption::Caption;
+use cue_platform::system_uses_dark_theme;
 use mailbox::{notice_text, owner, take_captions, theme, CAPTION, DISMISS, HIDE, HOST, NOTICE, SHOW};
 use place::{anchor, animations_on, blit, drew, scale_here};
 

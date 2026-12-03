@@ -6,9 +6,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
+use cue_data::dictionary::book::{Book, Entry};
+use cue_domain::geometry::Rect;
 use cue_features::dictionary::{clip, on_leave, send, Effect, Event, Key, SearchState, Stage};
-use cue_lib::host::dictionary::{self as dict, Book, Entry, Recent};
-use cue_lib::host::{self, Rect};
+use cue_lib::host;
+use cue_lib::host::dictionary::{self as dict, Recent};
 use cue_ui::dictionary::{fade_in, framed, reveal, scroll_by, search, Intent, Page, Search, NOTCH};
 use cue_ui::theme::{palette, Palette};
 use gpui_kit::base::input::{InputEditorStyle, InputEvent, InputState};

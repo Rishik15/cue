@@ -1,15 +1,15 @@
 //! File: crates/cue-app/src/views.rs
-//! Purpose: The adapter between the dictionary's data and its views: cue_lib's entry and the Search state's listing become the view data `cue_ui` draws (cue_ui never sees cue_lib).
+//! Purpose: The adapter between the dictionary's data and its views: cue_data's entry and the Search state's listing become the view data `cue_ui` draws (cue_ui never sees cue_lib or cue_data).
 //! Contents: entry — an entry as the views take it; results — what the Search state lists, as the results stage draws it; tests.
 
+use cue_data::dictionary::{book, pack};
 use cue_features::dictionary::{matched, Listing, SearchState};
-use cue_lib::host::dictionary as dict;
 use cue_ui::dictionary::{Block, Entry, Preview, Results, Row, Sense};
 
 /// A word's entry as the views draw it: its language and blocks with their meanings (key, pack and synonyms are not drawn). Input: the entry. Return: the view data.
-pub fn entry(e: &dict::Entry) -> Entry {
-    let sense = |s: &dict::Sense| Sense { gloss: s.gloss.clone(), example: s.example.clone() };
-    let block = |b: &dict::Block| Block { word: b.word.clone(), pos: b.pos.clone(), senses: b.senses.iter().map(sense).collect() };
+pub fn entry(e: &book::Entry) -> Entry {
+    let sense = |s: &pack::Sense| Sense { gloss: s.gloss.clone(), example: s.example.clone() };
+    let block = |b: &pack::Block| Block { word: b.word.clone(), pos: b.pos.clone(), senses: b.senses.iter().map(sense).collect() };
     Entry { language: e.language.clone(), blocks: e.blocks.iter().map(block).collect() }
 }
 
@@ -33,8 +33,9 @@ pub fn results(s: &SearchState) -> Results<'_> {
 #[cfg(test)]
 mod tests {
     use super::results;
+    use cue_data::dictionary::book::Hit;
     use cue_features::dictionary::SearchState;
-    use cue_lib::host::dictionary::{Hit, Recent};
+    use cue_lib::host::dictionary::Recent;
     use cue_ui::dictionary::{Results, Row};
 
     /// Recent words list under the label with nothing bold; typed matches show their matched letters bold and the highlighted match's preview.

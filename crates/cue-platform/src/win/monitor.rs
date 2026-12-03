@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
-use crate::platform::Rect;
+use cue_domain::geometry::Rect;
 
 /// A monitor as a window needs it: where it may draw and how big a dip is there.
 #[derive(Clone, Copy)]

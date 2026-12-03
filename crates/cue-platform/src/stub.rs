@@ -1,0 +1,47 @@
+//! File: stub.rs
+//! Purpose: Placeholder backend for non-Windows targets (macOS comes later); every call is a harmless no-op.
+//! Contents: the same surface as `win`: work_area_of, FrontWatch / in_front / roots / class_and_owner / watch_front, system_uses_dark_theme, float_window / place_window / hide_window.
+
+use cue_domain::geometry::Rect;
+
+/// Twin of the Windows `work_area_of`: no monitor is known here.
+pub fn work_area_of(_handle: isize) -> Option<(Rect, f32)> {
+    None
+}
+
+/// Twin of the Windows `FrontWatch`: holds nothing.
+pub struct FrontWatch;
+
+/// Twin of the Windows `in_front`: there is no foreground to lose, so the word's window always counts as in front.
+pub fn in_front(_window: isize) -> bool {
+    true
+}
+
+/// Twin of the Windows `roots`: no window has a root, so both are 0.
+pub fn roots(_window: isize) -> (isize, isize) {
+    (0, 0)
+}
+
+/// Twin of the Windows `class_and_owner`: no window has a class or an owner.
+pub fn class_and_owner(_window: isize) -> (String, bool) {
+    (String::new(), false)
+}
+
+/// Twin of the Windows `watch_front`: nothing is watched, so no window may be shown.
+pub fn watch_front(_id: u64, _bounds: Rect, _source: isize, _on_leave: fn(u64)) -> Option<FrontWatch> {
+    None
+}
+
+/// Twin of the Windows `system_uses_dark_theme`: false.
+pub fn system_uses_dark_theme() -> bool {
+    false
+}
+
+/// Twin of the Windows `float_window`: the window is left alone.
+pub fn float_window(_window: isize) {}
+
+/// Twin of the Windows `place_window`: the window is left alone.
+pub fn place_window(_window: isize, _bounds: Rect) {}
+
+/// Twin of the Windows `hide_window`: the window is left alone.
+pub fn hide_window(_window: isize) {}

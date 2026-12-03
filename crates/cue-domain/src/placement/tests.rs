@@ -6,8 +6,8 @@ use proptest::prelude::*;
 
 use super::display::clip_lines;
 use super::{anchor, centred, is_rtl, line, place, regrow, resize, to_px, Anchor, Kind, Placed, Request, Side, ARROW_INSET, ARROW_OFFSET};
-use crate::platform::geometry::{boundary_lines, bridged, Ends};
-use crate::platform::{Geometry, Rect, Source};
+use crate::geometry::{boundary_lines, bridged, Ends};
+use crate::geometry::{Geometry, Rect, Source};
 use std::ops::ControlFlow;
 
 /// A rectangle from its four sides.

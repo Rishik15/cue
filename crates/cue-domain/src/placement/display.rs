@@ -4,7 +4,7 @@
 
 use super::rect::{height, intersect, narrow, solid, width};
 use super::Anchor;
-use crate::platform::{Geometry, Rect};
+use crate::geometry::{Geometry, Rect};
 
 /// The anchor of one open (the Card, the Search window and the Transform Text strip alike): the selection's lines (`platform::selection_geometry`: the selected lines, a caret or the pointer's box at the press) cut to the work area of their monitor; when the platform found nothing, or nothing of it is on that work area, no lines (the window is centred) on `fallback`, the monitor of the shortcut's window. Input: what the platform found, how long it took from the press in ms, and the fallback monitor. Return: the anchor; None when no monitor is known.
 pub fn anchor(found: Option<Geometry>, ms: u128, fallback: Option<(Rect, f32)>) -> Option<Anchor> {

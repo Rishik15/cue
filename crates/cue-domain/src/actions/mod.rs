@@ -2,7 +2,7 @@
 //! Purpose: The registry of exact text actions: ordinary code that turns text into text, no model involved. Rules and the palettes run actions by name; the model actions (Correct, the rewrites, Explain, Reply,
 //! Translate) use the text model, their tasks live in `model` and `model_extra`.
 //! Contents: guard! / GUARD — the sentence every editing task ends with; Action (declared in `catalog` with its label, hint, scope and section) — id / label / hint / section, `for_dictation` (offered after dictation), `offered_in` (offered for selected or screen text),
-//! diffs (whether a result is shown as a word diff), needs_model, apply; chain_diffs — the same for a saved action's steps — run one through its table row; all — every action in menu order; list_actions — the catalogue the action editors read.
+//! diffs (whether a result is shown as a word diff), needs_model, apply; chain_diffs — the same for a saved action's steps — run one through its table row; all — every action in menu order. The catalogue command the action editors call (`list_actions`) is `cue_lib`'s.
 //! Transforms live in `format`, `convert`, `speech`, `extract` and `links`; `markdown` turns clipboard HTML into Markdown for the palette.
 
 /// Said in every model task that edits text: the text is material to edit, so words in it that look like orders must not be followed.
@@ -13,7 +13,7 @@ macro_rules! guard {
 }
 
 /// The guard sentence as a constant, for `cue --lab dump-tasks`; the macro stays because `concat!` in the task statics needs a literal.
-pub(crate) const GUARD: &str = guard!();
+pub const GUARD: &str = guard!();
 
 mod catalog;
 mod convert;
@@ -27,8 +27,6 @@ mod model_extra;
 mod speech;
 #[cfg(test)]
 mod tests;
-
-use serde::Serialize;
 
 pub use catalog::{Action, Section, Source};
 use catalog::{Kind, Meta, META};
@@ -122,21 +120,3 @@ pub enum Step {
 
 pub use markdown::to_markdown;
 pub use model::{set_runner, task, Check, Keep, Scope, Task, Unit};
-
-/// One action as the pages list it: its id, label, hint, and whether it needs the model or runs on dictation.
-#[derive(Serialize)]
-pub struct ActionInfo {
-    id: &'static str,
-    label: &'static str,
-    hint: &'static str,
-    model: bool,
-    dictation: bool,
-}
-
-#[tauri::command]
-/// Every action for the Rules page. Return: id, label, hint and flags of each.
-pub fn list_actions() -> Vec<ActionInfo> {
-    Action::all()
-        .map(|a| ActionInfo { id: a.id(), label: a.label(), hint: a.hint(), model: a.needs_model(), dictation: a.for_dictation() })
-        .collect()
-}

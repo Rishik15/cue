@@ -1,6 +1,6 @@
 //! File: dictionary/headless.rs
 //! Purpose: The dictionary for an executable with no Tauri app (the GPUI experiment `cue-gpui`): one Lookup from a press to what it shows, through the same selection read, decision (`decide`) and anchor (`anchor`, `placement`) as `flow`, and the Search window's questions, over the data folders given at start. It opens no window and shows no pill: the caller draws what it is handed and logs a Notice.
-//! Contents: the re-exports (Book, Entry, Hit, fold_query, Block, Sense, Recent); Dirs / DIRS / set_dirs — the data folders; Shown — what a Lookup shows; Asked / capture — what is taken at the press, on the input thread; lookup — run one; open_search — the Search window at the pointer (the tray's Open Search), handing what it shows to the caller before the read's grace ends; anchored — what a decision shows on the anchor; book — the installed packs; HITS / search — the Search window's prefix matches; define — a word's entry; record — add a shown Entry to Looked Up; recent — the newest Looked Up words.
+//! Contents: the re-export of Recent (Book, Entry and Hit are `cue_data`'s); Dirs / DIRS / set_dirs — the data folders; Shown — what a Lookup shows; Asked / capture — what is taken at the press, on the input thread; lookup — run one; open_search — the Search window at the pointer (the tray's Open Search), handing what it shows to the caller before the read's grace ends; anchored — what a decision shows on the anchor; book — the installed packs; HITS / search — the Search window's prefix matches; define — a word's entry; record — add a shown Entry to Looked Up; recent — the newest Looked Up words.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -11,8 +11,7 @@ use crate::input::{Press, Stop};
 use crate::placement::{is_rtl, Anchor};
 use crate::platform::{self, Target};
 
-pub use super::book::{fold_query, Book, Entry, Hit};
-pub use super::pack::{Block, Sense};
+use super::book::{Book, Entry, Hit};
 pub use super::saved::Recent;
 
 /// The data folders: `data` holds the settings, the log and Looked Up (Cue's roaming app data folder), `local` the packs (its local app data folder).

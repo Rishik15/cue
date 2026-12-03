@@ -1,13 +1,13 @@
 //! File: settings/mod.rs
-//! Purpose: Cue's persisted settings: one JSON file in the app data folder, read once into a shared snapshot, changed only through one serialized, atomic update, and Launch at Login. It knows no feature: the window's write door (`settings_door`) checks writes and carries out their effects.
+//! Purpose: Cue's persisted settings: one JSON file in the app data folder, read once into a shared snapshot, changed only through one serialized, atomic update, and Launch at Login. The file and its store are `cue_data::settings`'s. It knows no feature: the window's write door (`settings_door`) checks writes and carries out their effects.
 //! shortcut: the file is a flat key map stamped with `VERSION`; a newer file is read-only. Typed descriptors per key (one table for default, range and effect) are not built: `settings_door::validate`, its effect table and the callers' defaults stay separate.
 //! shortcut: the rename that replaces the file is not followed by a directory flush; NTFS journals it, upgrade to `MOVEFILE_WRITE_THROUGH` in `platform/` if a power-loss report appears.
 //! Contents: init / open_in — read the file at startup (open_in also for another executable that has no app handle) (a missing folder is reported, not silent); is_ready — whether init ran; get / get_str / get_u64 / get_i64 / get_bool — typed reads of the snapshot (wrong type falls back to the default); update / remember — the only writers; is_newer / NEWER — the read-only state; get_settings / get_theme — the window's read commands (get_theme sends only `THEME_KEYS`); UNLOAD_DEFAULT_SECS — the idle-unload default; autostart — Launch at Login.
 //! Nothing here polls or keeps a thread: the file is read once and written only when a setting changes, and no change is announced to windows that did not ask.
 
 pub mod autostart;
-mod file;
-mod store;
+
+use cue_data::settings::{file, store};
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};

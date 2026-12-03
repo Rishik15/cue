@@ -10,7 +10,7 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::platform::Rect;
+use cue_domain::geometry::Rect;
 
 /// What one watch thread knows, for the callbacks (which have no argument to carry it): the card's rectangle on the screen, the top-level window the word is in, and whether a callback decided the card must go.
 #[derive(Clone, Copy)]
@@ -66,7 +66,7 @@ pub fn watch(id: u64, bounds: Rect, source: isize, on_leave: fn(u64)) -> Option<
 /// `watch` with the system calls given: spawns the watch thread and waits for it to report. Input: as `watch`, plus the seam. Return: as `watch`.
 fn start(id: u64, bounds: Rect, source: isize, on_leave: fn(u64), seam: Seam) -> Option<FrontWatch> {
     let (ready, started) = mpsc::channel::<Option<u32>>();
-    let spawned = crate::guard::spawn("dict-watch", 64 * 1024, move || run(id, bounds, source, on_leave, seam, &ready));
+    let spawned = cue_runtime::guard::spawn("dict-watch", 64 * 1024, move || run(id, bounds, source, on_leave, seam, &ready));
     spawned.ok()?;
     started.recv().ok().flatten().map(|thread| FrontWatch { thread })
 }
@@ -162,7 +162,7 @@ fn contains(x: i32, y: i32) -> bool {
 
 /// A click outside the card closes it (the click itself still reaches what was clicked).
 unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    crate::guard::contain(|| on_mouse(code, wp, lp));
+    cue_runtime::guard::contain(|| on_mouse(code, wp, lp));
     CallNextHookEx(None, code, wp, lp)
 }
 
@@ -187,7 +187,7 @@ unsafe fn takes_the_front(window: HWND) -> bool {
 
 /// Focus left the window the word is in, or that window is being minimised or moved, or Alt-Tab or a desktop switch began.
 unsafe extern "system" fn win_event(_hook: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, _child: i32, _thread: u32, _time: u32) {
-    crate::guard::contain(|| on_event(event, hwnd, object));
+    cue_runtime::guard::contain(|| on_event(event, hwnd, object));
 }
 
 /// The body of `win_event`.
@@ -214,7 +214,7 @@ mod tests {
     use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, HHOOK, WM_NULL};
 
     use super::{away, contains, in_front, start, Hooks, Local, Seam, LOCAL};
-    use crate::platform::Rect;
+    use cue_domain::geometry::Rect;
 
     /// The cards whose closer ran, in order.
     static CLOSED: Mutex<Vec<u64>> = Mutex::new(Vec::new());

@@ -12,9 +12,9 @@ use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect, IsHun
 
 use super::com::Com;
 use super::context::{selected_lines, MIN_TIMEOUT_MS};
-use super::monitor::{on_monitor, Display};
 use crate::platform::geometry::{around, bridged, caret_line, usable};
 use crate::platform::{Geometry, Rect, Source, Target};
+use cue_platform::monitor::{on_monitor, Display};
 
 /// The box round the pointer now (`geometry::around`) on the monitor it is on; read at the press, on the press's own thread (it does not ask any app), so a window placed by it is not moved by a later move of the mouse and is there whatever the app does. Return: the place, None when Windows cannot say where the pointer is. Safety: `at` is a correctly sized out-parameter.
 pub fn pointer_geometry() -> Option<Geometry> {

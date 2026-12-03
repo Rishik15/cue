@@ -1,6 +1,6 @@
 //! File: win/mod.rs
-//! Purpose: Windows backend for `platform`.
-//! Contents: watch_typing / stop_typing — the keyboard watcher for snippet expansion; watch_clipboard / stop_clipboard_watch — copied text, for a note collecting it; local_time; play_wav (the OS end of `sound`); float_window / place_window / hide_window; foreground_app name, insert (always pasted), selection read (`read`, `text_read`: the one read for Transform Text and the dictionary, with its `Grace`; `press_target` at the press, `menu_open_at_press` on the worker, `wake_clipboard_waits` for a cancel; a new read ends a grace), speaker mute, text before the cursor, submit key, clipboard primitives, elevation checks, overlay window (made on first use, `host`), `front_watch` (what closes the dictionary window when the user clicks or switches away), tray popup menu, working-set trim, deferred directory removal, process helpers for the speech worker, zip unpacking, where the selection is on the screen (`anchor`: UI Automation, IAccessible2, the caret, the pointer at the press) and the monitor work area (`monitor`), start_input_pump / wake_input / send_keys / send_menu_mask / os_modifiers (the keyboard thread of the `input` module and its marked key sending).
+//! Purpose: Windows backend for `platform`; the monitor, dark-mode, topmost and front-watch calls are `cue_platform`'s.
+//! Contents: watch_typing / stop_typing — the keyboard watcher for snippet expansion; watch_clipboard / stop_clipboard_watch — copied text, for a note collecting it; local_time; play_wav (the OS end of `sound`); foreground_app name, insert (always pasted), selection read (`read`, `text_read`: the one read for Transform Text and the dictionary, with its `Grace`; `press_target` at the press, `menu_open_at_press` on the worker, `wake_clipboard_waits` for a cancel; a new read ends a grace), speaker mute, text before the cursor, submit key, clipboard primitives, elevation checks, overlay window (made on first use, `host`), tray popup menu, working-set trim, deferred directory removal, process helpers for the speech worker, zip unpacking, where the selection is on the screen (`anchor`: UI Automation, IAccessible2, the caret, the pointer at the press), start_input_pump / wake_input / send_keys / send_menu_mask / os_modifiers (the keyboard thread of the `input` module and its marked key sending).
 
 mod anchor;
 mod app_ids;
@@ -20,7 +20,6 @@ mod disk;
 mod elevation;
 mod focus;
 mod fonts;
-mod front_watch;
 mod grab;
 mod hardware;
 mod host;
@@ -29,7 +28,6 @@ mod insert;
 mod installed_apps;
 mod mem;
 mod menu;
-mod monitor;
 mod open;
 pub mod overlay;
 mod palette;
@@ -40,8 +38,6 @@ mod process;
 mod shape;
 mod sound;
 mod text_read;
-mod theme;
-mod topmost;
 mod typing;
 mod watcher;
 
@@ -58,7 +54,6 @@ pub use context::focused_is_password;
 pub use disk::free_bytes;
 pub use elevation::target_blocks_input;
 pub use focus::{capture_target, focus_window, foreground_window, press_target, raise_and_confirm, raise_window, window_owner};
-pub use front_watch::{class_and_owner, in_front, roots, watch as watch_front, FrontWatch};
 pub use grab::{
     close_selector, grab_region, ocr::languages as ocr_languages, ocr::recognize as recognize_text,
     ocr::recognize_file as recognize_image_file,
@@ -68,7 +63,6 @@ pub use input::{lift_blocked, os_modifiers, send_keys, send_menu_mask, start_inp
 pub use insert::{insert, paste_over, replace, replace_rich};
 pub use mem::trim_working_set;
 pub use menu::menu_open_at_press;
-pub use monitor::work_area_of;
 pub use open::{open_url, run_installer};
 pub use popup::show_menu;
 pub use port_owner::port_owner;
@@ -78,6 +72,4 @@ pub use process::{
 };
 pub use sound::play_wav;
 pub use text_read::{copy_over_read, read, wake as wake_clipboard_waits, Grace};
-pub use theme::system_uses_dark_theme;
-pub use topmost::{float_window, hide_window, place_window};
 pub use typing::{stop as stop_typing, watch as watch_typing};

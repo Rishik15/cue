@@ -14,7 +14,7 @@ $manifest = "src-tauri/Cargo.toml"
 $release = "target/release/cue.exe"
 $debug = "target/debug/cue.exe"
 $gpuiExe = "target/release/cue-gpui.exe"
-$gpuiCrates = "-p", "cue-app", "-p", "cue-ui", "-p", "cue-features"
+$gpuiCrates = "-p", "cue-app", "-p", "cue-ui", "-p", "cue-features", "-p", "cue-domain", "-p", "cue-data", "-p", "cue-platform", "-p", "cue-runtime"
 $scratch = Join-Path ([IO.Path]::GetTempPath()) "cue"
 New-Item -ItemType Directory -Force $scratch | Out-Null
 
@@ -223,7 +223,7 @@ $modes = [ordered]@{
   "run" = @{ Help = "start the release exe"; Run = { Need-Release; Start-Process (Resolve-Path $release).Path; exit 0 } }
   "lifecycle" = @{ Help = "release exe starts, opens and closes settings, leaves no orphan process (build it first)"; Run = { Need-Release; Invoke-Harness "verify/lifecycle.ps1" } }
   "bench" = @{ Help = "measure the release exe, then print bench/baseline.json next to the result (no pass or fail)"; Run = { Invoke-Bench $false } }
-  "check-gpui" = @{ Needs = "rust", "vs"; Help = "rustfmt and clippy for the GPUI crates alone: cue-app, cue-ui, cue-features (-Quick: cargo check; -Deps: also unused crates and advisories)"; Run = { Invoke-Check $gpuiCrates } }
+  "check-gpui" = @{ Needs = "rust", "vs"; Help = "rustfmt and clippy for the GPUI crates alone: cue-app, cue-ui, cue-features and the shared cue-domain, cue-data, cue-platform, cue-runtime (-Quick: cargo check; -Deps: also unused crates and advisories)"; Run = { Invoke-Check $gpuiCrates } }
   "test-gpui" = @{ Needs = "rust", "vs"; Help = "cargo test for the GPUI crates alone and the script self-checks"; Run = { Invoke-Test $gpuiCrates } }
   "lifecycle-gpui" = @{ Help = "cue-gpui's release exe starts, is one process at idle, a second launch opens its window, it stays resident with no window, --quit leaves no orphan (build it first: scripts\gpui.ps1)"; Run = { Need-Gpui; Invoke-Harness "verify/lifecycle.ps1" @{ Exe = (Resolve-Path $gpuiExe).Path; Gpui = $true } } }
   "memory-gpui" = @{ Help = "cue-gpui's memory for the port's memory decision: headless, then the Card (no text field) and the Search window (a text field) opened and closed 5 times each, in bench/latest-gpui-memory.json (no pass or fail; needs a dictionary Pack and an unlocked desktop)"; Run = { Need-Gpui; Invoke-Harness "verify/gpui-memory.ps1" @{ Exe = (Resolve-Path $gpuiExe).Path } } }

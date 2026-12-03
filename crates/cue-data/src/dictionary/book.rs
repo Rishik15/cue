@@ -3,7 +3,7 @@
 //! Contents: Hit — one prefix match; Entry — one word's blocks and the pack's language; Book — the installed pack files (`lookup`, `search`; a search keeps each pack's read-only connection until the Book is dropped); `fold_query` — fold a typed query; `clean_query` — validate and fold it; `successor` — the first string after every string that starts with a prefix.
 //! The window's query is untrusted: `clean_query` bounds its length and characters before any SQL runs, and every statement binds its values.
 
-use crate::lock::lock;
+use cue_runtime::lock::lock;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
