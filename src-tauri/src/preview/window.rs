@@ -11,7 +11,8 @@ use tauri::{AppHandle, Manager, WebviewWindowBuilder};
 
 use crate::platform;
 use crate::status;
-use crate::window_guard::{self, Focus, Watch};
+use crate::window_guard::{self, Watch};
+use cue_domain::blur::Focus;
 
 pub(super) const WINDOW: &str = "preview";
 /// The watchdog: it ends when the page reads what to show (`preview_get`), not when the window is visible.

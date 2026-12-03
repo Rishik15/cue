@@ -68,7 +68,7 @@ fn wait(instance: &Instance, on: fn(Ask)) {
         match signalled.0.wrapping_sub(WAIT_OBJECT_0.0) {
             0 => on(Ask::Activate),
             1 => on(Ask::Quit),
-            _ => return cue_lib::host::note("gpui: the second-launch wait failed; a later launch can no longer reach this one"),
+            _ => return cue_runtime::log::note("gpui: the second-launch wait failed; a later launch can no longer reach this one"),
         }
     }
 }

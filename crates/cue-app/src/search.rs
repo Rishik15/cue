@@ -11,6 +11,7 @@ use cue_domain::geometry::Rect;
 use cue_features::dictionary::{clip, on_leave, send, Effect, Event, Key, SearchState, Stage};
 use cue_lib::host;
 use cue_lib::host::dictionary::{self as dict, Recent};
+use cue_runtime::log::note;
 use cue_ui::dictionary::{fade_in, framed, reveal, scroll_by, search, Intent, Page, Search, NOTCH};
 use cue_ui::theme::{palette, Palette};
 use gpui_kit::base::input::{InputEditorStyle, InputEvent, InputState};
@@ -112,20 +113,25 @@ impl SearchView {
         }
     }
 
-    /// Starts cue_lib's click-away watch on the card's bounds, as a Card's, kept by the WindowHost: a click anywhere else (the desktop, the taskbar, another window, Cue's own included) or another program coming to the front closes the window. Started once it has the keyboard, so the window in front is its own and not taken for the user leaving (opened from the tray, the taskbar is in front until then); without it the window still closes when it loses the keyboard. Input: the context.
+    /// Starts cue_platform's click-away watch on the card's bounds, as a Card's, kept by the WindowHost: a click anywhere else (the desktop, the taskbar, another window, Cue's own included) or another program coming to the front closes the window. Started once it has the keyboard, so the window in front is its own and not taken for the user leaving (opened from the tray, the taskbar is in front until then); without it the window still closes when it loses the keyboard. Input: the context.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let (bounds, source) = self.watched;
-        let kept = host::watch_front(self.id, bounds, source, on_leave).is_some_and(|w| window_host::keep_watch(cx, self.id, w));
+        let kept = cue_platform::watch_front(self.id, bounds, source, on_leave).is_some_and(|w| window_host::keep_watch(cx, self.id, w));
         if !kept {
-            host::note("dictionary: search window not watched for clicks away");
+            note("dictionary: search window not watched for clicks away");
         }
     }
 
     /// The window took or lost the keyboard; the WindowHost decides under its close policy: the first take starts the click-away watch, a loss after it held it closes it unless the window is still in front (ADR 0023; a passing loss while Windows settles the raise, which Cue's webview window also sees and ignores). Input: the window and the context.
     fn activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match window_host::focus(cx, self.id, window.is_window_active(), crate::platform::in_front(window)) {
+        match window_host::focus(
+            cx,
+            self.id,
+            window.is_window_active(),
+            crate::platform::handle(window).is_some_and(cue_platform::in_front),
+        ) {
             Focus::First => {
-                host::note(&format!("dictionary: search window has the keyboard at {} ms", self.pressed.elapsed().as_millis()));
+                note(&format!("dictionary: search window has the keyboard at {} ms", self.pressed.elapsed().as_millis()));
                 self.follow(cx);
             }
             Focus::Close => send(Event::Close(self.id)),

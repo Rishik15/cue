@@ -34,7 +34,7 @@ fn main() -> std::process::ExitCode {
     if let Err(e) = cue_lib::host::start("cue.log") {
         return failed(&e);
     }
-    cue_lib::host::note("gpui: started");
+    cue_runtime::log::note("gpui: started");
     let windowing = if kit {
         gpui_kit::WindowingRequest::Windowed(gpui_kit::GraphicalEnvironment::detect())
     } else {

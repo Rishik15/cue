@@ -1,10 +1,10 @@
 //! File: crates/cue-app/src/window_host/mod.rs
-//! Purpose: The WindowHost, the one owner of cue-gpui's windows: a window is built hidden from a `WindowSpec` (borderless, no-activate for a Card, moved to its physical bounds on its own monitor), revealed only once the window it was opened over is still in front (a Card also only once its click-away watch runs), raised when it takes the keyboard, and destroyed with its watch. Every close and focus callback names a generation, so a late one never touches a replacement. GPUI is attached to the display only while a window is up or an open is in flight; with no window the process stays resident (QuitMode::Explicit) and headless. The decisions are `slot`'s; the Win32 calls are `platform`'s and cue_lib's.
+//! Purpose: The WindowHost, the one owner of cue-gpui's windows: a window is built hidden from a `WindowSpec` (borderless, no-activate for a Card, moved to its physical bounds on its own monitor), revealed only once the window it was opened over is still in front (a Card also only once its click-away watch runs), raised when it takes the keyboard, and destroyed with its watch. Every close and focus callback names a generation, so a late one never touches a replacement. GPUI is attached to the display only while a window is up or an open is in flight; with no window the process stays resident (QuitMode::Explicit) and headless. The decisions are `slot`'s (its blur rule is `cue_domain::blur`); the Win32 calls are cue-app's `platform` (GPUI-only: handle, frame, no-activate, show), `cue_platform`'s (place, float, in front, click-away watch) and cue_lib's (raise).
 //! Contents: Host — the slot as a GPUI global; windowed / headless_when_empty — attach and detach GPUI; options — the GPUI options of a spec; prepare — the Win32 set-up of a hidden window; open — build one; reveal — show it after the foreground recheck; keep_watch / focus / role — the slot's answers; close / close_if / closed — destroy it, or forget one the system destroyed.
 
 mod slot;
 
-use cue_lib::host;
+use cue_runtime::log::note;
 use gpui_kit::{
     px, size, AnyWindowHandle, App, Bounds, Entity, Global, GraphicalEnvironment, Render, TitlebarOptions, WindowBackgroundAppearance,
     WindowBounds, WindowId, WindowKind, WindowOptions, WindowingRequest,
@@ -36,7 +36,7 @@ pub fn windowed(cx: &mut App) -> bool {
     }
     let attached = cx.graphical_environment().is_some();
     if !attached {
-        host::note("dictionary: could not attach to the display");
+        note("dictionary: could not attach to the display");
     }
     attached
 }
@@ -73,11 +73,14 @@ fn options(cx: &App, spec: &WindowSpec) -> WindowOptions {
 fn prepare(window: &mut gpui_kit::Window, spec: &WindowSpec, cx: &mut App) {
     crate::platform::borderless(window);
     if spec.activation == Activation::NoActivate && !crate::platform::no_activate(window) {
-        host::note("gpui: warning: a no-activate window could not be made so");
+        note("gpui: warning: a no-activate window could not be made so");
     }
-    let moved = crate::platform::set_bounds(window, spec.bounds) & crate::platform::set_bounds(window, spec.bounds);
-    if !moved {
-        host::note("gpui: warning: a new window could not be moved to its bounds");
+    match crate::platform::handle(window) {
+        Some(handle) => {
+            cue_platform::place_window(handle, spec.bounds);
+            cue_platform::place_window(handle, spec.bounds);
+        }
+        None => note("gpui: warning: a new window gave no handle to move to its bounds"),
     }
     window.bounds_changed(cx);
 }
@@ -103,7 +106,7 @@ pub fn open<V: Render>(
     match result {
         Ok((window, _)) => Some(window),
         Err(e) => {
-            host::note(&format!("dictionary: the window could not be built: {e}"));
+            note(&format!("dictionary: the window could not be built: {e}"));
             slot(cx).take_if(id);
             set_card_up(false);
             headless_when_empty(cx);
@@ -115,25 +118,26 @@ pub fn open<V: Render>(
 /// Shows window `id` once it may be: it is still the window up, a click-away window's watch runs, and the window it was opened over is still in front (checked here, right before it shows, so a foreground race never puts it over another app or lets it take that app's keyboard). It shows topmost without activating; a foreground window is then raised past the foreground lock. Input: the app, the generation and its window. Return: whether it was shown.
 pub fn reveal(cx: &mut App, id: u64, window: &gpui_kit::Window) -> bool {
     let Some((activation, source)) = slot(cx).revealable(id) else {
-        host::note("dictionary: not revealed: closed, or a card without its click-away watch");
+        note("dictionary: not revealed: closed, or a card without its click-away watch");
         return false;
     };
-    if !host::in_front(source) {
-        host::note("dictionary: stopped, the app left the front");
+    if !cue_platform::in_front(source) {
+        note("dictionary: stopped, the app left the front");
         return false;
     }
-    if !crate::platform::show(window) {
-        host::note("dictionary: the window could not be shown");
+    let Some(handle) = crate::platform::handle(window).filter(|_| crate::platform::show(window)) else {
+        note("dictionary: the window could not be shown");
         return false;
-    }
-    if activation == Activation::Foreground && !crate::platform::raise(window) {
-        host::note("dictionary: the window gave no handle to raise");
+    };
+    cue_platform::float_window(handle);
+    if activation == Activation::Foreground {
+        cue_lib::host::raise_window(handle);
     }
     true
 }
 
 /// Keeps window `id`'s click-away watch; a watch of a window no longer up ends at once. Input: the app, the generation and the watch. Return: whether it was kept.
-pub fn keep_watch(cx: &mut App, id: u64, watch: host::FrontWatch) -> bool {
+pub fn keep_watch(cx: &mut App, id: u64, watch: cue_platform::FrontWatch) -> bool {
     slot(cx).keep_watch(id, watch)
 }
 
@@ -158,7 +162,7 @@ fn destroy(up: Up<AnyWindowHandle>, cx: &mut App) {
 pub fn close(cx: &mut App) {
     if let Some(up) = slot(cx).take() {
         destroy(up, cx);
-        host::note("dictionary: window closed");
+        note("dictionary: window closed");
     }
 }
 
@@ -166,7 +170,7 @@ pub fn close(cx: &mut App) {
 pub fn close_if(cx: &mut App, id: u64) {
     if let Some(up) = slot(cx).take_if(id) {
         destroy(up, cx);
-        host::note("dictionary: window closed");
+        note("dictionary: window closed");
     }
 }
 
@@ -175,7 +179,7 @@ pub fn closed(cx: &mut App, window: WindowId) {
     if let Some(up) = slot(cx).take_where(|w| w.window_id() == window) {
         set_card_up(false);
         drop(up.watch);
-        host::note("dictionary: window closed by the system");
+        note("dictionary: window closed by the system");
     }
     headless_when_empty(cx);
 }

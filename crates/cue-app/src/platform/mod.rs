@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/platform/mod.rs
-//! Purpose: The few Win32 calls GPUI does not make for cue-gpui's windows and process; every OS call of cue-gpui lives here. Windows is the only backend: cue-gpui runs on Windows alone.
-//! Contents: the public face of `win` (borderless, in_front, no_activate, raise, set_bounds, show) and of `instance` (Ask, Instance, claim, ask_quit, listen: one process per session).
+//! Purpose: The few Win32 calls GPUI does not make for cue-gpui's windows and process that cue_platform and cue_lib do not already make (those are called with `handle`); every other OS call of cue-gpui lives here. Windows is the only backend: cue-gpui runs on Windows alone.
+//! Contents: the public face of `win` (borderless, handle, no_activate, show) and of `instance` (Ask, Instance, claim, ask_quit, listen: one process per session).
 
 #[cfg(windows)]
 mod instance;
@@ -9,4 +9,4 @@ mod win;
 #[cfg(windows)]
 pub use instance::{ask_quit, claim, listen, Ask, Instance};
 #[cfg(windows)]
-pub use win::{borderless, in_front, no_activate, raise, set_bounds, show};
+pub use win::{borderless, handle, no_activate, show};

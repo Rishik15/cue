@@ -1,8 +1,10 @@
 //! File: crates/cue-app/src/window_host/slot.rs
-//! Purpose: The WindowHost's decisions, free of GPUI and Win32 so they are tested on their own: what a window is (`WindowSpec`: its role, physical bounds from cue_lib's placement, its monitor, the window that must stay in front, how it activates and what closes it), the one window up under its generation (`Slot`), which callbacks may act on it (a stale generation never touches a replacement), whether it may be revealed, what a keyboard change does under its close policy, and which display is the anchor's physical monitor.
-//! Contents: Role, Activation, ClosePolicy, WindowSpec (card / search); Up — the window up; Focus — what a keyboard change asks; Slot — put / take / take_if / take_where / keep_watch / revealable / focus / role; on_monitor; tests.
+//! Purpose: The WindowHost's decisions, free of GPUI and Win32 so they are tested on their own: what a window is (`WindowSpec`: its role, physical bounds from cue_domain's placement, its monitor, the window that must stay in front, how it activates and what closes it), the one window up under its generation (`Slot`), which callbacks may act on it (a stale generation never touches a replacement), whether it may be revealed, what a keyboard change does under its close policy, and which display is the anchor's physical monitor.
+//! Contents: Role, Activation, ClosePolicy, WindowSpec (card / search); Up — the window up; Focus — what a keyboard change asks; Slot (with `cue_domain::blur::Focus` as `Held`) — put / take / take_if / take_where / keep_watch / revealable / focus / role; on_monitor; tests.
 
-use cue_lib::host::{FrontWatch, Rect};
+use cue_domain::blur::Focus as Held;
+use cue_domain::geometry::Rect;
+use cue_platform::FrontWatch;
 use gpui_kit::{Bounds, Pixels};
 
 /// Which window a spec builds: a dictionary Card at a word, or the Search window.
@@ -19,14 +21,14 @@ pub enum Activation {
     Foreground,
 }
 
-/// What closes a window besides an explicit close: cue_lib's click-away watch, which must be running before it is revealed, or losing the keyboard once it held it (ADR 0023; its click-away watch starts once it has the keyboard).
+/// What closes a window besides an explicit close: cue_platform's click-away watch, which must be running before it is revealed, or losing the keyboard once it held it (ADR 0023; its click-away watch starts once it has the keyboard).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClosePolicy {
     ClickAway,
     FocusLeaves,
 }
 
-/// A window to build: its role, its bounds in physical pixels (already resolved by cue_lib's placement), the work area and scale of the anchor's monitor, the window that must still be in front when it is revealed (0: not judged), its activation and its close policy.
+/// A window to build: its role, its bounds in physical pixels (already resolved by cue_domain's placement), the work area and scale of the anchor's monitor, the window that must still be in front when it is revealed (0: not judged), its activation and its close policy.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WindowSpec {
     pub role: Role,
@@ -50,19 +52,18 @@ impl WindowSpec {
     }
 }
 
-/// The window up: its handle, its generation (the number of the open that built it), its spec, its click-away watch (dropping it removes the hooks) and whether it has held the keyboard.
+/// The window up: its handle, its generation (the number of the open that built it), its spec and its click-away watch (dropping it removes the hooks).
 pub struct Up<W> {
     pub window: W,
     pub id: u64,
     pub spec: WindowSpec,
     pub watch: Option<FrontWatch>,
-    held: bool,
 }
 
 impl<W> Up<W> {
-    /// A window just built: no watch, never held the keyboard. Input: its handle, generation and spec. Return: the entry.
+    /// A window just built: no watch. Input: its handle, generation and spec. Return: the entry.
     pub fn new(window: W, id: u64, spec: WindowSpec) -> Self {
-        Up { window, id, spec, watch: None, held: false }
+        Up { window, id, spec, watch: None }
     }
 }
 
@@ -74,15 +75,16 @@ pub enum Focus {
     Close,
 }
 
-/// The one window up, if any. Every callback names a generation, and only the window of that generation answers it.
+/// The one window up, if any, and which generation has held the keyboard (Tauri's `Focus`, keyed by generation, so a new window starts unmarked). Every callback names a generation, and only the window of that generation answers it.
 pub struct Slot<W> {
     up: Option<Up<W>>,
+    held: Held,
 }
 
 impl<W> Default for Slot<W> {
     /// No window up.
     fn default() -> Self {
-        Slot { up: None }
+        Slot { up: None, held: Held::new() }
     }
 }
 
@@ -122,15 +124,17 @@ impl<W> Slot<W> {
         watched.then_some((up.spec.activation, up.spec.source))
     }
 
-    /// Window `id` took or lost the keyboard: the first take asks for its click-away watch; a loss after it held the keyboard closes a focus-leaves window, unless it is still in front (a passing loss while Windows settles the raise). A stale generation is ignored. Input: the generation, whether it is active now and whether it is in front. Return: what to do.
+    /// Window `id` took or lost the keyboard: the first take asks for its click-away watch; a loss closes a focus-leaves window under Tauri's blur rule (`Focus::lost`: only after it held the keyboard and once it is no longer in front, so a passing loss while Windows settles the raise keeps it). A stale generation is ignored. Input: the generation, whether it is active now and whether it is in front. Return: what to do.
     pub fn focus(&mut self, id: u64, active: bool, in_front: bool) -> Focus {
-        let Some(up) = self.up.as_mut().filter(|u| u.id == id) else {
+        let Some(close) = self.up.as_ref().filter(|u| u.id == id).map(|u| u.spec.close) else {
             return Focus::Keep;
         };
         if active {
-            return if std::mem::replace(&mut up.held, true) { Focus::Keep } else { Focus::First };
+            let first = !self.held.held(id);
+            self.held.gained(id);
+            return if first { Focus::First } else { Focus::Keep };
         }
-        if up.held && !in_front && up.spec.close == ClosePolicy::FocusLeaves {
+        if close == ClosePolicy::FocusLeaves && self.held.lost(id, in_front) {
             Focus::Close
         } else {
             Focus::Keep
@@ -153,7 +157,7 @@ pub fn on_monitor(visible: Bounds<Pixels>, work: Rect, scale: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{on_monitor, Activation, Focus, Slot, Up, WindowSpec};
-    use cue_lib::host::Rect;
+    use cue_domain::geometry::Rect;
     use gpui_kit::{point, px, size, Bounds, Pixels};
 
     const R: Rect = Rect { left: 0, top: 0, right: 10, bottom: 10 };

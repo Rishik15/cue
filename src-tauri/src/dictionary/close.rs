@@ -6,7 +6,7 @@ use tauri::AppHandle;
 
 use super::state::State;
 use super::{label, since_press, state, window, APP};
-use crate::window_guard::Focus;
+use cue_domain::blur::Focus;
 
 /// Which lookup's window has held the keyboard, keyed by its number: losing the keyboard closes the search window only after that.
 static FOCUS: Focus = Focus::new();
@@ -35,7 +35,7 @@ pub(super) fn left(id: u64) {
     }
 }
 
-/// Focus moved to or from window `label`: once the search window has held the keyboard, losing it (a click elsewhere) closes it, unless the window is still in front (`window_guard::Focus`: taking the keyboard makes WebView2 report a loss and a gain while the window stays in front). A card never takes the keyboard, so it never gets here. Each change is logged with whether the window had held the keyboard and is in front. Input: the app, the window's label and whether it gained focus.
+/// Focus moved to or from window `label`: once the search window has held the keyboard, losing it (a click elsewhere) closes it, unless the window is still in front (`cue_domain::blur::Focus`: taking the keyboard makes WebView2 report a loss and a gain while the window stays in front). A card never takes the keyboard, so it never gets here. Each change is logged with whether the window had held the keyboard and is in front. Input: the app, the window's label and whether it gained focus.
 pub fn on_focus(app: &AppHandle, label: &str, focused: bool) {
     let Some(id) = label::id_of(label) else { return };
     if focused {

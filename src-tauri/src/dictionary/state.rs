@@ -237,7 +237,7 @@ mod tests {
     use super::{Download, Mode, Phase, Press, Session, State};
     use crate::dictionary::label::label;
     use crate::platform::Rect;
-    use crate::window_guard::Focus;
+    use cue_domain::blur::Focus;
     use std::time::Duration;
 
     /// A session numbered `id` in `mode` with a payload.

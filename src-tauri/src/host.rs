@@ -1,14 +1,12 @@
 //! File: host.rs
 //! Purpose: The narrow, Tauri-free face of cue_lib for another executable on Cue's own data (the GPUI experiment `cue-gpui`, which runs instead of Cue): start (data folders, log, settings), the keyboard input with the Dictionary shortcut, the recorder's combination rules (`Chord`, `Key`, `admissible`), the dictionary Lookup and the Search window's questions, the placement of a window beside its anchor, the Card's click-away watch, and the saved theme. No Tauri type crosses it.
-//! Contents: IDENTIFIER — Cue's app id, which names its data folders; start — set up the folders, the log and the settings; theme — the saved Appearance mode and family with Windows' dark setting; the re-exports (the placement, front-watch and log calls are `cue_domain`'s, `cue_platform`'s and `cue_runtime`'s; their types are imported from those crates directly).
+//! Contents: IDENTIFIER — Cue's app id, which names its data folders; start — set up the folders, the log and the settings; theme — the saved Appearance mode and family with Windows' dark setting; the re-exports (input, the headless dictionary and `raise_window`; placement, the front watch and the log are called from `cue_domain`, `cue_platform` and `cue_runtime` directly).
 
 use std::path::PathBuf;
 
 pub use crate::dictionary::headless as dictionary;
 pub use crate::input::{admissible, start_headless as start_input, wake_waiters, Chord, Hooks, Input, Key, Mods, Part, Press, Stop};
-pub use crate::log::note;
-pub use crate::placement::{centred, grown, place, to_px};
-pub use crate::platform::{in_front, raise_window, watch_front};
+pub use crate::platform::raise_window;
 
 /// Cue's app id (`tauri.conf.json`): its data folders are named after it, so this executable reads the same settings, packs and Looked Up.
 const IDENTIFIER: &str = "dev.cue.app";

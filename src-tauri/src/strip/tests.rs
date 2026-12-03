@@ -9,7 +9,7 @@ use super::state::{hands_back, rows as open_rows, Session, State, EXACT_LIMIT};
 use crate::palette::{Group, Item};
 use crate::placement::Anchor;
 use crate::platform::{Geometry, Rect, Source, Target};
-use crate::window_guard::Focus;
+use cue_domain::blur::Focus;
 
 /// A work area at (100, 50), 1000 by 800 physical pixels.
 const WORK: Rect = Rect { left: 100, top: 50, right: 1100, bottom: 850 };

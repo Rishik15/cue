@@ -1802,6 +1802,7 @@ dependencies = [
  "cue-domain",
  "cue-features",
  "cue-platform",
+ "cue-runtime",
  "cue-ui",
  "futures",
  "gpui-kit",

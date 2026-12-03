@@ -26,8 +26,9 @@ use crate::platform::{self, Target};
 use crate::preview::{self, Handed};
 use crate::settings;
 use crate::text_log::Replace;
-use crate::window_guard::{self, Focus};
+use crate::window_guard;
 use choose::Candidate;
+use cue_domain::blur::Focus;
 use state::{Session, State};
 
 /// The settings key holding the id of the last action pasted from the strip; it earns that action a chip next time.

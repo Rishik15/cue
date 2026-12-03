@@ -1,10 +1,9 @@
 //! File: crates/cue-app/src/platform/win.rs
-//! Purpose: The Win32 side of the dictionary windows: no frame drawn by the desktop (GPUI's PopUp is created as an overlapped window, so Windows gives it a caption, whose edge shows as a thin line above the transparent margin, and Windows 11's compositor draws its 1 px border and rounds its corners, upstream zed #61508), a Card that a click never activates (`WS_EX_NOACTIVATE`, which GPUI's PopUp kind does not set, and a window procedure answering `WM_MOUSEACTIVATE` with `MA_NOACTIVATE`, since GPUI's answers `MA_ACTIVATE`, which overrides the style; the keyboard stays in the user's app, as Cue's tray menu `popup/mod.rs`), moving a window to a placement in physical pixels without activating it, and showing a window built hidden, topmost and without activating it (as Tauri's `show` with `topmost.rs` `float_window`).
-//! Contents: hwnd — a GPUI window's handle; set_style — set a window word, logging a warning when Windows refuses; raise — take the foreground; in_front — whether it is the window in front; borderless — popup style, no desktop border, square corners; GPUI_PROC / card_proc — GPUI's window procedure and the Card's in front of it; no_activate — add `WS_EX_NOACTIVATE` and `card_proc`; set_bounds — move and size in physical pixels; show — show it topmost without activating.
+//! Purpose: The Win32 side of the dictionary windows: no frame drawn by the desktop (GPUI's PopUp is created as an overlapped window, so Windows gives it a caption, whose edge shows as a thin line above the transparent margin, and Windows 11's compositor draws its 1 px border and rounds its corners, upstream zed #61508), a Card that a click never activates (`WS_EX_NOACTIVATE`, which GPUI's PopUp kind does not set, and a window procedure answering `WM_MOUSEACTIVATE` with `MA_NOACTIVATE`, since GPUI's answers `MA_ACTIVATE`, which overrides the style; the keyboard stays in the user's app, as Cue's tray menu `popup/mod.rs`), and showing a window built hidden without activating it (Tauri's `show`). Placing, floating, raising and the in-front test are cue_platform's and cue_lib's, called with `handle`.
+//! Contents: hwnd / handle — a GPUI window's handle, as HWND and as cue_platform takes it; set_style — set a window word, logging a warning when Windows refuses; borderless — popup style, no desktop border, square corners; GPUI_PROC / card_proc — GPUI's window procedure and the Card's in front of it; no_activate — add `WS_EX_NOACTIVATE` and `card_proc`; show — show it without activating.
 
 use std::sync::atomic::{AtomicIsize, Ordering};
 
-use cue_domain::geometry::Rect;
 use gpui_kit::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{GetLastError, SetLastError, HWND, LPARAM, LRESULT, NO_ERROR, WPARAM};
@@ -12,7 +11,7 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, MA_NOACTIVATE,
+    CallWindowProcW, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, MA_NOACTIVATE,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WINDOW_LONG_PTR_INDEX, WM_MOUSEACTIVATE,
     WNDPROC, WS_CAPTION, WS_EX_NOACTIVATE, WS_POPUP,
 };
@@ -36,19 +35,14 @@ fn set_style(hwnd: HWND, index: WINDOW_LONG_PTR_INDEX, value: isize) -> bool {
         }
     };
     if error != NO_ERROR {
-        cue_lib::host::note(&format!("gpui: warning: SetWindowLongPtrW({}) failed: {}", index.0, windows::core::Error::from(error)));
+        cue_runtime::log::note(&format!("gpui: warning: SetWindowLongPtrW({}) failed: {}", index.0, windows::core::Error::from(error)));
     }
     error == NO_ERROR
 }
 
-/// Brings a window to the front with the keyboard through Cue's own raise (it shares the foreground thread's input queue for the request: a window opened from a keyboard hook is otherwise refused by the foreground lock). Input: the window. Return: whether GPUI gave a handle.
-pub fn raise(window: &Window) -> bool {
-    hwnd(window).map(|h| cue_lib::host::raise_window(h.0 as isize)).is_some()
-}
-
-/// Whether a window is the one in front (its top-level window is the foreground window). Input: the window. Return: the answer, false when GPUI gives no handle.
-pub fn in_front(window: &Window) -> bool {
-    hwnd(window).is_some_and(|h| cue_lib::host::in_front(h.0 as isize))
+/// The Win32 handle of a GPUI window as cue_platform and cue_lib take it. Input: the window. Return: the handle, None when GPUI gives none.
+pub fn handle(window: &Window) -> Option<isize> {
+    hwnd(window).map(|h| h.0 as isize)
 }
 
 /// Leaves a window no frame at all: a popup style without the caption that Windows gives every overlapped window (GPUI's PopUp has style 0, and with the caption kept the desktop draws a thin line along the window's top edge above the transparent margin, since GPUI only hides the caption's height), and the desktop compositor told to draw no border and no rounded corners (Windows 11; before it the attributes are refused, which is harmless). The card draws its own edge inside the transparent margin. Input: the window. Return: whether the style was set, the frame changed and both attributes set. Safety: as `no_activate`; each value is a local that outlives its call, passed with its own size.
@@ -97,20 +91,11 @@ pub fn no_activate(window: &Window) -> bool {
     styled && set_style(hwnd, GWLP_WNDPROC, ours)
 }
 
-/// Moves and sizes a window to `rect` (physical virtual-screen pixels) without activating it or changing its z-order. Input: the window and the rectangle. Return: whether Windows moved it. Safety: as `no_activate`.
-pub fn set_bounds(window: &Window, rect: Rect) -> bool {
-    let Some(hwnd) = hwnd(window) else {
-        return false;
-    };
-    let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
-    unsafe { SetWindowPos(hwnd, None, rect.left, rect.top, w, h, SWP_NOACTIVATE | SWP_NOZORDER).is_ok() }
-}
-
-/// Shows a window built hidden at the top of the topmost band, without moving, resizing or activating it: the keyboard stays where it is (a window that takes it is raised after, `raise`). Input: the window. Return: whether Windows showed it. Safety: as `no_activate`.
+/// Shows a window built hidden without moving, resizing, reordering or activating it: the keyboard stays where it is (Tauri's `window.show()`; the caller then floats it with cue_platform's `float_window` and raises a window that takes the keyboard). Input: the window. Return: whether Windows showed it. Safety: as `no_activate`.
 pub fn show(window: &Window) -> bool {
     let Some(hwnd) = hwnd(window) else {
         return false;
     };
-    let flags = SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
-    unsafe { SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags).is_ok() }
+    let flags = SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER;
+    unsafe { SetWindowPos(hwnd, None, 0, 0, 0, 0, flags).is_ok() }
 }

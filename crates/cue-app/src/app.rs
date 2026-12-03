@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use cue_lib::host;
 use cue_lib::host::dictionary::{Asked, Shown};
+use cue_runtime::log::note;
 use futures::StreamExt;
 use gpui_kit::App;
 
@@ -29,7 +30,7 @@ const FONTS: [&[u8]; 4] = [
 pub fn launch(cx: &mut App, instance: Instance) {
     gpui_kit::base::init(cx);
     if let Err(e) = cx.text_system().add_fonts(FONTS.iter().map(|f| Cow::Borrowed(*f)).collect()) {
-        host::note(&format!("gpui: Inter could not be loaded: {e}"));
+        note(&format!("gpui: Inter could not be loaded: {e}"));
     }
     crate::search::bind(cx);
     cx.on_window_closed(window_host::closed).detach();
@@ -42,10 +43,10 @@ pub fn launch(cx: &mut App, instance: Instance) {
     match started {
         Ok(input) => {
             std::mem::forget(input);
-            host::note("gpui: resident in the tray");
+            note("gpui: resident in the tray");
         }
         Err(e) => {
-            host::note(&format!("gpui: could not start: {e}"));
+            note(&format!("gpui: could not start: {e}"));
             cx.quit();
         }
     }
@@ -63,7 +64,7 @@ fn asked(ask: Ask) {
 pub fn launch_kit(cx: &mut App) {
     gpui_kit::base::init(cx);
     if let Err(e) = cx.text_system().add_fonts(FONTS.iter().map(|f| Cow::Borrowed(*f)).collect()) {
-        host::note(&format!("gpui: Inter could not be loaded: {e}"));
+        note(&format!("gpui: Inter could not be loaded: {e}"));
     }
     cx.on_window_closed(|cx, _| cx.quit()).detach();
     crate::kit::open(cx);
@@ -115,7 +116,7 @@ fn on_press(asked: Asked, cx: &mut App) {
         return window_host::close(cx);
     }
     if dictionary::cancel() {
-        return host::note("dictionary: lookup dropped, pressed again");
+        return note("dictionary: lookup dropped, pressed again");
     }
     if let Some(id) = dictionary::begin() {
         dictionary::start(asked, id);
@@ -131,18 +132,18 @@ fn show(shown: Shown, id: u64, pressed: Instant, cx: &mut App) {
         Shown::Card { .. } => "card",
         Shown::Search { .. } => "search",
         Shown::Notice(_) => "notice",
-        Shown::Nothing => return host::note("dictionary: stopped, nothing to show"),
+        Shown::Nothing => return note("dictionary: stopped, nothing to show"),
     };
-    host::note(&format!("dictionary: decided {name}"));
+    note(&format!("dictionary: decided {name}"));
     if let Shown::Card { source, .. } | Shown::Search { source, .. } = &shown {
-        if !host::in_front(*source) {
-            return host::note("dictionary: stopped, the app left the front");
+        if !cue_platform::in_front(*source) {
+            return note("dictionary: stopped, the app left the front");
         }
     }
     match shown {
         Shown::Card { entry, anchor, rtl, source } => popup::open_card(cx, id, entry, anchor, (rtl, source), pressed),
         Shown::Search { anchor, recent, pack, source } => popup::open_search(cx, id, anchor, (recent, pack, source), pressed),
-        Shown::Notice(_) => host::note("dictionary: notice shown"),
+        Shown::Notice(_) => note("dictionary: notice shown"),
         Shown::Nothing => {}
     }
 }

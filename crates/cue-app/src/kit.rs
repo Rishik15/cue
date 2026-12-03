@@ -3,6 +3,7 @@
 //! Contents: Choice — a select's state; Stage / Script — the tray's scripted states and their data; KitView — the window's state; open — build the window; modes, mics — the selects' options; the sections (shortcut, dictation, app, lookups); at_bottom / part_way — the page's end boundary and the list's middle; Render — the page.
 
 use cue_lib::host::{self, admissible, Chord, Key, Mods};
+use cue_runtime::log::note;
 use cue_ui::kit::{
     click, emit, group, inline, list_row, page, rows, search_well, section, Action, Button, Footer, Icon, Item, Kind, Legend, Notice,
     Recorder, Reset, Row, ScrollArea, Select, SelectEvent, Shortcut, ShortcutEvent, Toggle, LIST_HEIGHT,
@@ -131,7 +132,7 @@ pub fn open(cx: &mut App) {
     let titlebar = Some(TitlebarOptions { title: Some(TITLE.into()), ..TitlebarOptions::default() });
     let opts = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), titlebar, ..WindowOptions::default() };
     if let Err(e) = gpui_kit::open_window(opts, cx, |_, cx| cx.new(|_| view)) {
-        host::note(&format!("gpui: the Kit window could not be built: {e}"));
+        note(&format!("gpui: the Kit window could not be built: {e}"));
         cx.quit();
     }
 }
