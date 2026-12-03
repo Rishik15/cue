@@ -66,7 +66,7 @@ impl CardView {
         }
     }
 
-    /// The content measured `height` dip: the Card is placed at that height (at most 320), its window moved there, its notch put at the word and its click-away watch started on the card's own bounds (a click on the transparent margin round it is outside); then the host reveals it (only while the word's window is still in front) and it goes to Looked Up (written off this thread). A Card that cannot be placed, moved, watched (it would stay up through clicks elsewhere) or revealed is closed unseen. Runs once. Input: the height, the window and the context.
+    /// The content measured `height` dip: the Card is placed at that height (at most 320), its window moved there, its notch put at the word and its click-away watch started on the window's bounds, the card grown by the transparent margin (as Tauri's `dictionary/commands.rs` `reveal`, so a click on the notch or the shadow keeps it); then the host reveals it (only while the word's window is still in front) and it goes to Looked Up (written off this thread). A Card that cannot be placed, moved, watched (it would stay up through clicks elsewhere) or revealed is closed unseen. Runs once. Input: the height, the window and the context.
     fn settle(&mut self, height: Pixels, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.settled, true) {
             return;
@@ -77,7 +77,7 @@ impl CardView {
         let handle = crate::platform::handle(window);
         let moved = rect.zip(handle).map(|(r, h)| cue_platform::place_window(h, r)).is_some();
         window.bounds_changed(cx);
-        let watch = at.as_ref().filter(|_| moved).and_then(|at| cue_platform::watch_front(self.id, at.rect, self.source, on_leave));
+        let watch = rect.filter(|_| moved).and_then(|r| cue_platform::watch_front(self.id, r, self.source, on_leave));
         let kept = watch.is_some_and(|w| window_host::keep_watch(cx, self.id, w));
         let Some(at) = at.filter(|_| kept && window_host::reveal(cx, self.id, window)) else {
             note("dictionary: card closed unseen: no room, not moved, not watched or not revealed");

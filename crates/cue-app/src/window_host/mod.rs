@@ -1,19 +1,19 @@
 //! File: crates/cue-app/src/window_host/mod.rs
-//! Purpose: The WindowHost, the one owner of cue-gpui's windows: a window is built hidden from a `WindowSpec` (borderless, no-activate for a Card, moved to its physical bounds on its own monitor), revealed only once the window it was opened over is still in front (a Card also only once its click-away watch runs), raised when it takes the keyboard, and destroyed with its watch. Every close and focus callback names a generation, so a late one never touches a replacement. GPUI is attached to the display only while a window is up or an open is in flight; with no window the process stays resident (QuitMode::Explicit) and headless. The decisions are `slot`'s (its blur rule is `cue_domain::blur`); the Win32 calls are cue-app's `platform` (GPUI-only: handle, frame, no-activate, show), `cue_platform`'s (place, float, in front, click-away watch) and cue_lib's (raise).
-//! Contents: Host — the slot as a GPUI global; windowed / headless_when_empty — attach and detach GPUI; options — the GPUI options of a spec; prepare — the Win32 set-up of a hidden window; open — build one; reveal — show it after the foreground recheck; keep_watch / focus / role — the slot's answers; close / close_if / closed — destroy it, or forget one the system destroyed.
+//! Purpose: The WindowHost, the one owner of cue-gpui's windows: a window is built hidden from a `WindowSpec` (borderless, no-activate for a Card, moved to its physical bounds on its own monitor), revealed only once the window it was opened over is still in front (a Card also only once its click-away watch runs), given the keyboard by Tauri's `focus_window` off the GPUI thread when it takes it (a refusal closes it), and destroyed with its watch. Every close and focus callback names a generation, so a late one never touches a replacement. GPUI is attached to the display only while a window is up or an open is in flight; with no window the process stays resident (QuitMode::Explicit) and headless. The decisions are `slot`'s (its blur rule is `cue_domain::blur`); the Win32 calls are cue-app's `platform` (GPUI-only: handle, frame, no-activate, show), `cue_platform`'s (place, float, in front, click-away watch) and cue_lib's (focus).
+//! Contents: Host — the slot as a GPUI global; windowed / headless_when_empty — attach and detach GPUI; options — the GPUI options of a spec; prepare — the Win32 set-up of a hidden window; open — build one (destroyed when its set-up failed); reveal — show it after the foreground recheck; take_keyboard — give it the keyboard and hand back the slot's answer; keep_watch / focus / role — the slot's answers; close / close_if / closed — destroy it, or forget one the system destroyed.
 
 mod slot;
 
 use cue_runtime::log::note;
 use gpui_kit::{
-    px, size, AnyWindowHandle, App, Bounds, Entity, Global, GraphicalEnvironment, Render, TitlebarOptions, WindowBackgroundAppearance,
-    WindowBounds, WindowId, WindowKind, WindowOptions, WindowingRequest,
+    px, size, AnyWindowHandle, App, AppContext, Bounds, Entity, Global, GraphicalEnvironment, Render, TitlebarOptions,
+    WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind, WindowOptions, WindowingRequest,
 };
 
 use cue_features::dictionary::set_card_up;
 
 use slot::{on_monitor, Slot, Up};
-pub use slot::{Activation, Focus, Role, WindowSpec};
+pub use slot::{Focus, Role, WindowSpec};
 
 /// The window up, as a GPUI global.
 #[derive(Default)]
@@ -69,12 +69,10 @@ fn options(cx: &App, spec: &WindowSpec) -> WindowOptions {
     }
 }
 
-/// Sets up a window GPUI just made hidden, before its first layout: no desktop frame, no activation for a no-activate spec, and its physical bounds. GPUI creates a hidden window at the system's default place and keeps the spec's placement for its own activation, which Cue never uses (it injects an Alt press), so the window is moved here; the move is made twice because a move onto a monitor of another scale makes the window resize itself for the new DPI (as `dictionary/window.rs` `show`), then GPUI reads the new size and scale. Input: the window, the spec and the app.
-fn prepare(window: &mut gpui_kit::Window, spec: &WindowSpec, cx: &mut App) {
+/// Sets up a window GPUI just made hidden, before its first layout: no desktop frame, no activation for a no-activate spec, and its physical bounds. GPUI creates a hidden window at the system's default place and keeps the spec's placement for its own activation, which Cue never uses (it injects an Alt press), so the window is moved here; the move is made twice because a move onto a monitor of another scale makes the window resize itself for the new DPI (as `dictionary/window.rs` `show`), then GPUI reads the new size and scale. Input: the window, the spec and the app. Return: false when a no-activate window could not be made so (`WindowSpec::set_up`), and it must not be shown.
+fn prepare(window: &mut gpui_kit::Window, spec: &WindowSpec, cx: &mut App) -> bool {
     crate::platform::borderless(window);
-    if spec.activation == Activation::NoActivate && !crate::platform::no_activate(window) {
-        note("gpui: warning: a no-activate window could not be made so");
-    }
+    let set_up = spec.set_up(|| crate::platform::no_activate(window));
     match crate::platform::handle(window) {
         Some(handle) => {
             cue_platform::place_window(handle, spec.bounds);
@@ -83,41 +81,41 @@ fn prepare(window: &mut gpui_kit::Window, spec: &WindowSpec, cx: &mut App) {
         None => note("gpui: warning: a new window gave no handle to move to its bounds"),
     }
     window.bounds_changed(cx);
+    set_up
 }
 
-/// Builds window `id` hidden from its spec, with the view `build` makes, and makes it the window up (a window it replaces is destroyed). A failure is logged and GPUI detached again, so a failed open leaves nothing resident. Input: the app, the generation, the spec and the view's builder. Return: the window's handle, None when it could not be built.
+/// Builds window `id` hidden from its spec, with the view `build` makes, and makes it the window up (a window it replaces is destroyed). A failure, or a no-activate set-up that failed, is logged, the hidden window destroyed and GPUI detached again, so a failed open leaves nothing resident and is never shown. Input: the app, the generation, the spec and the view's builder. Return: the window's handle and view, None when it could not be built.
 pub fn open<V: Render>(
     cx: &mut App,
     id: u64,
     spec: WindowSpec,
     build: impl FnOnce(&mut gpui_kit::Window, &mut App) -> Entity<V>,
-) -> Option<AnyWindowHandle> {
+) -> Option<(AnyWindowHandle, Entity<V>)> {
     if !windowed(cx) {
         return None;
     }
+    let mut set_up = false;
     let result = gpui_kit::open_window(options(cx, &spec), cx, |window, cx| {
-        prepare(window, &spec, cx);
+        set_up = prepare(window, &spec, cx);
         if let Some(old) = slot(cx).put(Up::new(window.window_handle(), id, spec)) {
             destroy(old, cx);
         }
         set_card_up(spec.role == Role::Card);
         build(window, cx)
     });
-    match result {
-        Ok((window, _)) => Some(window),
-        Err(e) => {
-            note(&format!("dictionary: the window could not be built: {e}"));
-            slot(cx).take_if(id);
-            set_card_up(false);
-            headless_when_empty(cx);
-            None
-        }
+    let built = result.map_err(|e| e.to_string()).and_then(|w| if set_up { Ok(w) } else { Err("it could not be made no-activate".into()) });
+    if let Err(e) = &built {
+        note(&format!("dictionary: the window could not be built: {e}"));
+        close_if(cx, id);
+        set_card_up(false);
+        headless_when_empty(cx);
     }
+    built.ok()
 }
 
-/// Shows window `id` once it may be: it is still the window up, a click-away window's watch runs, and the window it was opened over is still in front (checked here, right before it shows, so a foreground race never puts it over another app or lets it take that app's keyboard). It shows topmost without activating; a foreground window is then raised past the foreground lock. Input: the app, the generation and its window. Return: whether it was shown.
+/// Shows window `id` once it may be: it is still the window up, a click-away window's watch runs, and the window it was opened over is still in front (checked here, right before it shows, so a foreground race never puts it over another app or lets it take that app's keyboard). It shows topmost without activating; a foreground window then takes the keyboard (`take_keyboard`). Input: the app, the generation and its window. Return: whether it was shown.
 pub fn reveal(cx: &mut App, id: u64, window: &gpui_kit::Window) -> bool {
-    let Some((activation, source)) = slot(cx).revealable(id) else {
+    let Some(source) = slot(cx).revealable(id) else {
         note("dictionary: not revealed: closed, or a card without its click-away watch");
         return false;
     };
@@ -130,9 +128,23 @@ pub fn reveal(cx: &mut App, id: u64, window: &gpui_kit::Window) -> bool {
         return false;
     };
     cue_platform::float_window(handle);
-    if activation == Activation::Foreground {
-        cue_lib::host::raise_window(handle);
-    }
+    true
+}
+
+/// Gives window `id` the keyboard with Tauri's `focus_window` (as `dictionary/window.rs` `show`), off the GPUI thread since it waits up to 1.5 s, then hands the slot's answer (`Slot::took`: stale ignored, a refusal closes, the first take asks for the watch) to `then` on the GPUI thread. Input: the app, the generation, its window and what acts on the answer. Return: false when the window has no handle.
+pub fn take_keyboard(cx: &mut App, id: u64, window: &gpui_kit::Window, then: impl FnOnce(Focus, &mut App) + 'static) -> bool {
+    let Some(handle) = crate::platform::handle(window) else {
+        return false;
+    };
+    let took = cx.background_spawn(async move { cue_lib::host::focus_window(handle) });
+    cx.spawn(async move |cx| {
+        let took = took.await;
+        cx.update(|cx| {
+            let answer = slot(cx).took(id, took);
+            then(answer, cx);
+        });
+    })
+    .detach();
     true
 }
 

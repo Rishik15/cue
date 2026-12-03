@@ -53,13 +53,13 @@ function Test-Resident {
   }
 }
 
-# Quits cue-gpui the explicit way, as the tray's Quit does: `--quit` asks the running one through its single-instance event. Checks that it exits by itself and that no cue-gpui process is left.
+# Quits cue-gpui the explicit way, as the tray's Quit does: `--quit` asks the running one through its single-instance event. Checks that it exits by itself and that no cue-gpui process (the --quit launch included) is left, waiting for the list to empty: an exited process stays listed until Windows tears it down (Stop-Cue's invariant).
 function Stop-Gpui {
   $asker = Start-Process $Exe -ArgumentList "--quit" -PassThru
   $null = Await "the --quit launch to exit" { $asker.HasExited } 15000
   $quit = $null -ne (WaitUntil { $p.HasExited } 15000)
   Check "--quit ends the running app by itself" $quit
-  Check "no cue-gpui process is left" ($quit -and -not (Get-Process cue-gpui -ErrorAction SilentlyContinue))
+  Check "no cue-gpui process is left" ($quit -and $null -ne (WaitUntil { -not (Get-Process cue-gpui -ErrorAction SilentlyContinue) } 10000))
 }
 
 $p = $null

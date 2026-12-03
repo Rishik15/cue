@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/window_host/slot.rs
-//! Purpose: The WindowHost's decisions, free of GPUI and Win32 so they are tested on their own: what a window is (`WindowSpec`: its role, physical bounds from cue_domain's placement, its monitor, the window that must stay in front, how it activates and what closes it), the one window up under its generation (`Slot`), which callbacks may act on it (a stale generation never touches a replacement), whether it may be revealed, what a keyboard change does under its close policy, and which display is the anchor's physical monitor.
-//! Contents: Role, Activation, ClosePolicy, WindowSpec (card / search); Up — the window up; Focus — what a keyboard change asks; Slot (with `cue_domain::blur::Focus` as `Held`) — put / take / take_if / take_where / keep_watch / revealable / focus / role; on_monitor; tests.
+//! Purpose: The WindowHost's decisions, free of GPUI and Win32 so they are tested on their own: what a window is (`WindowSpec`: its role, physical bounds from cue_domain's placement, its monitor, the window that must stay in front, how it activates and what closes it), the one window up under its generation (`Slot`), which callbacks may act on it (a stale generation never touches a replacement), whether its no-activate set-up held, whether it may be revealed, what a keyboard change or Tauri's focus request does under its close policy, and which display is the anchor's physical monitor.
+//! Contents: Role, Activation, ClosePolicy, WindowSpec (card / search / set_up); Up — the window up; Focus — what a keyboard change asks; Slot (with `cue_domain::blur::Focus` as `Held`) — put / take / take_if / take_where / keep_watch / revealable / focus / took / role; on_monitor; tests.
 
 use cue_domain::blur::Focus as Held;
 use cue_domain::geometry::Rect;
@@ -49,6 +49,11 @@ impl WindowSpec {
     /// The Search window: raised to take the keyboard, closed when it loses it. Input: as `card`. Return: the spec.
     pub fn search(bounds: Rect, (work, scale): (Rect, f32), source: isize) -> Self {
         WindowSpec { role: Role::Search, bounds, work, scale, source, activation: Activation::Foreground, close: ClosePolicy::FocusLeaves }
+    }
+
+    /// Whether a window of this spec may go on once built: a no-activate window only when `no_activate` made it so (else a click would activate it and take the keyboard); a foreground window never asks. Input: the no-activate set-up. Return: the answer.
+    pub fn set_up(&self, no_activate: impl FnOnce() -> bool) -> bool {
+        self.activation != Activation::NoActivate || no_activate()
     }
 }
 
@@ -117,11 +122,11 @@ impl<W> Slot<W> {
         }
     }
 
-    /// What revealing window `id` needs: its activation and the window that must still be in front. None for a stale generation, or for a click-away window without its watch (it would stay up through clicks elsewhere). Input: the generation. Return: the two.
-    pub fn revealable(&self, id: u64) -> Option<(Activation, isize)> {
+    /// What revealing window `id` needs: the window that must still be in front. None for a stale generation, or for a click-away window without its watch (it would stay up through clicks elsewhere). Input: the generation. Return: it.
+    pub fn revealable(&self, id: u64) -> Option<isize> {
         let up = self.up.as_ref().filter(|u| u.id == id)?;
         let watched = up.spec.close != ClosePolicy::ClickAway || up.watch.is_some();
-        watched.then_some((up.spec.activation, up.spec.source))
+        watched.then_some(up.spec.source)
     }
 
     /// Window `id` took or lost the keyboard: the first take asks for its click-away watch; a loss closes a focus-leaves window under Tauri's blur rule (`Focus::lost`: only after it held the keyboard and once it is no longer in front, so a passing loss while Windows settles the raise keeps it). A stale generation is ignored. Input: the generation, whether it is active now and whether it is in front. Return: what to do.
@@ -138,6 +143,15 @@ impl<W> Slot<W> {
             Focus::Close
         } else {
             Focus::Keep
+        }
+    }
+
+    /// Tauri's `focus_window` answered for window `id`: when it took the keyboard, as a take (`focus`: the first asks for the click-away watch and marks it held); when it did not, the window closes, as Tauri's search window that cannot take the keyboard. A stale generation is ignored. Input: the generation and whether the window took the keyboard. Return: what to do.
+    pub fn took(&mut self, id: u64, took: bool) -> Focus {
+        match (self.up.as_ref().is_some_and(|u| u.id == id), took) {
+            (false, _) => Focus::Keep,
+            (true, true) => self.focus(id, true, true),
+            (true, false) => Focus::Close,
         }
     }
 
@@ -213,8 +227,32 @@ mod tests {
         assert_eq!(slot.revealable(4), None);
         slot.focus(4, true, true);
         assert_eq!(slot.focus(4, false, false), Focus::Keep);
-        assert_eq!(search_up(5).revealable(5), Some((Activation::Foreground, 7)));
+        assert_eq!(search_up(5).revealable(5), Some(7));
         assert_eq!(search_up(5).revealable(4), None);
+    }
+
+    /// Tauri's focus answer: a refusal closes the window up, a take asks for the watch once (an activation seen first leaves Keep), and an answer for an older window does nothing.
+    #[test]
+    fn the_focus_answer_is_generation_checked() {
+        let mut slot = search_up(8);
+        assert_eq!(slot.took(7, false), Focus::Keep);
+        assert_eq!(slot.took(7, true), Focus::Keep);
+        assert_eq!(slot.took(8, false), Focus::Close);
+        assert_eq!(slot.took(8, true), Focus::First);
+        assert_eq!(slot.took(8, true), Focus::Keep);
+        let mut seen = search_up(9);
+        assert_eq!(seen.focus(9, true, true), Focus::First);
+        assert_eq!(seen.took(9, true), Focus::Keep);
+    }
+
+    /// A Card goes on only when its no-activate set-up held; the Search window never asks for it.
+    #[test]
+    fn a_card_without_no_activate_is_refused() {
+        let card = WindowSpec::card(R, (R, 1.0), 9);
+        assert!(!card.set_up(|| false));
+        assert!(card.set_up(|| true));
+        assert!(WindowSpec::search(R, (R, 1.0), 9).set_up(|| unreachable!("a foreground window is not made no-activate")));
+        assert_eq!(WindowSpec::search(R, (R, 1.0), 9).activation, Activation::Foreground);
     }
 
     /// The system destroying the window takes it by handle; another handle leaves it.
