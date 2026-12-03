@@ -1,13 +1,13 @@
 //! File: crates/cue-app/src/window_host/mod.rs
-//! Purpose: The WindowHost, the one owner of cue-gpui's windows: a window is built hidden from a `WindowSpec` (borderless, no-activate for a Card, moved to its physical bounds on its own monitor), revealed only once the window it was opened over is still in front (a Card also only once its click-away watch runs), given the keyboard by Tauri's `focus_window` off the GPUI thread when it takes it (a refusal closes it), and destroyed with its watch. Every close and focus callback names a generation, so a late one never touches a replacement. GPUI is attached to the display only while a window is up or an open is in flight; with no window the process stays resident (QuitMode::Explicit) and headless. The decisions are `slot`'s (its blur rule is `cue_domain::blur`); the Win32 calls are cue-app's `platform` (GPUI-only: handle, frame, no-activate, show), `cue_platform`'s (place, float, in front, click-away watch) and cue_lib's (focus).
+//! Purpose: The WindowHost, the one owner of cue-gpui's windows: a window is built hidden from a `WindowSpec` (borderless, no-activate for a Card, moved to its physical bounds on its own monitor), revealed only once the window it was opened over is still in front (a Card also only once its click-away watch runs), given the keyboard by Tauri's `focus_window` on the GPUI thread, the window's own (a refusal keeps it, as Tauri's), and destroyed with its watch. Every close and focus callback names a generation, so a late one never touches a replacement. GPUI is attached to the display only while a window is up or an open is in flight; with no window the process stays resident (QuitMode::Explicit) and headless. The decisions are `slot`'s (its blur rule is `cue_domain::blur`); the Win32 calls are cue-app's `platform` (GPUI-only: handle, frame, no-activate, show), `cue_platform`'s (place, float, in front, click-away watch) and cue_lib's (focus).
 //! Contents: Host — the slot as a GPUI global; windowed / headless_when_empty — attach and detach GPUI; options — the GPUI options of a spec; prepare — the Win32 set-up of a hidden window; open — build one (destroyed when its set-up failed); reveal — show it after the foreground recheck; take_keyboard — give it the keyboard and hand back the slot's answer; keep_watch / focus / role — the slot's answers; close / close_if / closed — destroy it, or forget one the system destroyed.
 
 mod slot;
 
 use cue_runtime::log::note;
 use gpui_kit::{
-    px, size, AnyWindowHandle, App, AppContext, Bounds, Entity, Global, GraphicalEnvironment, Render, TitlebarOptions,
-    WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind, WindowOptions, WindowingRequest,
+    px, size, AnyWindowHandle, App, Bounds, Entity, Global, GraphicalEnvironment, Render, TitlebarOptions, WindowBackgroundAppearance,
+    WindowBounds, WindowId, WindowKind, WindowOptions, WindowingRequest,
 };
 
 use cue_features::dictionary::set_card_up;
@@ -131,20 +131,16 @@ pub fn reveal(cx: &mut App, id: u64, window: &gpui_kit::Window) -> bool {
     true
 }
 
-/// Gives window `id` the keyboard with Tauri's `focus_window` (as `dictionary/window.rs` `show`), off the GPUI thread since it waits up to 1.5 s, then hands the slot's answer (`Slot::took`: stale ignored, a refusal keeps the window, the first take asks for the watch) to `then` on the GPUI thread. Input: the app, the generation, its window and what acts on the answer. Return: false when the window has no handle.
+/// Gives window `id` the keyboard with Tauri's `focus_window` (as `dictionary/window.rs` `show`, which Tauri runs in the sync command `dict_place` on the main thread), on the GPUI thread that owns the window: Windows refused `SetForegroundWindow` from a background thread even with its input attached to the foreground thread (memory-gpui's search case), and grants it to the owning thread. It waits up to 1.5 s only when refused; a take returns in a few ms. Then hands the slot's answer (`Slot::took`: stale ignored, a refusal keeps the window, the first take asks for the watch) to `then` once the current update ends. Input: the app, the generation, its window and what acts on the answer. Return: false when the window has no handle.
 pub fn take_keyboard(cx: &mut App, id: u64, window: &gpui_kit::Window, then: impl FnOnce(Focus, &mut App) + 'static) -> bool {
     let Some(handle) = crate::platform::handle(window) else {
         return false;
     };
-    let took = cx.background_spawn(async move { cue_lib::host::focus_window(handle) });
-    cx.spawn(async move |cx| {
-        let took = took.await;
-        cx.update(|cx| {
-            let answer = slot(cx).took(id, took);
-            then(answer, cx);
-        });
-    })
-    .detach();
+    let took = cue_lib::host::focus_window(handle);
+    cx.defer(move |cx| {
+        let answer = slot(cx).took(id, took);
+        then(answer, cx);
+    });
     true
 }
 
