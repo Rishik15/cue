@@ -1,8 +1,9 @@
 //! File: win/process.rs
 //! Purpose: Child processes of Cue: tie one to Cue's life or create it tied, see it end, know who started whom, and end this process at once.
-//! Contents: job — the kill-on-close job object; end_with_parent — a child that must not outlive Cue; TiedChild — a child created inside the job (start / id / exit / terminate / status); wide / command_line / environment / create — what its start hands to Windows; process_parents — the parent of every running process; ProcessExit — waits for a child's end from any thread; end_self — end this process without running its exit handlers; tests.
+//! Contents: job — the kill-on-close job object; end_with_parent — a child that must not outlive Cue; TiedChild — a child created inside the job (start / id / exit / terminate / status); wide / command_line / by_name / environment / create — what its start hands to Windows; process_parents — the parent of every running process; ProcessExit — waits for a child's end from any thread; end_self — end this process without running its exit handlers; tests.
 
-use std::collections::{BTreeMap, HashMap};
+use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
@@ -15,6 +16,7 @@ use std::time::Duration;
 
 use windows::core::{Owned, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0};
+use windows::Win32::Globalization::{CompareStringOrdinal, CSTR_EQUAL, CSTR_LESS_THAN};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -126,17 +128,28 @@ fn command_line(command: &Command) -> io::Result<Vec<u16>> {
     wide(&line)
 }
 
+/// Orders two variable names as Windows does: by UTF-16 unit, whatever the case, for every language. Inputs: both names. Return: how the first stands to the second.
+fn by_name(first: &OsStr, second: &OsStr) -> Ordering {
+    let (first, second): (Vec<u16>, Vec<u16>) = (first.encode_wide().collect(), second.encode_wide().collect());
+    match unsafe { CompareStringOrdinal(&first, &second, true) } {
+        CSTR_LESS_THAN => Ordering::Less,
+        CSTR_EQUAL => Ordering::Equal,
+        _ => Ordering::Greater,
+    }
+}
+
 /// This process's environment with the changes of `command`, as one block sorted by name whatever its case, as Windows wants it. Return: it, or InvalidInput when a variable holds a zero.
 fn environment(command: &Command) -> io::Result<Vec<u16>> {
-    let mut variables: BTreeMap<_, _> = std::env::vars_os().map(|(name, value)| (name.to_ascii_uppercase(), (name, value))).collect();
+    let mut variables: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     for (name, value) in command.get_envs() {
-        match value {
-            Some(value) => variables.insert(name.to_ascii_uppercase(), (name.into(), value.into())),
-            None => variables.remove(&name.to_ascii_uppercase()),
-        };
+        variables.retain(|(have, _)| by_name(have, name) != Ordering::Equal);
+        if let Some(value) = value {
+            variables.push((name.into(), value.into()));
+        }
     }
+    variables.sort_by(|(first, _), (second, _)| by_name(first, second));
     let mut block = Vec::new();
-    for (mut entry, value) in variables.into_values() {
+    for (mut entry, value) in variables {
         entry.push("=");
         entry.push(value);
         block.extend(wide(&entry)?);
@@ -249,7 +262,7 @@ mod tests {
     fn child() -> Command {
         let mut command = Command::new(std::env::current_exe().expect("this executable"));
         command.args(["win::process::tests::child_process", "--exact", "two words", ""]).env(CHILD, "1");
-        command.env("number_of_processors", "many").env_remove("OS");
+        command.env("temp", "many").env_remove("OS");
         command
     }
 
@@ -261,9 +274,22 @@ mod tests {
         }
         let given: Vec<String> = std::env::args().skip(3).collect();
         let named = |name: &str| std::env::vars_os().filter(|(n, _)| n.eq_ignore_ascii_case(name)).count();
-        let replaced = named("NUMBER_OF_PROCESSORS") == 1 && std::env::var("NUMBER_OF_PROCESSORS").is_ok_and(|v| v == "many");
+        let replaced = named("TEMP") == 1 && std::env::var("TEMP").is_ok_and(|v| v == "many");
         let good = given == ["two words", ""] && replaced && named("OS") == 0 && named("SystemRoot") == 1;
         std::process::exit(if good { 7 } else { 8 });
+    }
+
+    /// A name differing only in a non-ASCII letter's case is one variable with the last value, and the block is in Windows' order.
+    #[test]
+    fn the_block_follows_windows_for_every_language() {
+        let mut command = Command::new("x");
+        command.env("\u{e9}", "old").env("\u{c9}", "new").env("\u{d7}", "x");
+        let block = String::from_utf16(&environment(&command).expect("a block")).expect("text");
+        let names: Vec<&str> =
+            block.split('\0').filter(|entry| !entry.is_empty()).map(|entry| entry.split('=').next().unwrap_or_default()).collect();
+        assert_eq!(names.iter().filter(|name| name.to_lowercase() == "\u{e9}").count(), 1);
+        assert!(block.contains("=new") && !block.contains("old"));
+        assert!(names.windows(2).all(|pair| by_name(OsStr::new(pair[0]), OsStr::new(pair[1])) != Ordering::Greater));
     }
 
     /// A child is in Cue's job as soon as there is one, and runs to its end with the arguments and environment it was given.
