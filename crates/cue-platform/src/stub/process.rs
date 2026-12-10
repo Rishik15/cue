@@ -1,9 +1,9 @@
 //! File: stub/process.rs
 //! Purpose: The child-process twins for development on Linux.
-//! Contents: end_with_parent; ProcessExit; end_self.
+//! Contents: end_with_parent; spawn_suspended / tie_and_resume; ProcessExit; end_self.
 
 use std::io;
-use std::process::Child;
+use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 /// How often a process is looked at. shortcut: polled, as std has no bounded wait and this target only runs tests; upgrade to a pidfd if Cue ships here.
@@ -12,6 +12,16 @@ pub(super) const LOOK: Duration = Duration::from_millis(5);
 /// Twin of the Windows `end_with_parent`: true, nothing to tie.
 pub fn end_with_parent(_child: &Child) -> bool {
     true
+}
+
+/// Twin of the Windows `spawn_suspended`: the child runs at once, as there is no job here for it to wait for. Return: it, or why it did not start.
+pub fn spawn_suspended(command: &mut Command) -> io::Result<Child> {
+    command.spawn()
+}
+
+/// Twin of the Windows `tie_and_resume`: nothing to tie or resume.
+pub fn tie_and_resume(_child: &Child) -> io::Result<()> {
+    Ok(())
 }
 
 /// Twin of the Windows `ProcessExit`: the child's process id.

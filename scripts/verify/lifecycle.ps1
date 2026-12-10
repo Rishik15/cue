@@ -1,5 +1,5 @@
 # File: scripts/verify/lifecycle.ps1
-# Purpose: the hard check that stays on every pull request: the release app starts, shows its tray, opens and closes settings repeatedly, ends with only its own process, and leaves no orphan process when it is ended while settings is open. It asserts states and process counts, never memory or CPU numbers (those are tracked by bench). With -Gpui it checks cue-gpui, which has no settings window yet: it starts, shows its tray and is one process at idle; a second launch exits and opens the Search window in the first, closing that last window leaves the process resident, and it reopens, $Cycles times; a window in its own process (the Kit, `--open-kit`) opens, closes, is killed, fails to start and is replaced five times in a row without harm to the resident one, and goes with it when it is killed or quits; `--quit` ends it with no process left.
+# Purpose: the hard check that stays on every pull request: the release app starts, shows its tray, opens and closes settings repeatedly, ends with only its own process, and leaves no orphan process when it is ended while settings is open. It asserts states and process counts, never memory or CPU numbers (those are tracked by bench). With -Gpui it checks cue-gpui, which has no settings window yet: it starts, shows its tray and is one process at idle; a second launch exits and opens the Search window in the first, closing that last window leaves the process resident, and it reopens, $Cycles times; a window in its own process (the Kit, `--open-kit`) opens, closes, is killed, fails to start and is asked for five times at once without harm to the resident one, and goes with it when it is killed or quits; `--quit` ends it with no process left.
 # Contents: Test-Settings (repeated open and close, close and reopen at once), Test-Resident (-Gpui: second launch, close the last window, reopen), Get-Surface, Open-Surface, Wait-Surface, Wait-NoSurface (-Gpui: the window processes), Test-Surfaces, Test-FailedStart, Test-ParentDeath (-Gpui: what can happen to them), Stop-Gpui (-Gpui: the explicit quit), Start-App, user data set aside (Enter-UserData), start, Test-Settings or Test-Resident, end, orphan check, verdict.
 # Usage: pwsh scripts/verify/lifecycle.ps1 [-Exe path] [-Cycles 3] [-Gpui]   (build first: cue.ps1 release, or scripts/gpui.ps1 for -Gpui with -Exe target\release\cue-gpui.exe)
 param(
@@ -78,7 +78,7 @@ function Wait-NoSurface($name) {
   Check $name (-not $p.HasExited)
 }
 
-# A window in its own process: opened and closed by its own close button (WM_CLOSE), killed, and opened five times at once; after each the resident app runs and the next open works. A window process started by hand opens nothing.
+# A window in its own process: opened and closed by its own close button (WM_CLOSE), killed, and asked for five times at once; after each the resident app runs and the next open works. Requests that come together may count as one (the event that carries them resets itself), so five of them promise one window, no orphan and no hang, not five opens. A window process started by hand opens nothing.
 function Test-Surfaces {
   $child = Open-Surface "first open"
   Check "a window opens in its own process" ((Snapshot $p.Id $true).Procs -eq 2)
@@ -88,11 +88,11 @@ function Test-Surfaces {
   Stop-Process -Id $child.Id -Force
   Wait-NoSurface "killing the window's process leaves the app running"
   $askers = @(1..5 | ForEach-Object { Start-Process $Exe -ArgumentList "--open-kit" -PassThru })
-  $null = Await "five --open-kit launches to exit" { @($askers | Where-Object { -not $_.HasExited }).Count -eq 0 } 15000
-  $null = Wait-Surface "five rapid opens"
-  $null = Wait-Stable "the process count to settle after five rapid opens" { (Snapshot $p.Id $true).Procs } 0 30000
-  Check "five rapid opens leave one window process" ((Snapshot $p.Id $true).Procs -eq 2 -and @(Get-Process cue-gpui -ErrorAction SilentlyContinue).Count -eq 2)
-  Stop-Process -Id (Wait-Surface "after five rapid opens").Id -Force
+  $null = Await "five --open-kit launches at once to exit" { @($askers | Where-Object { -not $_.HasExited }).Count -eq 0 } 15000
+  $null = Wait-Surface "five open requests at once"
+  $null = Wait-Stable "the process count to settle after five open requests at once" { (Snapshot $p.Id $true).Procs } 0 30000
+  Check "five open requests at once (may coalesce): one window, no orphan, no hang" ((Snapshot $p.Id $true).Procs -eq 2 -and @(Get-Process cue-gpui -ErrorAction SilentlyContinue).Count -eq 2)
+  Stop-Process -Id (Wait-Surface "after five open requests at once").Id -Force
   Wait-NoSurface "the last window's process is gone"
   $lone = Start-Process $Exe -ArgumentList "--window", "kit" -PassThru
   $null = Await "a window process started by hand to exit" { $lone.HasExited } 15000

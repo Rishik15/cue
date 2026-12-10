@@ -1,5 +1,5 @@
 //! File: surface/parent.rs
-//! Purpose: The parent's side of a surface: start the child, tie it to Cue, connect, hand its messages on, and leave no process behind however it ends. Nothing here blocks the caller: each surface has one thread that starts the child and reads its pipe, and one that writes.
+//! Purpose: The parent's side of a surface: start the child tied to Cue, connect, hand its messages on, and leave no process behind however it ends. Nothing here blocks the caller: each surface has one thread that starts the child and reads its pipe, and one that writes.
 //! Contents: Update — what the owner is told; Held / Hold — the child and its pipe while its surface lives, with why it was ended; Surface — one surface (open / ask; dropping it ends the child); run / finish / serve — its thread; Surfaces — the one surface up, under its generation (open / close).
 
 use std::io;
@@ -142,7 +142,7 @@ fn finish(status: Option<Option<ExitStatus>>, shown: bool, why: Option<Result<()
     }
 }
 
-/// Starts the child, ties it to Cue, connects and hands its messages on until the pipe closes. Between the start and the tie a dying Cue leaves the child untied; it ends by itself then, because the first thing it does is watch the pipe (`child::attach`). Inputs: as `run`, and the handler of a message. Return: Ok when the child closed the pipe, otherwise what went wrong.
+/// Starts the child tied to Cue, connects and hands its messages on until the pipe closes. The child runs nothing before it is tied. shortcut: a Cue killed between creating the child and tying it leaves it suspended for good, having run nothing; create it inside the job once std's `spawn_with_attributes` is stable. Inputs: as `run`, and the handler of a message. Return: Ok when the child closed the pipe, otherwise what went wrong.
 fn serve(mut command: Command, id: u64, inbox: Inbox<Vec<u8>>, hold: &Arc<Hold>, on: impl FnMut(Told)) -> Result<(), String> {
     let key = random_key()?;
     let server = PipeServer::create(&key).map_err(|e| format!("its pipe could not be made: {e}"))?;
@@ -150,12 +150,9 @@ fn serve(mut command: Command, id: u64, inbox: Inbox<Vec<u8>>, hold: &Arc<Hold>,
     if hold.why().is_some() {
         return Ok(());
     }
-    let process = Process::start(&mut command).map_err(|e| format!("its process did not start: {e}"))?;
-    let (tied, pid, exit) = (process.tied(), process.id(), process.exit());
+    let process = Process::start_tied(&mut command, REAP).map_err(|e| format!("its process did not start: {e}"))?;
+    let (pid, exit) = (process.id(), process.exit());
     hold.keep(process);
-    if !tied {
-        return Err("Windows would not tie its process to Cue, so it was stopped".into());
-    }
     let exit = exit.map_err(|e| format!("its process cannot be watched: {e}"))?;
     let end = server.accept(&exit, pid, CONNECT).map_err(|e| format!("its process did not connect: {e}"))?;
     let mut writer = end.other().map_err(|e| format!("its pipe cannot be written: {e}"))?;

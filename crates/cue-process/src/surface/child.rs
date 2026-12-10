@@ -25,7 +25,7 @@ pub struct Peer {
     out: Outbox<Vec<u8>>,
 }
 
-/// Connects to the parent that started this process; from then on this process ends when the pipe does. It must be the first thing the process does: a parent that dies before it tied this process to itself leaves only this watch to end it, whatever stalls later, and one that has died already has no pipe to connect to. Return: the attached process, or why it has no surface: it was not started by Cue, or Cue is gone.
+/// Connects to the parent that started this process; from then on this process ends when the pipe does. It must be the first thing the process does: where the OS has no job to tie it to its parent only this watch ends it, whatever stalls later, and a parent that has died already has no pipe to connect to. Return: the attached process, or why it has no surface: it was not started by Cue, or Cue is gone.
 pub fn attach() -> Result<Attached, String> {
     let key = std::env::var(PIPE).map_err(|_| "only Cue starts a window's process")?;
     let end = PipeEnd::to_parent(&key).map_err(|e| format!("no pipe to Cue: {e}"))?;

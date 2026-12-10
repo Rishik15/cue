@@ -377,9 +377,9 @@ fn kill_parent(what: &str) {
     assert!(ended(&seen, SOON), "the child is still there");
 }
 
-/// A parent that dies between starting its child and tying it leaves no child, though the child is stuck in its start: the child's own watch ends it, whether the parent died after the child attached or before.
+/// A running child that nothing ties to its parent ends with it, though it is stuck in its start: its own watch ends it, whether the parent died after the child attached or before.
 #[test]
-fn a_parent_killed_before_the_tie_leaves_no_child() {
+fn an_untied_child_ends_with_its_parent() {
     for what in ["stalled", "late"] {
         let ((witness, at), key) = (witness(), random_key().expect("a key"));
         let mut command = child(&format!("untied parent of {what}"));
