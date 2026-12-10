@@ -2,7 +2,7 @@
 //! Purpose: Windows in processes of their own (ADR 0034), both sides of `cue_process::surface`: the resident process opens one (`open`), and this executable started with `--window <role>` is that window's process (`run`), which claims no instance, tray or keyboard.
 //! Contents: SURFACES — the one such window up; open — start one; report — log what became of it; run — the child's whole life.
 
-use cue_process::surface::{join, Surfaces, Told, Update};
+use cue_process::surface::{attach, Surfaces, Told, Update};
 use cue_runtime::log::note;
 use gpui_kit::{GraphicalEnvironment, WindowingRequest};
 
@@ -27,11 +27,12 @@ fn report(id: u64, update: Update) {
     }
 }
 
-/// The life of a window's process: Cue's log and settings, the go-ahead from the Cue that started it, then GPUI with the one window until it closes. Input: the word after `--window`. Return: Err with the reason when it is no role or this process was not started by a running Cue.
+/// The life of a window's process: the watch on the Cue that started it, before anything that can stall; Cue's log and settings, the go-ahead, then GPUI with the one window until it closes. Input: the word after `--window`. Return: Err with the reason when it is no role or this process was not started by a running Cue.
 pub fn run(role: Option<&str>) -> Result<(), String> {
     let role = role.and_then(Role::parse).ok_or("--window needs a window's name")?;
+    let attached = attach()?;
     cue_lib::host::start("cue.log")?;
-    let peer = join().inspect_err(|e| note(&format!("surface: {} not opened: {e}", role.name())))?;
+    let peer = attached.join()?;
     let windowing = WindowingRequest::Windowed(GraphicalEnvironment::detect());
     gpui_kit::application().with_quit_mode(gpui_kit::QuitMode::Explicit).with_windowing(windowing).run(move |cx| {
         let shown = match role {

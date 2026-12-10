@@ -1,6 +1,6 @@
 //! File: surface/mod.rs
 //! Purpose: A surface: one window in its own short-lived process (ADR 0034), the same executable started with `--window <role>`. The parent starts it, talks to it over one named pipe and always cleans it up; the child shows the window and ends with it.
-//! Contents: Role — which window a child shows; Ask / Told — the messages to and from the child; PIPE — where the child finds the pipe; the limits; Surfaces / Update (`parent`) — the parent's side; Peer / join (`child`) — the child's side; `wire` — the frames.
+//! Contents: Role — which window a child shows; Ask / Told — the messages to and from the child; PIPE — where the child finds the pipe; the limits; Surfaces / Update (`parent`) — the parent's side; Attached / attach / Peer (`child`) — the child's side; `wire` — the frames.
 //! Neither side waits without a limit except for the next message of a window that is up, asleep in the kernel. Every message names its surface's generation, and one of another generation is dropped.
 
 mod child;
@@ -11,14 +11,14 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-pub use child::{join, Peer};
+pub use child::{attach, Attached, Peer};
 pub use parent::{Surfaces, Update};
 
 /// The environment variable that gives the child its pipe's key: not on the command line, which any process may list.
 const PIPE: &str = "CUE_SURFACE_PIPE";
 /// The longest a child may take to start and connect. Generous: the first start after an update is scanned by the antivirus.
 const CONNECT: Duration = Duration::from_secs(10);
-/// The longest wait for the other side's first message.
+/// The longest wait for the other side's first message; the child's comes once its app has started and its window is up.
 const FIRST: Duration = Duration::from_secs(10);
 /// The longest a started frame may stall, reading or writing.
 const STALL: Duration = Duration::from_secs(2);

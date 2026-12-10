@@ -1,6 +1,6 @@
 //! File: win/pipe.rs
 //! Purpose: The named pipe between Cue and one child process: local, one connection, open to the current user alone, each side checking by process id that the other is who it should be. Every wait has a limit and sleeps in the kernel (overlapped I/O, so a blocked read never holds up a write on the same pipe).
-//! Contents: path — a pipe's full name; os_error — a Win32 failure as an io::Error; millis — a limit for the kernel; user_sid — the current user's SID; Descriptor — the access list for that user; PipeServer — Cue's side before the child connects (create / accept); PipeEnd — one direction's hold on the connection (to_parent / other / read_within / write_within); tests.
+//! Contents: path — a pipe's full name; os_error — a Win32 failure as an io::Error; millis — a limit for the kernel; user_sid — the current user's SID; Descriptor — the access list for that user; PipeServer — Cue's side before the child connects (create / accept); event — a new event; Connection — the pipe and its cut; PipeEnd — one direction's hold on the connection (to_parent / other / cut / read_within / write_within); tests.
 
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use windows::core::{Error, Owned, HSTRING, PWSTR};
 use windows::Win32::Foundation::{
-    ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE, HLOCAL, WAIT_OBJECT_0, WAIT_TIMEOUT,
-    WIN32_ERROR,
+    ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE, HLOCAL, WAIT_EVENT, WAIT_OBJECT_0,
+    WAIT_TIMEOUT, WIN32_ERROR,
 };
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -24,7 +24,7 @@ use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE,
     PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
-use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcess, OpenProcessToken, WaitForMultipleObjects, INFINITE};
+use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcess, OpenProcessToken, SetEvent, WaitForMultipleObjects, INFINITE};
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
 use super::process::{process_parents, ProcessExit};
@@ -106,7 +106,7 @@ impl PipeServer {
 
     /// Waits for the child to connect. Inputs: the child's end (a child that dies first is noticed at once), its process id and the limit. Return: the connection, or why there is none: the time ran out, the child ended, or another process took the one connection. Safety: the pipe is open for the call.
     pub fn accept(self, child: &ProcessExit, pid: u32, limit: Duration) -> io::Result<PipeEnd> {
-        let mut end = PipeEnd::new(Arc::new(self.0))?;
+        let mut end = PipeEnd::new(self.0)?;
         end.transfer(Some(limit), Some(child), |pipe, overlapped| match unsafe { ConnectNamedPipe(pipe, Some(overlapped)) } {
             Err(e) if e.code() == ERROR_PIPE_CONNECTED.to_hresult() => Ok(false),
             other => other.map(|()| true),
@@ -120,17 +120,28 @@ impl PipeServer {
     }
 }
 
+/// A new event that stays signalled once set. Return: it, or why not. Safety: the new handle is owned at once.
+fn event() -> io::Result<OwnedHandle> {
+    let event = unsafe { CreateEventW(None, true, false, None) }.map_err(|e| os_error(&e))?;
+    Ok(unsafe { OwnedHandle::from_raw_handle(event.0) })
+}
+
+/// A connected pipe with the event that cuts it.
+struct Connection {
+    pipe: OwnedHandle,
+    cut: OwnedHandle,
+}
+
 /// One thread's hold on a connected pipe: one thread reads through its own, another writes through `other`.
 pub struct PipeEnd {
-    pipe: Arc<OwnedHandle>,
+    connection: Arc<Connection>,
     event: OwnedHandle,
 }
 
 impl PipeEnd {
-    /// A hold on `pipe` with its own event. Return: it, or why the event could not be made. Safety: the new handle is owned at once.
-    fn new(pipe: Arc<OwnedHandle>) -> io::Result<Self> {
-        let event = unsafe { CreateEventW(None, true, false, None) }.map_err(|e| os_error(&e))?;
-        Ok(PipeEnd { pipe, event: unsafe { OwnedHandle::from_raw_handle(event.0) } })
+    /// The first hold on `pipe`. Return: it, or why its events could not be made.
+    fn new(pipe: OwnedHandle) -> io::Result<Self> {
+        Ok(PipeEnd { connection: Arc::new(Connection { pipe, cut: event()? }), event: event()? })
     }
 
     /// Connects this child to pipe `key` and checks that the process behind it is the one that started this one. Return: the connection, or why not. Safety: the new handle is owned at once; the server may identify this process but not act as it.
@@ -138,7 +149,7 @@ impl PipeEnd {
         let (access, flags) = (GENERIC_READ | GENERIC_WRITE, FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION);
         let opened = unsafe { CreateFileW(&path(key)?, access.0, FILE_SHARE_NONE, None, OPEN_EXISTING, flags, None) };
         let pipe = opened.map_err(|e| os_error(&e))?;
-        let end = PipeEnd::new(Arc::new(unsafe { OwnedHandle::from_raw_handle(pipe.0) }))?;
+        let end = PipeEnd::new(unsafe { OwnedHandle::from_raw_handle(pipe.0) })?;
         let mut server = 0;
         unsafe { GetNamedPipeServerProcessId(end.handle(), &mut server) }.map_err(|e| os_error(&e))?;
         let parent = process_parents().and_then(|parents| parents.get(&std::process::id()).copied());
@@ -150,15 +161,20 @@ impl PipeEnd {
 
     /// A second hold on the same connection, for the thread of the other direction. Return: it, or why not.
     pub fn other(&self) -> io::Result<Self> {
-        PipeEnd::new(self.pipe.clone())
+        Ok(PipeEnd { connection: self.connection.clone(), event: event()? })
+    }
+
+    /// Cuts the connection from any thread: what waits on any hold of this side fails with ConnectionAborted at once, and so does everything after. Safety: the event is open as long as `self`.
+    pub fn cut(&self) {
+        let _ = unsafe { SetEvent(HANDLE(self.connection.cut.as_raw_handle())) };
     }
 
     /// The pipe's handle, open as long as `self`.
     fn handle(&self) -> HANDLE {
-        HANDLE(self.pipe.as_raw_handle())
+        HANDLE(self.connection.pipe.as_raw_handle())
     }
 
-    /// Runs one overlapped call to its end. Inputs: the limit (None: none), a child whose end also stops the wait, and the call (it returns false when it was already complete and signals nothing). Return: the bytes moved, TimedOut, UnexpectedEof when the child ended, or Windows' failure. Safety: a call that did not finish in time is cancelled and waited for, so Windows never touches `overlapped` or the caller's buffer after this returns.
+    /// Runs one overlapped call to its end. Inputs: the limit (None: none), a child whose end also stops the wait, and the call (it returns false when it was already complete and signals nothing). Return: the bytes moved, ConnectionAborted once the pipe was cut, TimedOut, UnexpectedEof when the child ended, or Windows' failure. Safety: a call that did not finish in time is cancelled and waited for, so Windows never touches `overlapped` or the caller's buffer after this returns.
     fn transfer(
         &mut self,
         limit: Option<Duration>,
@@ -172,17 +188,19 @@ impl PipeEnd {
             Err(e) if e.code() != ERROR_IO_PENDING.to_hresult() => return Err(os_error(&e)),
             _ => {}
         }
-        let waits = [event, child.map_or(event, ProcessExit::handle)];
-        let count = 1 + usize::from(child.is_some());
+        let done = WAIT_EVENT(WAIT_OBJECT_0.0 + 1);
+        let waits = [HANDLE(self.connection.cut.as_raw_handle()), event, child.map_or(event, ProcessExit::handle)];
+        let count = 2 + usize::from(child.is_some());
         let ended = unsafe { WaitForMultipleObjects(&waits[..count], false, limit.map_or(INFINITE, millis)) };
-        if ended != WAIT_OBJECT_0 {
+        if ended != done {
             let _ = unsafe { CancelIoEx(self.handle(), Some(&overlapped)) };
         }
         let mut moved = 0;
         match unsafe { GetOverlappedResult(self.handle(), &overlapped, &mut moved, true) } {
+            _ if ended == WAIT_OBJECT_0 => Err(io::ErrorKind::ConnectionAborted.into()),
             Ok(()) => Ok(moved as usize),
             Err(_) if ended == WAIT_TIMEOUT => Err(io::ErrorKind::TimedOut.into()),
-            Err(_) if ended != WAIT_OBJECT_0 => Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the process ended")),
+            Err(_) if ended != done => Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the process ended")),
             Err(e) => Err(os_error(&e)),
         }
     }
@@ -273,6 +291,28 @@ mod tests {
         assert_eq!(accept(Duration::from_millis(50)), Err(io::ErrorKind::TimedOut));
         child.kill().unwrap();
         assert_eq!(accept(Duration::from_secs(20)), Err(io::ErrorKind::UnexpectedEof));
+        child.wait().unwrap();
+    }
+
+    /// A cut releases a read that waits without a limit, and fails the next read and write too, although the other side is still connected.
+    #[test]
+    fn a_cut_pipe_releases_its_reader() {
+        let mut child = idle();
+        let key = random_key().unwrap();
+        let server = PipeServer::create(&key).unwrap();
+        let _client = std::fs::OpenOptions::new().read(true).write(true).open(path(&key).unwrap().to_string()).unwrap();
+        let mut end = server.accept(&ProcessExit::of(&child).unwrap(), std::process::id(), Duration::from_secs(5)).unwrap();
+        let cutter = end.other().unwrap();
+        let cutting = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            cutter.cut();
+        });
+        for _ in 0..2 {
+            assert!(end.read_within(&mut [0], None).is_err_and(|e| e.kind() == io::ErrorKind::ConnectionAborted));
+        }
+        assert!(end.write_within(&[0], Duration::from_secs(5)).is_err_and(|e| e.kind() == io::ErrorKind::ConnectionAborted));
+        cutting.join().unwrap();
+        child.kill().unwrap();
         child.wait().unwrap();
     }
 }

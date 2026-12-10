@@ -1,9 +1,10 @@
 //! File: stub/pipe.rs
 //! Purpose: The twin of the Windows pipe on a Unix socket, for development on Linux: the same calls, limits and failures over a real connection.
-//! Contents: path; as_pipe; PipeServer (create / accept); PipeEnd (to_parent / other / read_within / write_within).
+//! Contents: path; as_pipe; PipeServer (create / accept); PipeEnd (to_parent / other / cut / read_within / write_within).
 //! shortcut: the socket is not restricted to the user and no process id is checked, upgrade with peer credentials if Cue ships here.
 
 use std::io::{self, Read, Write};
+use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -76,6 +77,11 @@ impl PipeEnd {
     /// A second hold on the same connection, for the thread of the other direction. Return: it, or why not.
     pub fn other(&self) -> io::Result<Self> {
         self.0.try_clone().map(PipeEnd)
+    }
+
+    /// Cuts the connection from any thread: a read that waits, on any hold, ends at once, and a write fails.
+    pub fn cut(&self) {
+        let _ = self.0.shutdown(Shutdown::Both);
     }
 
     /// Reads what has arrived, waiting for at most `limit` (None: until something does). Input: the buffer. Return: the bytes read, 0 once the other side is gone, or the failure.

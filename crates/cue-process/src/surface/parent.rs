@@ -1,13 +1,13 @@
 //! File: surface/parent.rs
 //! Purpose: The parent's side of a surface: start the child, tie it to Cue, connect, hand its messages on, and leave no process behind however it ends. Nothing here blocks the caller: each surface has one thread that starts the child and reads its pipe, and one that writes.
-//! Contents: Update — what the owner is told; Held / Hold — the child while its surface lives, with why it was ended; Surface — one surface (open / ask; dropping it ends the child); run / serve / finish — its thread; unwritten — a failed write; Surfaces — the one surface up, under its generation (open / close).
+//! Contents: Update — what the owner is told; Held / Hold — the child and its pipe while its surface lives, with why it was ended; Surface — one surface (open / ask; dropping it ends the child); run / finish / serve — its thread; Surfaces — the one surface up, under its generation (open / close).
 
 use std::io;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use cue_platform::{random_key, PipeServer};
+use cue_platform::{random_key, PipeEnd, PipeServer};
 use cue_runtime::lock::lock;
 use cue_runtime::log::note;
 
@@ -25,10 +25,11 @@ pub enum Update {
     Ended(Result<(), String>),
 }
 
-/// The child of a surface and why the surface was ended, once it was.
+/// The child of a surface, a hold on its pipe once it connected, and why the surface was ended, once it was.
 #[derive(Default)]
 struct Held {
     process: Option<Process>,
+    pipe: Option<PipeEnd>,
     why: Option<Result<(), String>>,
 }
 
@@ -37,12 +38,15 @@ struct Held {
 struct Hold(Mutex<Held>);
 
 impl Hold {
-    /// Ends the surface: the child is told to end, now or as soon as it has started. Input: why (the first reason stays): Ok when Cue closes it.
+    /// Ends the surface: the child is told to end, now or as soon as it has started, and its pipe is cut, so its threads stop waiting for a child that does not end. Input: why (the first reason stays): Ok when Cue closes it.
     fn end(&self, why: Result<(), String>) {
         let mut held = lock(&self.0);
         held.why.get_or_insert(why);
         if let Some(process) = &mut held.process {
             process.terminate();
+        }
+        if let Some(pipe) = &held.pipe {
+            pipe.cut();
         }
     }
 
@@ -55,14 +59,25 @@ impl Hold {
         held.process = Some(process);
     }
 
+    /// Keeps a hold on the pipe of the child that connected; when the surface was ended meanwhile the pipe is cut.
+    fn connected(&self, pipe: PipeEnd) {
+        let mut held = lock(&self.0);
+        if held.why.is_some() {
+            pipe.cut();
+        }
+        held.pipe = Some(pipe);
+    }
+
     /// Why the surface was ended, None while nobody has ended it.
     fn why(&self) -> Option<Result<(), String>> {
         lock(&self.0).why.clone()
     }
 
-    /// Takes the child to reap it.
+    /// Lets go of the pipe and takes the child to reap it.
     fn take(&self) -> Option<Process> {
-        lock(&self.0).process.take()
+        let mut held = lock(&self.0);
+        held.pipe = None;
+        held.process.take()
     }
 }
 
@@ -102,35 +117,32 @@ impl Surface {
     }
 }
 
-/// A surface's thread: serves it, then makes sure its process is gone. Inputs: as `Surface::open`, the writer's end of its queue and its child. Return: how it ended, for `Update::Ended`.
+/// A surface's thread: serves it, ends it when that failed, then makes sure its process is gone. Inputs: as `Surface::open`, the writer's end of its queue and its child. Return: how it ended, for `Update::Ended`.
 fn run(command: Command, id: u64, inbox: Inbox<Vec<u8>>, hold: &Arc<Hold>, on: &impl Fn(Update)) -> Result<(), String> {
     let mut shown = false;
     let served = serve(command, id, inbox, hold, |told| {
         shown = true;
         on(Update::Told(told));
     });
-    let started = hold.take();
-    let grace = if served.is_ok() { GRACE } else { Duration::ZERO };
-    let status = started.map(|process| process.reap(grace, REAP));
-    finish(served, status, shown, hold.why())
+    if served.is_err() {
+        hold.end(served);
+    }
+    let grace = if hold.why().is_none() { GRACE } else { Duration::ZERO };
+    let status = hold.take().map(|process| process.reap(grace, REAP));
+    finish(status, shown, hold.why())
 }
 
-/// How a surface ended. Inputs: how serving it went, the child's end (None: it never started; Some(None): it is still there), whether its window was up and why it was ended, if it was. Return: Ok when the window closed or Cue closed it, otherwise the first thing that went wrong.
-fn finish(
-    served: Result<(), String>,
-    status: Option<Option<ExitStatus>>,
-    shown: bool,
-    why: Option<Result<(), String>>,
-) -> Result<(), String> {
-    match status {
-        Some(None) => Err("its process did not end".into()),
-        Some(Some(status)) if shown && status.success() => Ok(()),
-        Some(Some(status)) => why.unwrap_or(served.and(Err(format!("its process ended early ({status})")))),
-        None => why.unwrap_or(served),
+/// How a surface ended. Inputs: the child's end (None: it never started; Some(None): it is still there), whether its window was up and why the surface was ended, if it was. Return: Ok when the window closed or Cue closed it, otherwise the first thing that went wrong; a good exit code never hides a failure.
+fn finish(status: Option<Option<ExitStatus>>, shown: bool, why: Option<Result<(), String>>) -> Result<(), String> {
+    match (status, why) {
+        (Some(None), _) => Err("its process did not end".into()),
+        (_, Some(why)) => why,
+        (Some(Some(status)), None) if !(shown && status.success()) => Err(format!("its process ended early ({status})")),
+        _ => Ok(()),
     }
 }
 
-/// Starts the child, ties it to Cue, connects and hands its messages on until the pipe closes. Between the start and the tie a dying Cue leaves the child untied; it ends by itself then, because it shows nothing before `Ask::Open` and ends when the pipe closes. Inputs: as `run`, and the handler of a message. Return: Ok when the child closed the pipe, otherwise what went wrong.
+/// Starts the child, ties it to Cue, connects and hands its messages on until the pipe closes. Between the start and the tie a dying Cue leaves the child untied; it ends by itself then, because the first thing it does is watch the pipe (`child::attach`). Inputs: as `run`, and the handler of a message. Return: Ok when the child closed the pipe, otherwise what went wrong.
 fn serve(mut command: Command, id: u64, inbox: Inbox<Vec<u8>>, hold: &Arc<Hold>, on: impl FnMut(Told)) -> Result<(), String> {
     let key = random_key()?;
     let server = PipeServer::create(&key).map_err(|e| format!("its pipe could not be made: {e}"))?;
@@ -147,17 +159,12 @@ fn serve(mut command: Command, id: u64, inbox: Inbox<Vec<u8>>, hold: &Arc<Hold>,
     let exit = exit.map_err(|e| format!("its process cannot be watched: {e}"))?;
     let end = server.accept(&exit, pid, CONNECT).map_err(|e| format!("its process did not connect: {e}"))?;
     let mut writer = end.other().map_err(|e| format!("its pipe cannot be written: {e}"))?;
-    let stuck = hold.clone();
-    let send = move || inbox.write_all(|frame| write(&mut writer, frame), |e| unwritten(&e, &stuck));
+    hold.connected(end.other().map_err(|e| format!("its pipe cannot be cut: {e}"))?);
+    let deaf = hold.clone();
+    let stopped = move |e| deaf.end(Err(format!("its process stopped reading: {e}")));
+    let send = move || inbox.write_all(|frame| write(&mut writer, frame), stopped);
     pipe_thread("surface-tx", send).map_err(|e| format!("its writer did not start: {e}"))?;
     Reader::new(end).listen(id, Some(FIRST), on).map_err(|e| format!("its messages failed: {e}"))
-}
-
-/// A message could not be written. A child that has gone is left to the reading side, which knows how it ended; any other failure (it stopped reading) ends the surface. Inputs: the failure and the child.
-fn unwritten(e: &io::Error, hold: &Hold) {
-    if e.kind() != io::ErrorKind::BrokenPipe {
-        hold.end(Err(format!("its process stopped reading: {e}")));
-    }
 }
 
 /// The surface up and the generation of the last one opened.
@@ -182,7 +189,7 @@ impl Surfaces {
         Surfaces(Mutex::new(Current { last: 0, up: None }))
     }
 
-    /// Opens a window of `role` in its own process, this executable started again, ending the one up. It returns at once. Inputs: the role and the owner's handler, told the generation with each update on the surface's thread; an ended surface that was replaced is not reported. Return: the generation, or why the surface could not start.
+    /// Opens a window of `role` in its own process, this executable started again, ending the one up. It returns at once. Inputs: the role and the owner's handler, told the generation with each update on the surface's thread; once this returns, nothing of a replaced surface reaches its handler. The handler runs while the surfaces are locked, so it only passes the update on and never calls back into them. Return: the generation, or why the surface could not start.
     pub fn open(&'static self, role: Role, on: fn(u64, Update)) -> Result<u64, String> {
         let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
         command.args(["--window", role.name()]);
@@ -205,16 +212,14 @@ impl Surfaces {
         lock(&self.0).up = None;
     }
 
-    /// Hands an update on unless a newer surface has replaced its own, forgetting a surface that ended. Inputs: the generation, the update and the owner's handler.
+    /// Hands an update on unless a newer surface has replaced its own, forgetting a surface that ended. The lock is held through the handler, so no replacement comes between the check and the delivery. Inputs: the generation, the update and the owner's handler.
     fn update(&self, id: u64, update: Update, on: &impl Fn(u64, Update)) {
-        {
-            let mut current = lock(&self.0);
-            if current.last != id {
-                return note(&format!("surface: {id} was replaced, an update of it was dropped"));
-            }
-            if matches!(update, Update::Ended(_)) {
-                current.up = None;
-            }
+        let mut current = lock(&self.0);
+        if current.last != id {
+            return note(&format!("surface: {id} was replaced, an update of it was dropped"));
+        }
+        if matches!(update, Update::Ended(_)) {
+            current.up = None;
         }
         on(id, update);
     }
