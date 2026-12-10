@@ -114,8 +114,8 @@ pub struct KitView {
     page: ScrollHandle,
 }
 
-/// Opens the Kit window, or quits when it cannot be built (nothing else would keep the process reachable). Input: the app.
-pub fn open(cx: &mut App) {
+/// Opens the Kit window, or quits when it cannot be built (nothing else would keep the process reachable). Input: the app. Return: whether it is up.
+pub fn open(cx: &mut App) -> bool {
     let (mode, family, dark) = host::theme();
     let view = KitView {
         t: tokens(&mode, &family, dark),
@@ -131,10 +131,12 @@ pub fn open(cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(WINDOW.0), px(WINDOW.1)), cx);
     let titlebar = Some(TitlebarOptions { title: Some(TITLE.into()), ..TitlebarOptions::default() });
     let opts = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), titlebar, ..WindowOptions::default() };
-    if let Err(e) = gpui_kit::open_window(opts, cx, |_, cx| cx.new(|_| view)) {
+    let built = gpui_kit::open_window(opts, cx, |_, cx| cx.new(|_| view));
+    if let Err(e) = &built {
         note(&format!("gpui: the Kit window could not be built: {e}"));
         cx.quit();
     }
+    built.is_ok()
 }
 
 /// The modes of the Shortcut behavior select.

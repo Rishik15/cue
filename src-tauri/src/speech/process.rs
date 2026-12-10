@@ -1,14 +1,16 @@
 //! File: speech/process.rs
 //! Purpose: The speech worker as a child process: start it, talk to it over its pipes without ever blocking the caller, stop it.
 //! Contents: Worker — the process plus a writer thread (so a busy worker never stalls the speech thread; its queue holds a bounded amount of
-//! audio) and a reader thread (replies arrive through a callback; `None` means the pipe closed); Queue — the bound on that audio; Refused — why a request was not queued; SpawnError — why a worker did not start (its Display is the one user message); spawn — start one (`spawn_command` for any command); send / kill;
-//! threads — inference thread count.
+//! audio) and a reader thread (replies arrive through a callback; `None` means the pipe closed); samples — what a queued request counts; SpawnError — why a worker did not start (its Display is the one user message); spawn — start one (`spawn_command` for any command); send / kill;
+//! threads — inference thread count. The child, its queue and `Refused` are `cue_process`'s, shared with the GPUI port's window processes.
 
-use std::io::{BufReader, Write};
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::io::BufReader;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, OnceLock};
+
+use cue_process::child::{pipe_thread, Process};
+pub use cue_process::queue::Refused;
+use cue_process::queue::{outbox, Outbox};
 
 use super::protocol::{read_frame, write_frame, Reply, Request};
 use crate::audio::RATE;
@@ -20,46 +22,14 @@ const MAX_QUEUED: usize = RATE as usize * 300;
 
 /// A worker process with its writer queue; killing it consumes it.
 pub struct Worker {
-    child: Child,
-    tx: Sender<(Request, Vec<f32>)>,
-    queued: Arc<Queue>,
+    process: Process,
+    out: Outbox<(Request, Vec<f32>)>,
     pub serial: u64,
 }
 
-/// How much audio waits in the writer queue, with the bound on it.
-struct Queue {
-    samples: AtomicUsize,
-    max: usize,
-}
-
-impl Queue {
-    /// An empty queue that admits at most `max` samples.
-    fn new(max: usize) -> Self {
-        Queue { samples: AtomicUsize::new(0), max }
-    }
-
-    /// Counts `n` more queued samples. Returns Full, counting nothing, when that would pass the bound.
-    fn admit(&self, n: usize) -> Result<(), Refused> {
-        if self.samples.load(Ordering::Acquire) + n > self.max {
-            return Err(Refused::Full);
-        }
-        self.samples.fetch_add(n, Ordering::AcqRel);
-        Ok(())
-    }
-
-    /// Counts `n` samples as written.
-    fn written(&self, n: usize) {
-        self.samples.fetch_sub(n, Ordering::AcqRel);
-    }
-}
-
-/// Why a request was not queued.
-#[derive(Debug, PartialEq)]
-pub enum Refused {
-    /// The writer queue is full: the worker is not reading.
-    Full,
-    /// The writer thread has ended: the worker's stdin is closed or broke, and nothing queued will ever be written.
-    Gone,
+/// How much a queued request counts against the bound: its samples. Input: the request with its audio.
+fn samples((_, audio): &(Request, Vec<f32>)) -> usize {
+    audio.len()
 }
 
 /// Inference threads: half the physical performance cores, 2 to 4; under 4 logical processors (a small PC or a two-processor virtual machine) 2, and 1 only on a single processor.
@@ -106,23 +76,6 @@ impl std::fmt::Display for SpawnError {
     }
 }
 
-/// Starts one pipe thread. Inputs: its name and body. Returns why it could not start.
-fn thread(name: &str, body: impl FnOnce() + Send + 'static) -> Result<(), SpawnError> {
-    crate::guard::spawn(name, 256 * 1024, body).map(|_| ()).map_err(SpawnError::Thread)
-}
-
-/// The writer thread's loop: sends each queued request until the queue closes or a write fails; a failed write means the worker no longer reads
-/// (its stdout may still be open, so the reader would not notice), so `on_broken` tells the session at once. Inputs: the queue, the pipe, the byte counter and the callback.
-fn write_requests(rx: &mpsc::Receiver<(Request, Vec<f32>)>, pipe: &mut impl Write, queued: &Queue, on_broken: impl FnOnce()) {
-    while let Ok((request, samples)) = rx.recv() {
-        let written = write_frame(pipe, &request, &samples);
-        queued.written(samples.len());
-        if written.is_err() {
-            return on_broken();
-        }
-    }
-}
-
 /// Starts a worker process and its two pipe threads. Inputs: its serial and the callback for its replies (`None`: the pipe closed). Returns the worker or why it could not start.
 pub fn spawn(serial: u64, on_reply: impl Fn(Option<Reply>) + Send + Sync + 'static) -> Result<Worker, SpawnError> {
     let exe = std::env::current_exe().map_err(SpawnError::Exe)?;
@@ -139,20 +92,17 @@ fn spawn_command(
     on_reply: impl Fn(Option<Reply>) + Send + Sync + 'static,
 ) -> Result<Worker, SpawnError> {
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    let mut child = command.spawn().map_err(SpawnError::Start)?;
-    crate::platform::end_with_parent(&child); // a worker stuck in a model load must not outlive Cue holding hundreds of MB
-    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-        let _ = child.kill(); // never leave a started worker behind
-        let _ = child.wait();
+    let mut process = Process::start(&mut command).map_err(SpawnError::Start)?; // tied: a worker stuck in a model load must not outlive Cue holding hundreds of MB
+    let Some((mut stdin, stdout)) = process.pipes() else {
+        process.kill(); // never leave a started worker behind
         return Err(SpawnError::Pipes);
     };
-    let (tx, rx) = mpsc::channel::<(Request, Vec<f32>)>();
-    let queued = Arc::new(Queue::new(MAX_QUEUED));
-    let counted = queued.clone();
+    let (out, queued) = outbox(MAX_QUEUED, samples);
     let on_reply = Arc::new(on_reply);
     let gone = on_reply.clone();
-    let started = thread("speech-tx", move || write_requests(&rx, &mut stdin, &counted, || gone(None))).and_then(|_| {
-        thread("speech-rx", move || {
+    let write = move || queued.write_all(|(request, audio)| write_frame(&mut stdin, request, audio), |_| gone(None));
+    let started = pipe_thread("speech-tx", write).and_then(|_| {
+        pipe_thread("speech-rx", move || {
             let mut out = BufReader::new(stdout);
             while let Ok(Some((reply, _))) = read_frame::<Reply>(&mut out) {
                 on_reply(Some(reply));
@@ -161,30 +111,22 @@ fn spawn_command(
         })
     });
     if let Err(e) = started {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(e);
+        process.kill();
+        return Err(SpawnError::Thread(e));
     }
-    Ok(Worker { child, tx, queued, serial })
+    Ok(Worker { process, out, serial })
 }
 
 impl Worker {
     /// Queues a request for the worker without blocking. Inputs: the request and its audio. Returns Full, sending nothing, when the audio
     /// already waiting is over the limit, and Gone when the writer has ended (it reported that itself; the audio is not left counted).
     pub fn send(&self, request: Request, samples: Vec<f32>) -> Result<(), Refused> {
-        let n = samples.len();
-        self.queued.admit(n)?;
-        if self.tx.send((request, samples)).is_err() {
-            self.queued.written(n);
-            return Err(Refused::Gone);
-        }
-        Ok(())
+        self.out.send((request, samples))
     }
 
     /// Ends the process and waits for it, so its memory and file handles are released when this returns.
-    pub fn kill(mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+    pub fn kill(self) {
+        self.process.kill();
     }
 }
 
@@ -206,28 +148,7 @@ pub(super) fn idle_worker(serial: u64) -> Worker {
 mod tests {
     use super::*;
     use crate::speech::protocol::{Adapter, EngineSpec, Segmented, VERSION};
-
-    /// A write that fails (the worker stopped reading) tells the session once and ends the writer, and the audio it will never write is not left counted.
-    #[test]
-    fn a_broken_pipe_is_reported_and_stops_the_writer() {
-        struct Broken;
-        impl Write for Broken {
-            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-                Err(std::io::ErrorKind::BrokenPipe.into())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        let queue = Queue::new(1000);
-        let (tx, rx) = mpsc::channel();
-        queue.admit(10).unwrap();
-        tx.send((Request::End { id: 1 }, vec![0.0; 10])).unwrap();
-        let told = std::cell::Cell::new(0);
-        write_requests(&rx, &mut Broken, &queue, || told.set(told.get() + 1));
-        assert_eq!(told.get(), 1);
-        assert!(queue.admit(1000).is_ok(), "the failed request's audio is no longer counted");
-    }
+    use std::sync::mpsc;
 
     /// PowerShell that closes its own stdin handle (the .NET console cannot) and then waits with stdout still open.
     #[cfg(windows)]
@@ -283,16 +204,10 @@ mod tests {
         worker.kill();
     }
 
-    /// The writer queue admits audio up to its bound, refuses the piece that would pass it without counting it, and admits again once the writer caught up.
+    /// The bound counts samples and is five minutes of them.
     #[test]
-    fn a_full_writer_queue_overloads_without_counting_the_refused_audio() {
-        let queue = Queue::new(100);
-        assert!(queue.admit(60).is_ok());
-        assert!(queue.admit(40).is_ok(), "exactly the bound fits");
-        assert_eq!(queue.admit(1), Err(Refused::Full));
-        queue.written(60);
-        assert!(queue.admit(60).is_ok());
-        assert_eq!(queue.admit(1), Err(Refused::Full));
+    fn the_queue_counts_samples() {
+        assert_eq!(samples(&(Request::Audio, vec![0.0; 1600])), 1600);
         assert_eq!(MAX_QUEUED, RATE as usize * 300);
     }
 

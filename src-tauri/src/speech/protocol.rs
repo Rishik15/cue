@@ -2,11 +2,12 @@
 //! Purpose: Wire format between the app and its speech worker process (pipes): one JSON header plus raw samples per frame.
 //! Contents: VERSION — the protocol revision both ends must share; Adapter / EngineSpec — how a catalog row says to wire a model's files; Request / Reply — the messages (Load, then Begin, Audio..., End per utterance; every
 //! request after Load is answered by exactly one Release); write_frame / read_frame — `[u32 json_len][json][u32 sample_count][f32 samples]`, little endian.
-//! Lengths are checked before allocating, so a corrupt pipe cannot ask for gigabytes.
+//! The JSON header is a `cue_process::frame` block; lengths are checked before allocating, so a corrupt pipe cannot ask for gigabytes.
 
 use std::borrow::Cow;
 use std::io::{self, Read, Write};
 
+use cue_process::frame::{invalid, put_block, read_block, read_u32};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 /// A reply can carry the whole text of an hour-long recording (about 60 KB), so this is generous.
@@ -140,42 +141,22 @@ pub enum Reply {
     },
 }
 
-/// An InvalidData error with this description. Input: what is wrong.
-fn invalid(what: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, what.to_string())
-}
-
 /// Writes one frame in a single write. Inputs: the output, the JSON header message and the samples.
 pub fn write_frame<T: Serialize>(out: &mut impl Write, msg: &T, samples: &[f32]) -> io::Result<()> {
     let json = serde_json::to_vec(msg)?;
     let mut buf = Vec::with_capacity(8 + json.len() + samples.len() * 4);
-    buf.extend_from_slice(&(json.len() as u32).to_le_bytes());
-    buf.extend_from_slice(&json);
+    put_block(&mut buf, &json);
     buf.extend_from_slice(&(samples.len() as u32).to_le_bytes());
     buf.extend(samples.iter().flat_map(|s| s.to_le_bytes()));
     out.write_all(&buf)?; // one write: a frame is never interleaved
     out.flush()
 }
 
-/// Reads a little-endian u32. Input: the source.
-fn read_u32(input: &mut impl Read) -> io::Result<u32> {
-    let mut b = [0u8; 4];
-    input.read_exact(&mut b)?;
-    Ok(u32::from_le_bytes(b))
-}
-
 /// `Ok(None)` is a clean end of stream (the other side closed its pipe between frames).
 pub fn read_frame<T: DeserializeOwned>(input: &mut impl Read) -> io::Result<Option<(T, Vec<f32>)>> {
-    let json_len = match read_u32(input) {
-        Ok(n) => n,
-        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
-        Err(e) => return Err(e),
+    let Some(json) = read_block(input, MAX_JSON, "header too large")? else {
+        return Ok(None);
     };
-    if json_len > MAX_JSON {
-        return Err(invalid("header too large"));
-    }
-    let mut json = vec![0u8; json_len as usize];
-    input.read_exact(&mut json)?;
     let count = read_u32(input)?;
     if count > MAX_SAMPLES {
         return Err(invalid("audio too long"));

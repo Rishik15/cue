@@ -21,5 +21,6 @@
   "too_long": "selection: Selection is too long",
   "selection_stopped": "selection: stopped",
   "selection_cancelled": "selection: cancelled ",
-  "problem": "problem: "
+  "problem": "problem: ",
+  "gpui_surface_failed": "surface: {} failed: "
 }

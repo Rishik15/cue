@@ -1,5 +1,5 @@
 # File: crates/cue-platform/Cargo.toml
-# Purpose: the OS calls shared by the Tauri app (`cue_lib`) and the GPUI port: monitors, the dark-mode setting, topmost window placement and the click-away watch. Win32 on Windows, harmless twins elsewhere. No Tauri or GPUI dependency.
+# Purpose: the OS calls shared by the Tauri app (`cue_lib`) and the GPUI port: monitors, the dark-mode setting, topmost window placement, the click-away watch, child processes tied to Cue and the named pipe to one. Win32 on Windows, harmless twins elsewhere. No Tauri or GPUI dependency.
 # Contents: [package], [dependencies], [target] Win32 dependencies, [lints].
 
 [package]
@@ -11,12 +11,21 @@ edition = "2021"
 
 [dependencies]
 cue-domain = { path = "../cue-domain" }
+getrandom = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 cue-runtime = { path = "../cue-runtime" }
 windows = { version = "0.61", features = [
   "Win32_Foundation",
+  "Win32_Globalization",
   "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_IO",
+  "Win32_System_JobObjects",
+  "Win32_System_Pipes",
   "Win32_System_Registry",
   "Win32_System_Threading",
   "Win32_UI_Accessibility",

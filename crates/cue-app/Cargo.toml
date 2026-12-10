@@ -1,5 +1,5 @@
 # File: crates/cue-app/Cargo.toml
-# Purpose: the GPUI port's executable and composition root, `cue-gpui` (Cue's dictionary Card and Search window in GPUI) on Cue's own `cue_lib`: it wires the dictionary feature (`cue-features`) to the GPUI views (`cue-ui`), owns the windows (the WindowHost), the tray, the single instance and the Win32 calls. Lints and the release profile are the workspace's, so its numbers compare with Cue's.
+# Purpose: the GPUI port's executable and composition root, `cue-gpui` (Cue's dictionary Card and Search window in GPUI) on Cue's own `cue_lib`: it starts itself again for a window of its own process (`cue-process`), wires the dictionary feature (`cue-features`) to the GPUI views (`cue-ui`), owns the windows (the WindowHost), the tray, the single instance and the Win32 calls. Lints and the release profile are the workspace's, so its numbers compare with Cue's.
 # Contents: [package], [[bin]] (keeps the exe name cue-gpui), [dependencies], [target] Win32 dependencies, [lints].
 
 [package]
@@ -18,6 +18,7 @@ cue_lib = { package = "cue", path = "../../src-tauri" }
 cue-data = { path = "../cue-data" }
 cue-domain = { path = "../cue-domain" }
 cue-platform = { path = "../cue-platform" }
+cue-process = { path = "../cue-process" }
 cue-runtime = { path = "../cue-runtime" }
 cue-features = { path = "../cue-features" }
 cue-ui = { path = "../cue-ui" }

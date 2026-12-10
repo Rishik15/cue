@@ -138,9 +138,7 @@ impl Child for Server {
 
 /// 24 random bytes from the OS as hex. A new key for every server start, so a stale one is worthless.
 fn new_key() -> Result<String, String> {
-    let mut bytes = [0u8; 24];
-    getrandom::fill(&mut bytes).map_err(|e| format!("No random numbers for the text engine: {e}"))?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+    crate::platform::random_key().map_err(|e| format!("No random numbers for the text engine: {e}"))
 }
 
 /// The command line of the server. Inputs: the server program, the model file, the port, the API key, and whether to use the GPU with the context size in tokens. Returns the command, not yet started.

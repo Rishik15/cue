@@ -1,6 +1,6 @@
 # File: scripts/verify/lifecycle.ps1
-# Purpose: the hard check that stays on every pull request: the release app starts, shows its tray, opens and closes settings repeatedly, ends with only its own process, and leaves no orphan process when it is ended while settings is open. It asserts states and process counts, never memory or CPU numbers (those are tracked by bench). With -Gpui it checks cue-gpui, which has no settings window yet: it starts, shows its tray and is one process at idle; a second launch exits and opens the Search window in the first, closing that last window leaves the process resident, and it reopens, $Cycles times; `--quit` ends it with no process left.
-# Contents: Test-Settings (repeated open and close, close and reopen at once), Test-Resident (-Gpui: second launch, close the last window, reopen), Stop-Gpui (-Gpui: the explicit quit), user data set aside (Enter-UserData), start, Test-Settings or Test-Resident, end, orphan check, verdict.
+# Purpose: the hard check that stays on every pull request: the release app starts, shows its tray, opens and closes settings repeatedly, ends with only its own process, and leaves no orphan process when it is ended while settings is open. It asserts states and process counts, never memory or CPU numbers (those are tracked by bench). With -Gpui it checks cue-gpui, which has no settings window yet: it starts, shows its tray and is one process at idle; a second launch exits and opens the Search window in the first, closing that last window leaves the process resident, and it reopens, $Cycles times; a window in its own process (the Kit, `--open-kit`) opens, closes, is killed, fails to start and is asked for five times at once without harm to the resident one, and goes with it when it is killed or quits; `--quit` ends it with no process left.
+# Contents: Test-Settings (repeated open and close, close and reopen at once), Test-Resident (-Gpui: second launch, close the last window, reopen), Get-Surface, Open-Surface, Wait-Surface, Wait-NoSurface (-Gpui: the window processes), Test-Surfaces, Test-FailedStart, Test-ParentDeath (-Gpui: what can happen to them), Stop-Gpui (-Gpui: the explicit quit), Start-App, user data set aside (Enter-UserData), start, Test-Settings or Test-Resident, end, orphan check, verdict.
 # Usage: pwsh scripts/verify/lifecycle.ps1 [-Exe path] [-Cycles 3] [-Gpui]   (build first: cue.ps1 release, or scripts/gpui.ps1 for -Gpui with -Exe target\release\cue-gpui.exe)
 param(
   [string]$Exe = (Join-Path $PSScriptRoot "..\..\target\release\cue.exe"),
@@ -53,6 +53,82 @@ function Test-Resident {
   }
 }
 
+# Returns the resident app's window processes (its children).
+function Get-Surface { Tree $p.Id $true | Where-Object { $_.Id -ne $p.Id } }
+
+# Waits until exactly one window process runs and shows the Kit window. Input: the step, for the timeout's message. Returns the process.
+function Wait-Surface($step) {
+  $null = Await "one window process to show the Kit ($step)" {
+    $up = @(Get-Surface)
+    $up.Count -eq 1 -and @([Win32]::Titles([uint32]$up[0].Id) | Where-Object { $_ -like "Cue Kit*" }).Count -gt 0
+  } 20000
+  @(Get-Surface)[0]
+}
+
+# Asks the resident app to open the Kit window in its own process and waits until it shows. Inputs: the step. Returns the window's process.
+function Open-Surface($step) {
+  $asker = Start-Process $Exe -ArgumentList "--open-kit" -PassThru
+  $null = Await "the --open-kit launch to exit ($step)" { $asker.HasExited } 15000
+  Wait-Surface $step
+}
+
+# Waits until no window process is left, then checks that the resident app still runs. Input: the check's name.
+function Wait-NoSurface($name) {
+  $null = Await "no window process to be left ($name)" { @(Get-Surface).Count -eq 0 } 15000
+  Check $name (-not $p.HasExited)
+}
+
+# A window in its own process: opened and closed by its own close button (WM_CLOSE), killed, and asked for five times at once; after each the resident app runs and the next open works. Requests that come together may count as one (the event that carries them resets itself), so five of them promise one window, no orphan and no hang, not five opens. A window process started by hand opens nothing.
+function Test-Surfaces {
+  $child = Open-Surface "first open"
+  Check "a window opens in its own process" ((Snapshot $p.Id $true).Procs -eq 2)
+  $null = [Win32]::PostMessage((Win $child.Id $null "Cue Kit - rest"), 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
+  Wait-NoSurface "closing the window ends its process, the app stays"
+  $child = Open-Surface "before the kill"
+  Stop-Process -Id $child.Id -Force
+  Wait-NoSurface "killing the window's process leaves the app running"
+  $askers = @(1..5 | ForEach-Object { Start-Process $Exe -ArgumentList "--open-kit" -PassThru })
+  $null = Await "five --open-kit launches at once to exit" { @($askers | Where-Object { -not $_.HasExited }).Count -eq 0 } 15000
+  $null = Wait-Surface "five open requests at once"
+  $null = Wait-Stable "the process count to settle after five open requests at once" { (Snapshot $p.Id $true).Procs } 0 30000
+  Check "five open requests at once (may coalesce): one window, no orphan, no hang" ((Snapshot $p.Id $true).Procs -eq 2 -and @(Get-Process cue-gpui -ErrorAction SilentlyContinue).Count -eq 2)
+  Stop-Process -Id (Wait-Surface "after five open requests at once").Id -Force
+  Wait-NoSurface "the last window's process is gone"
+  $lone = Start-Process $Exe -ArgumentList "--window", "kit" -PassThru
+  $null = Await "a window process started by hand to exit" { $lone.HasExited } 15000
+  Check "a window process started by hand exits, the app stays" ((-not $p.HasExited) -and (Snapshot $p.Id $true).Procs -eq 1)
+}
+
+# A window process that cannot start, for real: while the app runs, its exe is moved aside (so the start fails), then also replaced by a program that ends at once (so it never connects). Each failure must reach the log and leave the app running with no window process; the exe is put back and the next open works.
+function Test-FailedStart {
+  $away = Join-Path (Split-Path $Exe) "cue-gpui-away.exe"
+  foreach ($case in "a missing exe", "an exe that ends at once") {
+    $mark = Get-LogMark
+    Move-Item -LiteralPath $Exe -Destination $away
+    try {
+      if ($case -ne "a missing exe") { Copy-Item -LiteralPath (Join-Path $env:SystemRoot "System32\whoami.exe") -Destination $Exe }
+      $asker = Start-Process $away -ArgumentList "--open-kit" -PassThru
+      $null = Await "the --open-kit launch to exit ($case)" { $asker.HasExited } 15000
+      $null = Await "the failed start to be logged ($case)" { Test-LogLine $mark "gpui_surface_failed" } 20000
+      Wait-NoSurface "${case}: logged, the app stays"
+    } finally {
+      $null = Await "the stand-in exe to be removed" { Remove-Item -LiteralPath $Exe -Force -ErrorAction SilentlyContinue; -not (Test-Path -LiteralPath $Exe) } 10000
+      Move-Item -LiteralPath $away -Destination $Exe
+    }
+  }
+  $child = Open-Surface "after the failed starts"
+  Check "a window opens again after failed starts" ($null -ne $child)
+}
+
+# Kills the app while its window is open: the window's process must go with it. Then starts the app again.
+function Test-ParentDeath {
+  $child = Wait-Surface "before the app is killed"
+  Stop-Process -Id $p.Id -Force
+  Check "killing the app ends its window's process" ($null -ne (WaitUntil { -not (Get-Process -Id $child.Id -ErrorAction SilentlyContinue) } 15000))
+  $null = Await "the killed app to be gone" { -not (Get-Process cue-gpui -ErrorAction SilentlyContinue) } 15000
+  Start-App
+}
+
 # Quits cue-gpui the explicit way, as the tray's Quit does: `--quit` asks the running one through its single-instance event. Checks that it exits by itself and that no cue-gpui process (the --quit launch included) is left, waiting for the list to empty: an exited process stays listed until Windows tears it down (Stop-Cue's invariant).
 function Stop-Gpui {
   $asker = Start-Process $Exe -ArgumentList "--quit" -PassThru
@@ -62,6 +138,13 @@ function Stop-Gpui {
   Check "no cue-gpui process is left" ($quit -and $null -ne (WaitUntil { -not (Get-Process cue-gpui -ErrorAction SilentlyContinue) } 10000))
 }
 
+# Starts the app as at login and waits until its tray window exists and its threads settle; sets $p.
+function Start-App {
+  $script:p = Start-Process $Exe -ArgumentList "--background" -PassThru
+  $null = Await "the launched process to own the tray window" { [Win32]::OwnsWindow([uint32]$p.Id, "tray_icon_app") } 20000
+  $null = Wait-Stable "the thread count to stop changing after start" { (Snapshot $p.Id $true).Threads } 0 30000
+}
+
 $p = $null
 $target = if ($Gpui) { "cue-gpui", $null } else { "cue", "Cue" }
 if ($Gpui) { Stop-Cue }
@@ -69,14 +152,18 @@ Enter-UserData @target
 try {
   New-Item -Force -ItemType Directory -Path $dir | Out-Null
   Set-Content -Path $settings -Value '{"onboarded":true}'
-  $p = Start-Process $Exe -ArgumentList "--background" -PassThru
-  $null = Await "the launched process to own the tray window" { [Win32]::OwnsWindow([uint32]$p.Id, "tray_icon_app") } 20000
+  Start-App
   Check "tray window appears" $true
-  $null = Wait-Stable "the thread count to stop changing after start" { (Snapshot $p.Id $true).Threads } 0 30000
   Check "idle app is one process" ((Snapshot $p.Id $true).Procs -eq 1)
-  if ($Gpui) { Test-Resident } else { Test-Settings }
+  if ($Gpui) {
+    Test-Resident
+    Test-Surfaces
+    Test-FailedStart
+    Test-ParentDeath
+    $null = Open-Surface "before the quit"
+  } else { Test-Settings }
   $kids = @(Tree $p.Id $true | Where-Object { $_.Id -ne $p.Id } | ForEach-Object Id)
-  if (-not $Gpui) { Check "settings open has web view child processes" ($kids.Count -gt 0) }
+  Check $(if ($Gpui) { "one window process is open at the quit" } else { "settings open has web view child processes" }) $(if ($Gpui) { $kids.Count -eq 1 } else { $kids.Count -gt 0 })
   if ($Gpui) { Stop-Gpui } else { Stop-Process -Id $p.Id -Force }
   $gone = (-not $kids) -or $null -ne (WaitUntil { -not (Get-Process -Id $kids -ErrorAction SilentlyContinue) } 15000)
   Check "no child process outlives the app" $gone
