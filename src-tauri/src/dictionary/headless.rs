@@ -1,6 +1,6 @@
 //! File: dictionary/headless.rs
-//! Purpose: The dictionary for an executable with no Tauri app (the GPUI experiment `cue-gpui`): one Lookup from a press to what it shows, through the same selection read, decision (`decide`) and anchor (`anchor`, `placement`) as `flow`, and the Search window's questions, over the data folders given at start. It opens no window and shows no pill: the caller draws what it is handed and logs a Notice.
-//! Contents: the re-export of Recent (Book, Entry and Hit are `cue_data`'s); Dirs / DIRS / set_dirs — the data folders; Shown — what a Lookup shows; Asked / capture — what is taken at the press, on the input thread; lookup — run one; open_search — the Search window at the pointer (the tray's Open Search), handing what it shows to the caller before the read's grace ends; anchored — what a decision shows on the anchor; book — the installed packs; HITS / search — the Search window's prefix matches; define — a word's entry; record — add a shown Entry to Looked Up; recent — the newest Looked Up words.
+//! Purpose: The dictionary for an executable with no Tauri app (the GPUI experiment `cue-gpui`): one Lookup from a press to what it shows, through the same selection read, decision (`decide`) and anchor (`anchor`, `placement`) as `flow`, and the Search window's questions, over the data folders given at start. It opens no window and shows no pill: the caller opens the window (in its own process, which reads the packs and Looked Up itself) and logs a Notice.
+//! Contents: the re-exports of Recent (Book, Entry and Hit are `cue_data`'s) and of the window's lifecycle (`state`; its `Press`, what a press does, as Action); Dirs / DIRS / set_dirs — the data folders; Shown — what a Lookup shows; Asked / capture — what is taken at the press, on the input thread; lookup — run one; open_search — the Search window at the pointer (the tray's Open Search), handing what it shows to the caller before the read's grace ends; anchored — what a decision shows on the anchor; book — the installed packs; HITS / search — the Search window's prefix matches; define — a word's entry; record — add a shown Entry to Looked Up; recent — the newest Looked Up words.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -13,6 +13,7 @@ use crate::platform::{self, Target};
 
 use super::book::{Book, Entry, Hit};
 pub use super::saved::Recent;
+pub use super::state::{Mode, Phase, Press as Action, Session, State};
 
 /// The data folders: `data` holds the settings, the log and Looked Up (Cue's roaming app data folder), `local` the packs (its local app data folder).
 pub struct Dirs {
@@ -31,10 +32,10 @@ pub fn set_dirs(dirs: Dirs) {
     let _ = DIRS.set(dirs);
 }
 
-/// What a Lookup shows: the Card of a selected word on its anchor (with the reading direction of the selection), the Search window on its anchor (with the recent words and whether a pack is installed), a Notice, or nothing (cancelled, refused silently, or the user moved on). `source` is the window the shortcut was pressed in (0 for none, as the tray's Open Search): the caller checks it is still in front right before it shows a window, and a Card's click-away watch follows it.
+/// What a Lookup shows: the Card of a selected word (by the key its Entry is under) on its anchor (with the reading direction of the selection), the Search window on its anchor, a Notice, or nothing (cancelled, refused silently, or the user moved on). `source` is the window the shortcut was pressed in (0 for none, as the tray's Open Search): the caller checks it is still in front right before it shows a window, and a Card's click-away watch follows it.
 pub enum Shown {
-    Card { entry: Entry, anchor: Anchor, rtl: bool, source: isize },
-    Search { anchor: Anchor, recent: Vec<Recent>, pack: bool, source: isize },
+    Card { word: String, anchor: Anchor, rtl: bool, source: isize },
+    Search { anchor: Anchor, source: isize },
     Notice(String),
     Nothing,
 }
@@ -72,20 +73,17 @@ pub fn lookup(asked: Asked, cancel: &dyn Fn() -> Option<Stop>, show: impl FnOnce
 /// The Search window beside the pointer, with no selection read (the tray's Open Search). Return: the outcome; a Notice when no monitor is known.
 pub fn open_search() -> Shown {
     let place = crate::placement::anchor(platform::pointer_geometry(), 0, None);
-    place.map_or_else(
-        || Shown::Notice("Could not find the screen".into()),
-        |anchor| Shown::Search { anchor, recent: recent(), pack: !book().is_empty(), source: 0 },
-    )
+    place.map_or_else(|| Shown::Notice("Could not find the screen".into()), |anchor| Shown::Search { anchor, source: 0 })
 }
 
 /// What a decision shows on the anchor asked at the press. Input: the decision, the anchor question and the window the shortcut was pressed in. Return: the outcome; a Notice when no monitor is known.
 fn anchored(decision: Decision<String>, place: crate::anchor::Pending, source: isize) -> Shown {
     let screen = || Shown::Notice("Could not find the screen".into());
     match decision {
-        Decision::Card(text, entry) => place.take().map_or_else(screen, |anchor| Shown::Card { entry, anchor, rtl: is_rtl(&text), source }),
-        Decision::Search => {
-            place.take().map_or_else(screen, |anchor| Shown::Search { anchor, recent: recent(), pack: !book().is_empty(), source })
+        Decision::Card(text, entry) => {
+            place.take().map_or_else(screen, |anchor| Shown::Card { word: entry.key, anchor, rtl: is_rtl(&text), source })
         }
+        Decision::Search => place.take().map_or_else(screen, |anchor| Shown::Search { anchor, source }),
         Decision::Notice(text) | Decision::Failed(text) => Shown::Notice(text),
     }
 }
@@ -115,7 +113,7 @@ pub fn record(entry: &Entry) {
 }
 
 /// The newest Looked Up words for the Search window. Return: the words, newest first; empty when none or unreadable.
-fn recent() -> Vec<Recent> {
+pub fn recent() -> Vec<Recent> {
     let conn = DIRS.get().ok_or_else(|| String::from("no data folder")).and_then(|d| super::saved::words_conn_in(&d.data));
     super::saved::recent_with(conn, super::open::RECENT)
 }

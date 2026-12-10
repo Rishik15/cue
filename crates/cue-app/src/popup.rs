@@ -4,10 +4,13 @@
 
 use std::time::Instant;
 
-use cue_data::dictionary::book::Entry;
+use std::sync::Arc;
+
+use cue_data::dictionary::book::{Book, Entry};
 use cue_domain::geometry::Rect;
-use cue_domain::placement::{self, Anchor, Kind, Placed, Request};
-use cue_lib::host::dictionary::{self, Recent};
+use cue_domain::placement::{self, Kind, Placed, Request};
+use cue_lib::host::dictionary::Recent;
+use cue_process::surface::Show;
 use cue_runtime::log::note;
 use gpui_kit::AppContext;
 
@@ -22,14 +25,14 @@ pub fn px_of(dip: f32, scale: f32) -> i32 {
     placement::to_px(f64::from(dip), f64::from(scale)).unwrap_or(1)
 }
 
-/// Where a card of `w` by `h` dip goes on an anchor: beside its first line as `kind` places it, centred when the anchor has no line. Input: the anchor, the kind, the size in dip and the reading direction. Return: the placement, None when there is no room.
-pub fn placed(a: &Anchor, kind: Kind, (w, h): (f32, f32), rtl: bool) -> Option<Placed> {
+/// Where a card of `w` by `h` dip goes on the anchor it opens on: beside its first line as `kind` places it, centred when the anchor has no line. Input: what the window opens on, the kind and the size in dip. Return: the placement, None when there is no room.
+pub fn placed(a: &Show, kind: Kind, (w, h): (f32, f32)) -> Option<Placed> {
     let scale = f64::from(a.scale);
     let size = (px_of(w, a.scale), px_of(h, a.scale));
     if a.lines.is_empty() {
         return placement::centred(a.work, size, scale);
     }
-    placement::place(&Request { lines: &a.lines, kind, work: a.work, size, scale, rtl })
+    placement::place(&Request { lines: &a.lines, kind, work: a.work, size, scale, rtl: a.rtl })
 }
 
 /// The window round a placed card: the card grown by the transparent margin (Tauri's `MARGIN` at the scale, `placement::grown`); a Card's click-away watch runs on it. Input: the placement and the scale. Return: the rectangle in physical pixels.
@@ -42,29 +45,31 @@ pub fn phase(step: &str, pressed: Instant) {
     note(&format!("gpui: {step} at {} ms", pressed.elapsed().as_millis()));
 }
 
-/// Builds Card `id` of a word hidden, placed first at the tallest card; the view measures its content, moves the window to its own height, starts its click-away watch and has the host reveal it (`CardView::settle`). It never takes the keyboard. Input: the app, its number, the entry, the anchor, the reading direction with the word's window, and the moment of the press. Return: none; a failure is logged.
-pub fn open_card(cx: &mut gpui_kit::App, id: u64, entry: Entry, anchor: Anchor, (rtl, source): (bool, isize), pressed: Instant) {
-    let Some(first) = placed(&anchor, Kind::Card, (CARD_W, CARD_MAX_H), rtl) else {
-        return note("dictionary: no room for the card");
+/// Builds Card `id` of a word hidden, placed first at the tallest card; the view measures its content, moves the window to its own height, starts its click-away watch and has the host reveal it (`CardView::settle`). It never takes the keyboard. Input: the app, its number, the entry, what it opens on and the moment of the press. Return: whether it was built; a failure is logged.
+pub fn open_card(cx: &mut gpui_kit::App, id: u64, entry: Entry, show: Show, pressed: Instant) -> bool {
+    let Some(first) = placed(&show, Kind::Card, (CARD_W, CARD_MAX_H)) else {
+        note("dictionary: no room for the card");
+        return false;
     };
-    let spec = WindowSpec::card(window_rect(&first, anchor.scale), (anchor.work, anchor.scale), source);
-    let built = window_host::open(cx, id, spec, |_, cx| cx.new(|_| CardView::new(id, entry, anchor, (rtl, source), pressed)));
+    let spec = WindowSpec::card(window_rect(&first, show.scale), (show.work, show.scale), show.source);
+    let built = window_host::open(cx, id, spec, |_, cx| cx.new(|_| CardView::new(id, entry, show, pressed)));
     if built.is_some() {
         phase("window built", pressed);
     }
+    built.is_some()
 }
 
-/// Builds Search window `id` hidden at its fixed 360 by 360 dip beside the anchor (centred when there is none), then reveals it and has it take the keyboard (`window_host::take_keyboard`); the answer goes to the view (`SearchView::answer`: once it has the keyboard it starts cue_platform's click-away watch on the card's bounds, a refusal closes it). A window that may not be revealed (the app left the front) is destroyed unseen. Input: the app, its number, the anchor, the recent words with whether a pack is installed, the window the shortcut was pressed in and the moment of the press. Return: none; a failure is logged.
-pub fn open_search(cx: &mut gpui_kit::App, id: u64, anchor: Anchor, (recent, pack, source): (Vec<Recent>, bool, isize), pressed: Instant) {
-    let Some(at) = placed(&anchor, Kind::Search, (SEARCH, SEARCH), false) else {
-        return note("dictionary: no room for the search window");
+/// Builds Search window `id` hidden at its fixed 360 by 360 dip beside the anchor (centred when there is none), then reveals it and has it take the keyboard (`window_host::take_keyboard`); the answer goes to the view (`SearchView::answer`: once it has the keyboard it starts cue_platform's click-away watch on the card's bounds, a refusal closes it). A window that may not be revealed (the app left the front) is never seen: its generation is over (`child::gone`). Input: the app, its number, what it opens on, the recent words with the installed packs and the moment of the press. Return: whether it was shown; a failure is logged.
+pub fn open_search(cx: &mut gpui_kit::App, id: u64, show: Show, words: (Vec<Recent>, Arc<Book>), pressed: Instant) -> bool {
+    let Some(at) = placed(&show, Kind::Search, (SEARCH, SEARCH)) else {
+        note("dictionary: no room for the search window");
+        return false;
     };
-    let spec = WindowSpec::search(window_rect(&at, anchor.scale), (anchor.work, anchor.scale), source);
-    let book = std::sync::Arc::new(dictionary::book());
-    let Some((window, view)) = window_host::open(cx, id, spec, |window, cx| {
-        cx.new(|cx| SearchView::new(id, (recent, pack, book), (at.rect, source), pressed, window, cx))
-    }) else {
-        return;
+    let spec = WindowSpec::search(window_rect(&at, show.scale), (show.work, show.scale), show.source);
+    let Some((window, view)) =
+        window_host::open(cx, id, spec, |window, cx| cx.new(|cx| SearchView::new(id, words, (at.rect, show.source), pressed, window, cx)))
+    else {
+        return false;
     };
     phase("window built", pressed);
     let view = view.downgrade();
@@ -73,9 +78,7 @@ pub fn open_search(cx: &mut gpui_kit::App, id: u64, anchor: Anchor, (recent, pac
     };
     let revealed =
         window.update(cx, |_, window, cx| window_host::reveal(cx, id, window) && window_host::take_keyboard(cx, id, window, answer));
-    if !revealed.unwrap_or(false) {
-        window_host::close_if(cx, id);
-    }
+    revealed.unwrap_or(false)
 }
 
 #[cfg(test)]

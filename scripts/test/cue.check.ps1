@@ -18,7 +18,7 @@ Check "an unknown mode prints the usage" ($unknown.Text -match '(?m)^\s+bench\s'
 $help = Invoke-Cue "help"
 Check "help exits 0" ($help.Code -eq 0)
 $listed = @([regex]::Matches($help.Text, '(?m)^  (\S+)\s') | ForEach-Object { $_.Groups[1].Value })
-Check "the usage lists the GPUI modes" (-not (@("check-gpui", "test-gpui", "lifecycle-gpui", "memory-gpui", "bench-gpui") | Where-Object { $listed -notcontains $_ }))
+Check "the usage lists the GPUI modes" (-not (@("check-gpui", "test-gpui", "lifecycle-gpui", "memory-gpui", "paint-gpui", "bench-gpui") | Where-Object { $listed -notcontains $_ }))
 Check "the usage lists each mode once" ($listed.Count -ge 30 -and @($listed | Sort-Object -Unique).Count -eq $listed.Count)
 $harnesses = @([regex]::Matches((Get-Content -LiteralPath $cue -Raw), 'Invoke-Harness "([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
 Check "every harness a mode runs exists" ($harnesses.Count -ge 15 -and -not ($harnesses | Where-Object { -not (Test-Path (Join-Path $PSScriptRoot "..\$_")) }))

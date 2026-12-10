@@ -1,40 +1,24 @@
 //! File: crates/cue-app/src/app.rs
-//! Purpose: The resident host: it starts in the tray with no window, keeps GPUI alive with none (QuitMode::Explicit), loads Inter, listens for later launches (which open Search or quit), starts cue_lib's keyboard input with the Dictionary shortcut, and runs every event on the GPUI thread in one task that sleeps until one arrives. A press runs Cue's own decision: a Card at the word, the Search window, or a Notice (logged).
-//! Contents: FONTS — the bundled Inter faces; launch — set everything up; asked — a later launch's ask; launch_kit — the dev Kit window alone; run_events — the event task; handle — one event; on_press — a shortcut press; show — what a Lookup decided.
-
-use std::borrow::Cow;
+//! Purpose: The resident host: it starts in the tray and never has a window (QuitMode::Explicit, GPUI headless), listens for later launches (which open Search or quit), starts cue_lib's keyboard input with the Dictionary shortcut, then, with all of that up, the window process (`surface`), and runs every event on the GPUI thread in one task that sleeps until one arrives. A press runs Cue's own Lookup and at the same time has the window process get ready; what the Lookup decided is handed to that process: a Card at the word or the Search window, or the open is dropped for a Notice (logged). Quit closes the window first and waits, bounded, for what its process was writing.
+//! Contents: launch — set everything up; asked — a later launch's ask; run_events — the event task, and Quit; Outside / Cue — the windows and Lookup threads the events drive (the seam for the tests); handle — one event; on_press — a shortcut press; open / close — the window; decided — what a Lookup decided; hand_over — give it to the window process; tests.
 
 use std::time::Instant;
 
+use cue_features::dictionary::{self, Event, Window};
 use cue_lib::host;
-use cue_lib::host::dictionary::{Asked, Shown};
+use cue_lib::host::dictionary::{Action, Asked, Shown};
+use cue_process::surface::{Show, Told, Update};
 use cue_runtime::log::note;
+use futures::channel::mpsc::UnboundedReceiver;
 use futures::StreamExt;
-use gpui_kit::App;
-
-use cue_features::dictionary::{self, Event};
+use gpui_kit::{App, AppContext, AsyncApp};
 
 use crate::platform::{self, Ask, Instance};
-use crate::popup;
+use crate::popup::phase;
 use crate::surface;
-use crate::window_host::{self, Role};
 
-/// Inter as Cue bundles it for its native windows (`src-tauri/assets/fonts`): 400, 500 and 600, and the true 400 italic, so `.italic()` text is Inter's drawn italic rather than a slanted roman.
-const FONTS: [&[u8]; 4] = [
-    include_bytes!("../../../src-tauri/assets/fonts/Inter-Regular.ttf"),
-    include_bytes!("../../../src-tauri/assets/fonts/Inter-Italic.ttf"),
-    include_bytes!("../../../src-tauri/assets/fonts/Inter-Medium.ttf"),
-    include_bytes!("../../../src-tauri/assets/fonts/Inter-SemiBold.ttf"),
-];
-
-/// Sets up the resident host on GPUI's first turn: the kit, the fonts, the Search window's keys, going headless again once the last window is gone (the WindowHost forgets it), the event queue and its task, the tray, the wait for later launches and the keyboard input (kept for the life of the process). A failure is logged; with no tray, no second-launch wait or no shortcut the process quits, as it could not be reached. Input: the app and this launch's single-instance events.
+/// Sets up the resident host on GPUI's first turn: the event queue and its task, the tray, the wait for later launches and the keyboard input (kept for the life of the process). A failure is logged; with no tray, no second-launch wait or no shortcut the process quits, as it could not be reached. The window process starts last, so nothing it does delays a shortcut. Input: the app and this launch's single-instance events.
 pub fn launch(cx: &mut App, instance: Instance) {
-    gpui_kit::base::init(cx);
-    if let Err(e) = cx.text_system().add_fonts(FONTS.iter().map(|f| Cow::Borrowed(*f)).collect()) {
-        note(&format!("gpui: Inter could not be loaded: {e}"));
-    }
-    crate::search::bind(cx);
-    cx.on_window_closed(window_host::closed).detach();
     let Some(queue) = dictionary::install() else {
         return;
     };
@@ -45,6 +29,7 @@ pub fn launch(cx: &mut App, instance: Instance) {
         Ok(input) => {
             std::mem::forget(input);
             note("gpui: resident in the tray");
+            surface::start();
         }
         Err(e) => {
             note(&format!("gpui: could not start: {e}"));
@@ -53,99 +38,334 @@ pub fn launch(cx: &mut App, instance: Instance) {
     }
 }
 
-/// A later launch asked something of this one (on the instance thread): to open the Search window, as the tray's item, to quit, as the tray's Quit, or to open the Kit window in its own process. Input: the ask.
+/// A later launch asked something of this one (on the instance thread): to open the Search window, as the tray's item, to quit, as the tray's Quit, or to open the Kit window. Input: the ask.
 fn asked(ask: Ask) {
     match ask {
         Ask::Activate => dictionary::send(Event::OpenSearch),
         Ask::Quit => dictionary::send(Event::Quit),
-        Ask::Kit => surface::open(surface::Role::Kit),
+        Ask::Kit => surface::open_kit(),
     }
 }
 
-/// Sets up the dev Kit window (`--kit`): the kit, the fonts and the window, which ends the process when closed. Input: the app. Return: whether the window is up.
-pub fn launch_kit(cx: &mut App) -> bool {
-    gpui_kit::base::init(cx);
-    if let Err(e) = cx.text_system().add_fonts(FONTS.iter().map(|f| Cow::Borrowed(*f)).collect()) {
-        note(&format!("gpui: Inter could not be loaded: {e}"));
-    }
-    cx.on_window_closed(|cx, _| cx.quit()).detach();
-    crate::kit::open(cx)
-}
-
-/// Runs each queued event on the GPUI thread; the task sleeps until one arrives. After each, with no window up and no open in flight, GPUI detaches from the display again (an open that showed nothing attached it at its press). Input: the queue and the async app.
-async fn run_events(mut queue: futures::channel::mpsc::UnboundedReceiver<Event>, cx: &mut gpui_kit::AsyncApp) {
+/// Runs each queued event on the GPUI thread; the task sleeps until one arrives. After each the hook is told whether a Card is up. Quit closes the window that is up as any close does, waits off this thread until the window process has finished writing and ended (at most 2 s), then ends the app. Input: the queue and the async app.
+async fn run_events(mut queue: UnboundedReceiver<Event>, cx: &mut AsyncApp) {
+    let mut window = Window::default();
     while let Some(event) = queue.next().await {
-        cx.update(|cx| {
-            handle(event, cx);
-            if !dictionary::busy() {
-                window_host::headless_when_empty(cx);
-            }
-        });
+        let quit = matches!(event, Event::Quit);
+        handle(event, &mut window, &Cue);
+        dictionary::set_card_up(window.card());
+        if quit {
+            cx.background_spawn(async { surface::finish() }).await;
+            return cx.update(|cx| cx.quit());
+        }
     }
 }
 
-/// One event: a press, Escape and typing (which close a Card or drop a Lookup), what a Lookup decided, a window to close, the tray's items. Input: the event and the app.
-fn handle(event: Event, cx: &mut App) {
+/// What the events drive outside this thread: the window and the Lookup's thread.
+trait Outside {
+    /// Asks for a window. Return: its surface's generation, or why its process cannot start.
+    fn open(&self) -> Result<u64, String>;
+    /// Has surface `id` show its window.
+    fn show(&self, id: u64, show: Show);
+    /// Closes the window of surface `id`, without waiting.
+    fn close(&self, id: u64);
+    /// Starts the Lookup of a press under generation `id`.
+    fn look_up(&self, asked: Asked, id: u64);
+    /// Decides the Search window at the pointer under generation `id`.
+    fn open_search(&self, id: u64);
+}
+
+/// The real ones.
+struct Cue;
+
+impl Outside for Cue {
+    /// As `surface::open_dictionary`.
+    fn open(&self) -> Result<u64, String> {
+        surface::open_dictionary()
+    }
+
+    /// As `surface::show_dictionary`.
+    fn show(&self, id: u64, show: Show) {
+        surface::show_dictionary(id, show);
+    }
+
+    /// As `surface::close`.
+    fn close(&self, id: u64) {
+        surface::close(id);
+    }
+
+    /// As `dictionary::start`.
+    fn look_up(&self, asked: Asked, id: u64) {
+        dictionary::start(asked, id);
+    }
+
+    /// As `dictionary::open_search`.
+    fn open_search(&self, id: u64) {
+        dictionary::open_search(id);
+    }
+}
+
+/// One event: a press, Escape and typing (which close a Card; Escape also drops an open still in flight, and is the Search window's own once that has the keyboard), what a Lookup decided, what its process told or how it died, the tray's Open Search, and Quit, which closes what is up. Input: the event, the window and what the event drives.
+fn handle(event: Event, window: &mut Window, outside: &impl Outside) {
     match event {
-        Event::Press(asked) => on_press(asked, cx),
-        Event::Escape | Event::Typing if window_host::role(cx) == Some(Role::Card) => window_host::close(cx),
-        Event::Escape => {
-            dictionary::cancel();
-        }
-        Event::Typing => {}
+        Event::Press(asked) => on_press(asked, window, outside),
+        Event::Typing if window.card() => close(window, outside),
+        Event::Escape if !window.reads_escape() => close(window, outside),
+        Event::Quit => close(window, outside),
+        Event::Escape | Event::Typing => {}
         Event::Shown(shown, id, pressed) => {
             if dictionary::finish(id) {
-                show(shown, id, pressed, cx);
+                decided(shown, pressed, window, outside);
             }
         }
-        Event::Close(id) => window_host::close_if(cx, id),
-        Event::OpenSearch if window_host::role(cx).is_none() => {
-            if let Some(id) = dictionary::begin() {
-                dictionary::open_search(id);
-                window_host::windowed(cx);
+        Event::Surface(id, Update::Told(Told::Ready)) => {
+            let ready = window.ready(id);
+            hand_over(ready, window, outside);
+        }
+        Event::Surface(_, Update::Told(Told::Shown)) => {}
+        Event::Surface(id, Update::Told(Told::Focused)) => window.focused(id),
+        Event::Surface(id, Update::Told(Told::Closed) | Update::Ended(_)) => {
+            if window.ended(id) {
+                dictionary::cancel();
             }
         }
-        Event::OpenSearch => {}
-        Event::Quit => cx.quit(),
+        Event::OpenSearch if window.is_up() => {}
+        Event::OpenSearch => {
+            if let Some(id) = open(Instant::now(), window, outside) {
+                outside.open_search(id);
+            }
+        }
     }
 }
 
-/// A Dictionary press: closes the window that is up, or drops the open in flight (pressed again, or the tray's), or starts a Lookup under a new generation and attaches GPUI to the display while its selection is read. Input: what was taken at the press and the app.
-fn on_press(asked: Asked, cx: &mut App) {
-    let asked_at = asked.press.at;
-    popup::phase("press reached the app", asked_at);
-    if window_host::role(cx).is_some() {
-        return window_host::close(cx);
+/// A Dictionary press, by Tauri's rule (`State::press`): starts a Lookup with its window, drops the open in flight, closes the window that is up, or is the second half of a double tap and does nothing. Input: what was taken at the press, the window and what the press drives.
+fn on_press(asked: Asked, window: &mut Window, outside: &impl Outside) {
+    let at = asked.press.at;
+    phase("press reached the app", at);
+    match window.press(at) {
+        Action::Ignore => note("dictionary: press ignored, within the debounce of the one that started the lookup"),
+        Action::Close => close(window, outside),
+        Action::Start => {
+            if let Some(id) = open(at, window, outside) {
+                outside.look_up(asked, id);
+            }
+        }
     }
+}
+
+/// Starts an open: its generation, and its window, whose process gets ready while the selection is read. Input: the moment of the press or click, the window and what starts it. Return: the generation for the Lookup, None when the process cannot be started (logged).
+fn open(at: Instant, window: &mut Window, outside: &impl Outside) -> Option<u64> {
+    let id = dictionary::begin()?;
+    match outside.open() {
+        Ok(surface) => {
+            window.opened(surface, at);
+            Some(id)
+        }
+        Err(e) => {
+            note(&format!("dictionary: its window could not be asked for: {e}"));
+            dictionary::cancel();
+            None
+        }
+    }
+}
+
+/// Closes the window that is up, or drops the open in flight with its window; nothing when neither is. Input: the window and what closes it.
+fn close(window: &mut Window, outside: &impl Outside) {
+    let Some(id) = window.close() else { return };
     if dictionary::cancel() {
-        return note("dictionary: lookup dropped, pressed again");
+        note("dictionary: lookup dropped");
     }
-    if let Some(id) = dictionary::begin() {
-        dictionary::start(asked, id);
-        window_host::windowed(cx);
-        popup::phase("display attached early", asked_at);
-    }
+    outside.close(id);
 }
 
-/// Shows what an open decided as window `id`, logging the decision as Cue does; a window is shown only while the window the shortcut was pressed in is still in front, checked here right before it is built. Input: the outcome, its generation, the moment of the press or click and the app.
-fn show(shown: Shown, id: u64, pressed: Instant, cx: &mut App) {
-    popup::phase("decision reached the app", pressed);
-    let name = match &shown {
-        Shown::Card { .. } => "card",
-        Shown::Search { .. } => "search",
-        Shown::Notice(_) => "notice",
-        Shown::Nothing => return note("dictionary: stopped, nothing to show"),
+/// Acts on what an open decided, logging the decision as Cue does: a Card or the Search window goes to the window process, anything else closes the open. Input: the outcome, the moment of the press or click, the window and what shows it.
+fn decided(shown: Shown, pressed: Instant, window: &mut Window, outside: &impl Outside) {
+    phase("decision reached the app", pressed);
+    let (name, ready) = match shown {
+        Shown::Card { word, anchor, rtl, source } => ("card", window.decided(Some(word), anchor, (rtl, source), pressed)),
+        Shown::Search { anchor, source } => ("search", window.decided(None, anchor, (false, source), pressed)),
+        Shown::Notice(_) => {
+            note("dictionary: decided notice");
+            note("dictionary: notice shown");
+            return close(window, outside);
+        }
+        Shown::Nothing => {
+            note("dictionary: stopped, nothing to show");
+            return close(window, outside);
+        }
     };
     note(&format!("dictionary: decided {name}"));
-    if let Shown::Card { source, .. } | Shown::Search { source, .. } = &shown {
-        if !cue_platform::in_front(*source) {
-            return note("dictionary: stopped, the app left the front");
+    hand_over(ready, window, outside);
+}
+
+/// Hands what the window opens on to its process, only while the window the shortcut was pressed in is still in front (the process checks again right before it shows). Input: the surface's generation and what it opens on, None when that is not complete yet, the window and what shows it.
+fn hand_over(ready: Option<(u64, Show)>, window: &mut Window, outside: &impl Outside) {
+    let Some((id, show)) = ready else { return };
+    if !cue_platform::in_front(show.source) {
+        note("dictionary: stopped, the app left the front");
+        return close(window, outside);
+    }
+    outside.show(id, show);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::sync::{Mutex, MutexGuard};
+    use std::time::Duration;
+
+    use cue_domain::geometry::Rect;
+    use cue_domain::placement::Anchor;
+    use cue_lib::host::dictionary::capture;
+    use cue_lib::host::Press;
+    use cue_runtime::lock::lock;
+
+    use super::{dictionary, handle, Asked, Event, Instant, Outside, Show, Shown, Told, Update, Window};
+
+    /// The windows and Lookups the events asked for, none of them started.
+    #[derive(Default)]
+    struct Asks {
+        opened: Cell<u64>,
+        closed: RefCell<Vec<u64>>,
+        shown: RefCell<Vec<u64>>,
+        lookup: Cell<u64>,
+    }
+
+    impl Outside for Asks {
+        /// The next surface's generation.
+        fn open(&self) -> Result<u64, String> {
+            self.opened.set(self.opened.get() + 1);
+            Ok(self.opened.get())
+        }
+
+        /// Notes the surface shown.
+        fn show(&self, id: u64, _show: Show) {
+            self.shown.borrow_mut().push(id);
+        }
+
+        /// Notes the surface closed.
+        fn close(&self, id: u64) {
+            self.closed.borrow_mut().push(id);
+        }
+
+        /// Keeps the Lookup's generation.
+        fn look_up(&self, _asked: Asked, id: u64) {
+            self.lookup.set(id);
+        }
+
+        /// Keeps the open's generation.
+        fn open_search(&self, id: u64) {
+            self.lookup.set(id);
         }
     }
-    match shown {
-        Shown::Card { entry, anchor, rtl, source } => popup::open_card(cx, id, entry, anchor, (rtl, source), pressed),
-        Shown::Search { anchor, recent, pack, source } => popup::open_search(cx, id, anchor, (recent, pack, source), pressed),
-        Shown::Notice(_) => note("dictionary: notice shown"),
-        Shown::Nothing => {}
+
+    /// The one open in flight is the process's, so the tests that own it take turns. Return: the turn, with none in flight.
+    fn turn() -> MutexGuard<'static, ()> {
+        static TURN: Mutex<()> = Mutex::new(());
+        let turn = lock(&TURN);
+        dictionary::cancel();
+        turn
+    }
+
+    /// A press of the Dictionary shortcut.
+    fn press() -> Event {
+        Event::Press(capture(Press::now()))
+    }
+
+    /// What surface `id` told.
+    fn told(id: u64, told: Told) -> Event {
+        Event::Surface(id, Update::Told(told))
+    }
+
+    /// A Lookup that decided the Search window, over no window in particular. Input: its generation.
+    fn search(id: u64) -> Event {
+        let work = Rect { left: 0, top: 0, right: 1920, bottom: 1040 };
+        let anchor = Anchor { lines: Vec::new(), work, scale: 1.0, source: "none", ms: 0 };
+        Event::Shown(Shown::Search { anchor, source: 0 }, id, Instant::now())
+    }
+
+    /// The press that closes or is ignored, as Tauri's: one while the selection is still read drops the Lookup, however soon; a double tap once the window is decided does nothing, and a later press closes it.
+    #[test]
+    fn a_second_press_cancels_a_read_ignores_a_double_tap_or_closes() {
+        let (_turn, asks, mut window) = (turn(), Asks::default(), Window::default());
+        handle(press(), &mut window, &asks);
+        handle(press(), &mut window, &asks);
+        assert!(!window.is_up() && *asks.closed.borrow() == [1]);
+        assert!(!dictionary::finish(asks.lookup.get()), "its Lookup was dropped");
+
+        let (first, mut again) = (Press::now(), Press::now());
+        handle(Event::Press(capture(first)), &mut window, &asks);
+        handle(search(asks.lookup.get()), &mut window, &asks);
+        again.at = first.at + Duration::from_millis(299);
+        handle(Event::Press(capture(again)), &mut window, &asks);
+        assert!(window.is_up() && *asks.closed.borrow() == [1], "a double tap closed it");
+        again.at = first.at + Duration::from_millis(300);
+        handle(Event::Press(capture(again)), &mut window, &asks);
+        assert!(!window.is_up() && *asks.closed.borrow() == [1, 2] && asks.opened.get() == 2);
+    }
+
+    /// A click away closes the window; the press after it opens a new one, and nothing that still comes of the old one touches the new Lookup, which then shows.
+    #[test]
+    fn a_press_after_the_window_closed_opens_a_new_one() {
+        let (_turn, asks, mut window) = (turn(), Asks::default(), Window::default());
+        for event in [press(), told(1, Told::Ready)] {
+            handle(event, &mut window, &asks);
+        }
+        for event in [search(asks.lookup.get()), told(1, Told::Shown), told(1, Told::Focused), told(1, Told::Closed)] {
+            handle(event, &mut window, &asks);
+        }
+        assert!(!window.is_up());
+        let old = asks.lookup.get();
+        handle(press(), &mut window, &asks);
+        let new = asks.lookup.get();
+        assert!(asks.opened.get() == 2 && new != old, "the press opened, it did not close");
+        for event in [told(1, Told::Closed), Event::Surface(0, Update::Ended(Ok(())))] {
+            handle(event, &mut window, &asks);
+        }
+        assert!(window.is_up() && asks.closed.borrow().is_empty());
+        handle(search(new), &mut window, &asks);
+        handle(told(2, Told::Ready), &mut window, &asks);
+        assert_eq!(*asks.shown.borrow(), [1, 2], "the new Lookup was still wanted");
+    }
+
+    /// A window replaced by another kind, or gone with its process, takes its Lookup along, so what that decides later shows nothing.
+    #[test]
+    fn a_window_that_is_gone_drops_its_lookup() {
+        for end in [Update::Told(Told::Closed), Update::Ended(Err("its process ended early".into()))] {
+            let (_turn, asks, mut window) = (turn(), Asks::default(), Window::default());
+            handle(press(), &mut window, &asks);
+            handle(Event::Surface(1, end), &mut window, &asks);
+            handle(search(asks.lookup.get()), &mut window, &asks);
+            assert!(!window.is_up() && asks.shown.borrow().is_empty());
+        }
+    }
+
+    /// Escape drops a Search window that was asked to show, and one that is visible, until its process says it has the keyboard; from then on Escape is the window's own.
+    #[test]
+    fn escape_drops_a_search_window_without_the_keyboard() {
+        let cases = [(vec![], false), (vec![Told::Shown], false), (vec![Told::Shown, Told::Focused], true)];
+        for (said, stays) in cases {
+            let (_turn, asks, mut window) = (turn(), Asks::default(), Window::default());
+            let case = format!("after {said:?}");
+            handle(press(), &mut window, &asks);
+            handle(told(1, Told::Ready), &mut window, &asks);
+            handle(search(asks.lookup.get()), &mut window, &asks);
+            assert_eq!(*asks.shown.borrow(), [1]);
+            for message in said {
+                handle(told(1, message), &mut window, &asks);
+            }
+            handle(Event::Escape, &mut window, &asks);
+            assert_eq!((window.is_up(), asks.closed.borrow().len()), (stays, usize::from(!stays)), "{case}");
+        }
+    }
+
+    /// Quit closes the window that is up as a close does, and drops the Lookup in flight.
+    #[test]
+    fn quit_closes_what_is_up() {
+        let (_turn, asks, mut window) = (turn(), Asks::default(), Window::default());
+        handle(press(), &mut window, &asks);
+        handle(Event::Quit, &mut window, &asks);
+        assert!(!window.is_up() && *asks.closed.borrow() == [1]);
+        assert!(!dictionary::finish(asks.lookup.get()), "its Lookup was dropped");
     }
 }

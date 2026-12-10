@@ -4,10 +4,10 @@
 
 use std::time::Instant;
 
-use cue_lib::host::dictionary;
+use cue_lib::host::dictionary::{self, Shown};
 use cue_runtime::log;
 
-use super::events::{dropped, finish, send, Event};
+use super::events::{dropped, send, Event};
 
 /// The thread's stack: COM and UI Automation calls into another process, as Cue's `define` thread.
 const STACK: usize = 512 * 1024;
@@ -27,10 +27,10 @@ pub fn open_search(id: u64) {
     spawn(id, move || send(Event::Shown(dictionary::open_search(), id, clicked)));
 }
 
-/// Runs `body` of generation `id` on a named thread; a thread that cannot start is logged and gives up the generation, so the next open is not refused. Input: the generation and the body.
+/// Runs `body` of generation `id` on a named thread; a thread that cannot start is logged and shows nothing, so the open ends with its window. Input: the generation and the body.
 fn spawn(id: u64, body: impl FnOnce() + Send + 'static) {
     if let Err(e) = std::thread::Builder::new().name("define".into()).stack_size(STACK).spawn(body) {
-        finish(id);
         log::note(&format!("dictionary: could not start the lookup: {e}"));
+        send(Event::Shown(Shown::Nothing, id, Instant::now()));
     }
 }

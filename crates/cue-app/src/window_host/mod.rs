@@ -1,19 +1,18 @@
 //! File: crates/cue-app/src/window_host/mod.rs
-//! Purpose: The WindowHost, the one owner of cue-gpui's windows: a window is built hidden from a `WindowSpec` (borderless, no-activate for a Card, moved to its physical bounds on its own monitor), revealed only once the window it was opened over is still in front (a Card also only once its click-away watch runs), given the keyboard by Tauri's `focus_window` on the GPUI thread, the window's own (a refusal keeps it, as Tauri's), and destroyed with its watch. Every close and focus callback names a generation, so a late one never touches a replacement. GPUI is attached to the display only while a window is up or an open is in flight; with no window the process stays resident (QuitMode::Explicit) and headless. The decisions are `slot`'s (its blur rule is `cue_domain::blur`); the Win32 calls are cue-app's `platform` (GPUI-only: handle, frame, no-activate, show), `cue_platform`'s (place, float, in front, click-away watch) and cue_lib's (focus).
-//! Contents: Host — the slot as a GPUI global; windowed / headless_when_empty — attach and detach GPUI; options — the GPUI options of a spec; prepare — the Win32 set-up of a hidden window; open — build one (destroyed when its set-up failed); reveal — show it after the foreground recheck; take_keyboard — give it the keyboard and hand back the slot's answer; keep_watch / focus / role — the slot's answers; close / close_if / closed — destroy it, or forget one the system destroyed.
+//! Purpose: The WindowHost, the one owner of the window up in the window process (`child`): the dictionary's window is built hidden from a `WindowSpec` (borderless, no-activate for a Card, moved to its physical bounds on its own monitor), revealed only once the window it was opened over is still in front (a Card also only once its click-away watch runs), given the keyboard by Tauri's `focus_window` on the GPUI thread, the window's own (a refusal keeps it, as Tauri's), and destroyed with its watch. Every close and focus callback names a generation, so a late one never touches a replacement. GPUI is attached to the display only while a window is up or may come; with none the process stays and is headless. The decisions are `slot`'s (its blur rule is `cue_domain::blur`); the Win32 calls are cue-app's `platform` (GPUI-only: handle, frame, no-activate, show), `cue_platform`'s (place, float, in front, click-away watch) and cue_lib's (focus).
+//! Contents: Host — the slot as a GPUI global; windowed / headless_when_empty — attach and detach GPUI; options — the GPUI options of a spec; prepare — the Win32 set-up of a hidden window; open — build one (destroyed when its set-up failed); keep — own an ordinary window; reveal — show it after the foreground recheck; take_keyboard — give it the keyboard and hand back the slot's answer; keep_watch / focus — the slot's answers; close / close_if / closed — destroy it, or forget one the system destroyed.
 
 mod slot;
 
+use cue_process::surface::Told;
 use cue_runtime::log::note;
 use gpui_kit::{
     px, size, AnyWindowHandle, App, Bounds, Entity, Global, GraphicalEnvironment, Render, TitlebarOptions, WindowBackgroundAppearance,
     WindowBounds, WindowId, WindowKind, WindowOptions, WindowingRequest,
 };
 
-use cue_features::dictionary::set_card_up;
-
 use slot::{on_monitor, Slot, Up};
-pub use slot::{Focus, Role, WindowSpec};
+pub use slot::{Focus, WindowSpec};
 
 /// The window up, as a GPUI global.
 #[derive(Default)]
@@ -29,7 +28,7 @@ fn slot(cx: &mut App) -> &mut Slot<AnyWindowHandle> {
     &mut cx.default_global::<Host>().0
 }
 
-/// Attaches GPUI to the display (DirectX devices and the vsync thread); it starts headless. Called at the press, so the attach runs while the selection is read, and again before a window is built (then a no-op). Windows applies the switch at once. Input: the app. Return: whether GPUI is attached (a failure is logged).
+/// Attaches GPUI to the display (DirectX devices and the vsync thread); it starts headless. Called when Cue says a window may come, so the attach runs while the selection is read, and again before a window is built (then a no-op). Windows applies the switch at once. Input: the app. Return: whether GPUI is attached (a failure is logged).
 pub fn windowed(cx: &mut App) -> bool {
     if cx.graphical_environment().is_none() {
         cx.request_windowing(WindowingRequest::Windowed(GraphicalEnvironment::detect())).detach();
@@ -84,7 +83,7 @@ fn prepare(window: &mut gpui_kit::Window, spec: &WindowSpec, cx: &mut App) -> bo
     set_up
 }
 
-/// Builds window `id` hidden from its spec, with the view `build` makes, and makes it the window up (a window it replaces is destroyed). A failure, or a no-activate set-up that failed, is logged, the hidden window destroyed and GPUI detached again, so a failed open leaves nothing resident and is never shown. Input: the app, the generation, the spec and the view's builder. Return: the window's handle and view, None when it could not be built.
+/// Builds window `id` hidden from its spec, with the view `build` makes, and makes it the window up (a window it replaces is destroyed). A failure, or a no-activate set-up that failed, is logged and the hidden window destroyed, so a failed open is never shown. Input: the app, the generation, the spec and the view's builder. Return: the window's handle and view, None when it could not be built.
 pub fn open<V: Render>(
     cx: &mut App,
     id: u64,
@@ -100,20 +99,24 @@ pub fn open<V: Render>(
         if let Some(old) = slot(cx).put(Up::new(window.window_handle(), id, spec)) {
             destroy(old, cx);
         }
-        set_card_up(spec.role == Role::Card);
         build(window, cx)
     });
     let built = result.map_err(|e| e.to_string()).and_then(|w| if set_up { Ok(w) } else { Err("it could not be made no-activate".into()) });
     if let Err(e) = &built {
         note(&format!("dictionary: the window could not be built: {e}"));
         close_if(cx, id);
-        set_card_up(false);
-        headless_when_empty(cx);
     }
     built.ok()
 }
 
-/// Shows window `id` once it may be: it is still the window up, a click-away window's watch runs, and the window it was opened over is still in front (checked here, right before it shows, so a foreground race never puts it over another app or lets it take that app's keyboard). It shows topmost without activating; a foreground window then takes the keyboard (`take_keyboard`). Input: the app, the generation and its window. Return: whether it was shown.
+/// Makes an ordinary window that shows itself window `id`, the window up. Inputs: the app, the generation and the window.
+pub fn keep(cx: &mut App, id: u64, window: AnyWindowHandle) {
+    if let Some(old) = slot(cx).put(Up::new(window, id, WindowSpec::ordinary())) {
+        destroy(old, cx);
+    }
+}
+
+/// Shows window `id` once it may be: it is still the window up, a click-away window's watch runs, and the window it was opened over is still in front (checked here, right before it shows, so a foreground race never puts it over another app or lets it take that app's keyboard). It shows topmost without activating; Cue is told, and a foreground window then takes the keyboard (`take_keyboard`). Input: the app, the generation and its window. Return: whether it was shown.
 pub fn reveal(cx: &mut App, id: u64, window: &gpui_kit::Window) -> bool {
     let Some(source) = slot(cx).revealable(id) else {
         note("dictionary: not revealed: closed, or a card without its click-away watch");
@@ -128,6 +131,7 @@ pub fn reveal(cx: &mut App, id: u64, window: &gpui_kit::Window) -> bool {
         return false;
     };
     cue_platform::float_window(handle);
+    crate::child::tell(cx, id, &Told::Shown);
     true
 }
 
@@ -154,24 +158,19 @@ pub fn focus(cx: &mut App, id: u64, active: bool, in_front: bool) -> Focus {
     slot(cx).focus(id, active, in_front)
 }
 
-/// The role of the window up. Input: the app. Return: it, None when none is.
-pub fn role(cx: &mut App) -> Option<Role> {
-    slot(cx).role()
-}
-
-/// Destroys a window taken from the slot: its watch ends, a Card is no longer up, the window is removed. Input: the window and the app.
+/// Destroys a window taken from the slot: its watch ends, the window is removed. Input: the window and the app.
 fn destroy(up: Up<AnyWindowHandle>, cx: &mut App) {
-    set_card_up(false);
     drop(up.watch);
     let _ = up.window.update(cx, |_, window, _| window.remove_window());
 }
 
-/// Destroys the window up. Input: the app.
+/// Destroys the window up, if any, and detaches GPUI from the display. Input: the app.
 pub fn close(cx: &mut App) {
     if let Some(up) = slot(cx).take() {
         destroy(up, cx);
         note("dictionary: window closed");
     }
+    headless_when_empty(cx);
 }
 
 /// Destroys window `id` if it is the window up (a late close of an older window does nothing). Input: the app and the generation.
@@ -182,12 +181,11 @@ pub fn close_if(cx: &mut App, id: u64) {
     }
 }
 
-/// A closed window (the system destroyed it, or any close): when it is the one up it is forgotten with its watch and Card state; then GPUI detaches once none is left. Input: the app and the closed window.
+/// A closed window (the system destroyed it, or any close): when it is the one up it is forgotten with its watch, and its generation is over. Input: the app and the closed window.
 pub fn closed(cx: &mut App, window: WindowId) {
     if let Some(up) = slot(cx).take_where(|w| w.window_id() == window) {
-        set_card_up(false);
         drop(up.watch);
         note("dictionary: window closed by the system");
+        crate::child::gone(cx, up.id);
     }
-    headless_when_empty(cx);
 }

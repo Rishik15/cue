@@ -1,11 +1,12 @@
 //! File: crates/cue-features/src/dictionary/events.rs
-//! Purpose: Everything that reaches the GPUI thread from elsewhere, as one queue: a Dictionary press, Escape and typed keys from cue_lib's keyboard hook, a finished Lookup, the Card's click-away watch and the tray menu. Senders run on other threads and never block; the GPUI thread drains the queue in one task, woken only when something arrives, so idle costs nothing.
-//! Contents: Event — what can arrive (a press with what was taken at it, Escape, a typed key, what an open decided, a window to close by number, the tray's items); QUEUE / install / send — the queue; CARD_UP / card_up / set_card_up — whether a Card is up, read on the hook thread; Owner / OWNER — the one open in flight, by generation; begin / dropped / busy / finish / cancel — on the one owner; the input hooks (on_press, on_escape, on_typing, on_leave) and hooks — cue_lib's Hooks over them; tests.
+//! Purpose: Everything that reaches the resident app's GPUI thread from elsewhere, as one queue: a Dictionary press, Escape and typed keys from cue_lib's keyboard hook, a finished Lookup, what the window process tells and the tray menu. Senders run on other threads and never block; the GPUI thread drains the queue in one task, woken only when something arrives, so idle costs nothing.
+//! Contents: Event — what can arrive (a press with what was taken at it, Escape, a typed key, what an open decided, what the window process told or how it ended, the tray's items); QUEUE / install / send — the queue; CARD_UP / card_up / set_card_up — whether a Card is up, read on the hook thread; Owner / OWNER — the one open in flight, by generation; begin / dropped / finish / cancel — on the one owner; the input hooks (on_press, on_escape, on_typing) and hooks — cue_lib's Hooks over them; tests.
 
 use std::time::Instant;
 
 use cue_lib::host::dictionary::{self, Asked, Shown};
 use cue_lib::host::{Hooks, Press, Stop};
+use cue_process::surface::Update;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -16,7 +17,7 @@ pub enum Event {
     Escape,
     Typing,
     Shown(Shown, u64, Instant),
-    Close(u64),
+    Surface(u64, Update),
     OpenSearch,
     Quit,
 }
@@ -63,7 +64,7 @@ impl Owner {
         Owner { wanted: AtomicU64::new(0), last: AtomicU64::new(0) }
     }
 
-    /// Starts an open unless one is in flight. Return: its generation (also the window's number), None while another is wanted.
+    /// Starts an open unless one is in flight. Return: its generation, None while another is wanted.
     pub fn begin(&self) -> Option<u64> {
         let generation = self.last.fetch_add(1, Ordering::AcqRel) + 1;
         self.wanted.compare_exchange(0, generation, Ordering::AcqRel, Ordering::Acquire).ok().map(|_| generation)
@@ -77,11 +78,6 @@ impl Owner {
     /// Ends open `generation` once what it decided arrives. Input: the generation. Return: whether it was still wanted (else what it decided is dropped).
     pub fn finish(&self, generation: u64) -> bool {
         self.wanted.compare_exchange(generation, 0, Ordering::AcqRel, Ordering::Acquire).is_ok()
-    }
-
-    /// Whether an open is in flight. Return: the answer.
-    pub fn busy(&self) -> bool {
-        self.wanted.load(Ordering::Acquire) != 0
     }
 
     /// Drops the open in flight. Return: whether one was in flight.
@@ -98,11 +94,6 @@ pub fn begin() -> Option<u64> {
 /// Why open `generation` stopped, None while it is wanted. Input: the generation. Return: the reason.
 pub fn dropped(generation: u64) -> Option<Stop> {
     OWNER.dropped(generation)
-}
-
-/// Whether an open is in flight. Return: the answer.
-pub fn busy() -> bool {
-    OWNER.busy()
 }
 
 /// Ends open `generation`. Input: the generation. Return: whether it was still wanted.
@@ -134,11 +125,6 @@ fn on_typing() {
     send(Event::Typing);
 }
 
-/// The Card's click-away watch saw the user leave (its watch thread). Input: the window's number.
-pub fn on_leave(id: u64) {
-    send(Event::Close(id));
-}
-
 /// cue_lib's input hooks over these functions. Return: the hooks.
 pub fn hooks() -> Hooks {
     Hooks { press: on_press, escape: on_escape, typing: on_typing, card_up }
@@ -156,9 +142,7 @@ mod tests {
         assert!(first.is_some());
         assert_eq!(owner.begin(), None);
         assert!(owner.dropped(first.unwrap_or(0)).is_none());
-        assert!(owner.busy());
         assert!(owner.finish(first.unwrap_or(0)));
-        assert!(!owner.busy());
         assert!(owner.begin().is_some());
     }
 

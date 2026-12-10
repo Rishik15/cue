@@ -1,18 +1,11 @@
 //! File: crates/cue-app/src/window_host/slot.rs
-//! Purpose: The WindowHost's decisions, free of GPUI and Win32 so they are tested on their own: what a window is (`WindowSpec`: its role, physical bounds from cue_domain's placement, its monitor, the window that must stay in front, how it activates and what closes it), the one window up under its generation (`Slot`), which callbacks may act on it (a stale generation never touches a replacement), whether its no-activate set-up held, whether it may be revealed, what a keyboard change or Tauri's focus request does under its close policy, and which display is the anchor's physical monitor.
-//! Contents: Role, Activation, ClosePolicy, WindowSpec (card / search / set_up); Up — the window up; Focus — what a keyboard change asks; Slot (with `cue_domain::blur::Focus` as `Held`) — put / take / take_if / take_where / keep_watch / revealable / focus / took / role; on_monitor; tests.
+//! Purpose: The WindowHost's decisions, free of GPUI and Win32 so they are tested on their own: what a window is (`WindowSpec`: its physical bounds from cue_domain's placement, its monitor, the window that must stay in front, how it activates and what closes it), the one window up under its generation (`Slot`), which callbacks may act on it (a stale generation never touches a replacement), whether its no-activate set-up held, whether it may be revealed, what a keyboard change or Tauri's focus request does under its close policy, and which display is the anchor's physical monitor.
+//! Contents: Activation, ClosePolicy, WindowSpec (card / search / ordinary / set_up); Up — the window up; Focus — what a keyboard change asks; Slot (with `cue_domain::blur::Focus` as `Held`) — put / take / take_if / take_where / keep_watch / revealable / focus / took; on_monitor; tests.
 
 use cue_domain::blur::Focus as Held;
 use cue_domain::geometry::Rect;
 use cue_platform::FrontWatch;
 use gpui_kit::{Bounds, Pixels};
-
-/// Which window a spec builds: a dictionary Card at a word, or the Search window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role {
-    Card,
-    Search,
-}
 
 /// How a window is brought up: never activated, even by a click (`WS_EX_NOACTIVATE` and `MA_NOACTIVATE`), or raised to take the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,17 +14,17 @@ pub enum Activation {
     Foreground,
 }
 
-/// What closes a window besides an explicit close: cue_platform's click-away watch, which must be running before it is revealed, or losing the keyboard once it held it (ADR 0023; its click-away watch starts once it has the keyboard).
+/// What closes a window besides an explicit close: cue_platform's click-away watch, which must be running before it is revealed, or losing the keyboard once it held it (ADR 0023; its click-away watch starts once it has the keyboard); an ordinary window only by its own close button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClosePolicy {
     ClickAway,
     FocusLeaves,
+    Own,
 }
 
-/// A window to build: its role, its bounds in physical pixels (already resolved by cue_domain's placement), the work area and scale of the anchor's monitor, the window that must still be in front when it is revealed (0: not judged), its activation and its close policy.
+/// A window to build: its bounds in physical pixels (already resolved by cue_domain's placement), the work area and scale of the anchor's monitor, the window that must still be in front when it is revealed (0: not judged), its activation and its close policy.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WindowSpec {
-    pub role: Role,
     pub bounds: Rect,
     pub work: Rect,
     pub scale: f32,
@@ -43,12 +36,18 @@ pub struct WindowSpec {
 impl WindowSpec {
     /// A Card: never activated, closed by the click-away watch. Input: the bounds, the monitor's work area and scale, and the word's window. Return: the spec.
     pub fn card(bounds: Rect, (work, scale): (Rect, f32), source: isize) -> Self {
-        WindowSpec { role: Role::Card, bounds, work, scale, source, activation: Activation::NoActivate, close: ClosePolicy::ClickAway }
+        WindowSpec { bounds, work, scale, source, activation: Activation::NoActivate, close: ClosePolicy::ClickAway }
     }
 
     /// The Search window: raised to take the keyboard, closed when it loses it. Input: as `card`. Return: the spec.
     pub fn search(bounds: Rect, (work, scale): (Rect, f32), source: isize) -> Self {
-        WindowSpec { role: Role::Search, bounds, work, scale, source, activation: Activation::Foreground, close: ClosePolicy::FocusLeaves }
+        WindowSpec { bounds, work, scale, source, activation: Activation::Foreground, close: ClosePolicy::FocusLeaves }
+    }
+
+    /// A window that places, shows and closes itself (the dev Kit's), so only its close policy says anything. Return: the spec.
+    pub fn ordinary() -> Self {
+        let none = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+        WindowSpec { bounds: none, work: none, scale: 1.0, source: 0, activation: Activation::Foreground, close: ClosePolicy::Own }
     }
 
     /// Whether a window of this spec may go on once built: a no-activate window only when `no_activate` made it so (else a click would activate it and take the keyboard); a foreground window never asks. Input: the no-activate set-up. Return: the answer.
@@ -129,15 +128,17 @@ impl<W> Slot<W> {
         watched.then_some(up.spec.source)
     }
 
-    /// Window `id` took or lost the keyboard: the first take asks for its click-away watch; a loss closes a focus-leaves window under Tauri's blur rule (`Focus::lost`: only after it held the keyboard and once it is no longer in front, so a passing loss while Windows settles the raise keeps it). A stale generation is ignored. Input: the generation, whether it is active now and whether it is in front. Return: what to do.
+    /// Window `id` took or lost the keyboard: the first take while it is in front is its first real one (Cue is told, the click-away watch starts); active but not in front is a raise Windows refused, so it changes nothing and a later real take is still the first; a loss closes a focus-leaves window under Tauri's blur rule (`Focus::lost`: only after it held the keyboard and once it is no longer in front, so a passing loss while Windows settles the raise keeps it). A stale generation is ignored. Input: the generation, whether it is active now and whether it is in front. Return: what to do.
     pub fn focus(&mut self, id: u64, active: bool, in_front: bool) -> Focus {
         let Some(close) = self.up.as_ref().filter(|u| u.id == id).map(|u| u.spec.close) else {
             return Focus::Keep;
         };
         if active {
-            let first = !self.held.held(id);
+            if !in_front || self.held.held(id) {
+                return Focus::Keep;
+            }
             self.held.gained(id);
-            return if first { Focus::First } else { Focus::Keep };
+            return Focus::First;
         }
         if close == ClosePolicy::FocusLeaves && self.held.lost(id, in_front) {
             Focus::Close
@@ -154,11 +155,6 @@ impl<W> Slot<W> {
             (true, false) => Focus::Keep,
         }
     }
-
-    /// The role of the window up. Return: it, None when none is.
-    pub fn role(&self) -> Option<Role> {
-        self.up.as_ref().map(|u| u.spec.role)
-    }
 }
 
 /// Whether a display is the anchor's physical monitor: its work area, in its own logical pixels, is the anchor's physical work area at the anchor's scale. Logical rectangles of displays at different scales can overlap, so a point is never compared across them. Input: the display's work area, the anchor's work area and scale. Return: the answer.
@@ -170,8 +166,12 @@ pub fn on_monitor(visible: Bounds<Pixels>, work: Rect, scale: f32) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::{on_monitor, Activation, Focus, Slot, Up, WindowSpec};
     use cue_domain::geometry::Rect;
+    use cue_domain::placement::Anchor;
+    use cue_features::dictionary::Window;
     use gpui_kit::{point, px, size, Bounds, Pixels};
 
     const R: Rect = Rect { left: 0, top: 0, right: 10, bottom: 10 };
@@ -194,7 +194,6 @@ mod tests {
     fn a_stale_close_never_closes_the_replacement() {
         let mut slot = search_up(2);
         assert!(slot.take_if(1).is_none());
-        assert!(slot.role().is_some());
         assert_eq!(slot.take_if(2).map(|u| u.id), Some(2));
         assert!(slot.take_if(2).is_none());
     }
@@ -217,6 +216,28 @@ mod tests {
         slot.focus(3, true, true);
         assert_eq!(slot.focus(3, false, true), Focus::Keep);
         assert_eq!(slot.focus(3, false, false), Focus::Close);
+    }
+
+    /// Windows refused the raise, so the window is active but not in front: Cue is not told it has the keyboard, and Escape still closes the Search window; the later real take tells it, once, and Escape is the window's own.
+    #[test]
+    fn an_activation_out_of_front_leaves_escape_to_cue() {
+        let (mut slot, mut cue) = (search_up(3), Window::default());
+        cue.opened(3, Instant::now());
+        cue.decided(None, Anchor { lines: Vec::new(), work: R, scale: 1.0, source: "none", ms: 0 }, (false, 7), Instant::now());
+        let mut told = 0;
+        for (active, in_front, reads_escape) in
+            [(true, false, false), (false, false, false), (true, false, false), (true, true, true), (true, true, true)]
+        {
+            match slot.focus(3, active, in_front) {
+                Focus::First => {
+                    told += 1;
+                    cue.focused(3);
+                }
+                answer => assert_eq!(answer, Focus::Keep),
+            }
+            assert_eq!(cue.reads_escape(), reads_escape, "active {active}, in front {in_front}");
+        }
+        assert_eq!(told, 1);
     }
 
     /// A Card is never closed by focus (it never holds the keyboard; its watch closes it) and is not revealed before its watch runs.
@@ -261,7 +282,7 @@ mod tests {
         let mut slot = search_up(6);
         assert!(slot.take_where(|w| *w == 5).is_none());
         assert!(slot.take_where(|w| *w == 6).is_some());
-        assert!(slot.role().is_none());
+        assert!(slot.take().is_none());
     }
 
     /// Mixed DPI: a 100% primary (0..1920) and a 200% secondary to its right (1920..4480), whose logical rectangle (960..2240) overlaps the primary's. An anchor on the secondary picks the secondary only.

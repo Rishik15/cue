@@ -1,5 +1,5 @@
 //! File: crates/cue-app/src/platform/instance.rs
-//! Purpose: One cue-gpui per session (the Tauri app's single-instance guard, whose plugin is Tauri's own): the first launch creates two named auto-reset events, and a later launch only signals one and exits, so no second keyboard hook ever starts. `activate` asks the first to open its window (the Tauri app opens Settings; cue-gpui has only Search yet), `quit` asks it to quit as the tray's Quit does, `kit` (dev) asks it to open the Kit window in a process of its own. One named small thread waits on all, blocked in the kernel, so idle costs nothing.
+//! Purpose: One cue-gpui per session (the Tauri app's single-instance guard, whose plugin is Tauri's own): the first launch creates two named auto-reset events, and a later launch only signals one and exits, so no second keyboard hook ever starts. `activate` asks the first to open its window (the Tauri app opens Settings; cue-gpui has only Search yet), `quit` asks it to quit as the tray's Quit does, `kit` (dev) asks it to open the Kit window. One named small thread waits on all, blocked in the kernel, so idle costs nothing.
 //! Contents: ACTIVATE / QUIT / KIT — the event names; Ask — what a later launch asks; Instance — the first launch's events; claim — be the first or ask it to activate; ask — ask a running one something; listen / wait — the thread that hands each ask on.
 
 use windows::core::{w, PCWSTR};
@@ -10,7 +10,7 @@ use windows::Win32::System::Threading::{CreateEventW, OpenEventW, SetEvent, Wait
 const ACTIVATE: PCWSTR = w!("Local\\dev.cue.gpui.activate");
 /// The event `--quit` sets to end the running one.
 const QUIT: PCWSTR = w!("Local\\dev.cue.gpui.quit");
-/// The event `--open-kit` sets to open the Kit window in its own process.
+/// The event `--open-kit` sets to open the Kit window.
 const KIT: PCWSTR = w!("Local\\dev.cue.gpui.kit");
 
 /// What a later launch asks of the first.

@@ -1,6 +1,6 @@
 //! File: stub.rs
 //! Purpose: Placeholder backend for non-Windows targets (macOS comes later); every call is a harmless no-op, except the child process and pipe twins (`stub/`), which work so cue-process is tested on Linux too.
-//! Contents: the same surface as `win`: work_area_of, FrontWatch / in_front / roots / class_and_owner / watch_front, system_uses_dark_theme, float_window / place_window / hide_window, end_with_parent / TiedChild / ProcessExit / end_self (`stub/process.rs`), PipeServer / PipeEnd (`stub/pipe.rs`).
+//! Contents: the same surface as `win`: work_area_of, FrontWatch / in_front / roots / class_and_owner / watch_front, system_uses_dark_theme, float_window / place_window / hide_window / allow_foreground, end_with_parent / TiedChild / ProcessExit / end_self (`stub/process.rs`), PipeServer / PipeEnd (`stub/pipe.rs`).
 
 mod pipe;
 mod process;
@@ -51,3 +51,8 @@ pub fn place_window(_window: isize, _bounds: Rect) {}
 
 /// Twin of the Windows `hide_window`: the window is left alone.
 pub fn hide_window(_window: isize) {}
+
+/// Twin of the Windows `allow_foreground`: there is no foreground to give.
+pub fn allow_foreground(_pid: u32) -> Result<(), String> {
+    Ok(())
+}

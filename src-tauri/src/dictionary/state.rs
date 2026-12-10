@@ -1,6 +1,6 @@
 //! File: dictionary/state.rs
 //! Purpose: The dictionary window's lifecycle with no app handle, so its rules are tested without the OS: which lookup owns the window (a number carried by the session, the page's readiness and every close, so a cancelled or replaced lookup can change nothing), the ready/open handshake that sends the open event exactly once whichever side comes first, and the session check that makes a late or foreign command change nothing.
-//! Contents: Phase / Press — what the window is doing and what a shortcut press does about it; Download — what the no-pack button leads to; Mode — card or search window, the one record of it; Session — one open window; State — the lifecycle (`begin`, `publish`, `settle`, `close`, `close_if`), the handshake (`page_ready`, `claim`, `unsent`) `session`, `caller` (which lookup a calling window speaks for), and `download` (what the no-pack button does).
+//! Contents: Phase / Press — what the window is doing and what a shortcut press does about it; Download — what the no-pack button leads to; Mode — card or search window, the one record of it; Session — one open window, with what its open event carries (the Tauri page's JSON; the GPUI app's own for its window's process, through `headless`); State — the lifecycle (`begin`, `publish`, `settle`, `close`, `close_if`), the handshake (`page_ready`, `claim`, `unsent`) `session`, `caller` (which lookup a calling window speaks for), and `download` (what the no-pack button does).
 
 use std::time::{Duration, Instant};
 
@@ -57,7 +57,7 @@ impl Mode {
 }
 
 /// One open window: its number (never reused; the window's label carries it, so a command learns its caller from the label), its mode, what it points at (the selection's place with its monitor, `anchor::Pending::take`) and the word's reading direction, the window the word is in and where the card is once placed.
-pub struct Session {
+pub struct Session<P = Value> {
     pub id: u64,
     pub mode: Mode,
     pub anchor: Anchor,
@@ -65,11 +65,11 @@ pub struct Session {
     pub source: isize,
     pub placed: Option<Placed>,
     /// The open event's payload, kept until it is sent.
-    pub open: Option<Value>,
+    pub open: Option<P>,
 }
 
 /// The lifecycle of the window and its session, all behind one lock so every change of hands is one step. Each lookup has a number (`current` at its press, never reused); the window, the session, the page's readiness and every close carry it, so late work of an older lookup finds nothing to change.
-pub struct State {
+pub struct State<P = Value> {
     /// What the window is doing (`phase`).
     phase: Phase,
     /// The number of the newest lookup; bumped by every press and every close.
@@ -78,13 +78,13 @@ pub struct State {
     started: Option<Instant>,
     /// The number of the window whose page has said it listens, 0 for none.
     ready: u64,
-    session: Option<Session>,
+    session: Option<Session<P>>,
     sent: bool,
 }
 
-impl State {
+impl<P: Clone> State<P> {
     /// The state of no lookup and no window.
-    pub const CLOSED: State = State { phase: Phase::Idle, current: 0, started: None, ready: 0, session: None, sent: false };
+    pub const CLOSED: Self = State { phase: Phase::Idle, current: 0, started: None, ready: 0, session: None, sent: false };
 
     /// What the window is doing. Return: the phase.
     pub fn phase(&self) -> Phase {
@@ -144,7 +144,7 @@ impl State {
     }
 
     /// Turns lookup `id` into the open window with its session (which says its mode), unless it was cancelled or replaced first. Input: the lookup's number and its session. Return: None when it no longer owns the window, else whether the open event should be sent now (the page is ready).
-    pub fn publish(&mut self, id: u64, session: Session) -> Option<bool> {
+    pub fn publish(&mut self, id: u64, session: Session<P>) -> Option<bool> {
         if self.current != id || self.phase != Phase::Looking {
             return None;
         }
@@ -171,12 +171,12 @@ impl State {
     }
 
     /// Closes the lookup or window `id` when it is still the current one and `allowed` says so. Input: the number and the condition on this state. Return: its number when closed.
-    pub fn close_if(&mut self, id: u64, allowed: impl FnOnce(&State) -> bool) -> Option<u64> {
+    pub fn close_if(&mut self, id: u64, allowed: impl FnOnce(&Self) -> bool) -> Option<u64> {
         (self.current == id && self.phase != Phase::Idle && allowed(self)).then(|| self.close())
     }
 
     /// Stores a new session. Input: the session. Return: whether the open event should be sent now (its page is ready).
-    fn store(&mut self, session: Session) -> bool {
+    fn store(&mut self, session: Session<P>) -> bool {
         let ready = self.ready == session.id;
         self.session = Some(session);
         self.sent = false;
@@ -193,7 +193,7 @@ impl State {
     }
 
     /// Takes the open event once. Return: the session number and payload, None when it was sent already or there is none.
-    pub fn claim(&mut self) -> Option<(u64, Value)> {
+    pub fn claim(&mut self) -> Option<(u64, P)> {
         let session = self.session.as_mut()?;
         if self.sent {
             return None;
@@ -223,7 +223,7 @@ impl State {
     }
 
     /// The session `id` names. Input: the number. Return: the session, None when it is not the open one.
-    pub fn session(&mut self, id: u64) -> Option<&mut Session> {
+    pub fn session(&mut self, id: u64) -> Option<&mut Session<P>> {
         self.session.as_mut().filter(|s| s.id == id)
     }
 }

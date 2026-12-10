@@ -6,14 +6,13 @@ use std::io::{self, Read};
 use std::time::Duration;
 
 use cue_platform::PipeEnd;
-use cue_runtime::log::note;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use super::STALL;
 use crate::frame::{invalid, put_block, read_block};
 
 /// The protocol revision. Both ends are the same executable, so this only guards against an exe replaced while Cue runs.
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 /// The largest frame in bytes, version included: a dictionary entry is a few KB, so this is generous.
 pub const MAX_FRAME: u32 = 1024 * 1024;
 /// The most bytes waiting to be written: a side that is this far behind is stuck.
@@ -88,7 +87,7 @@ impl Reader {
         Reader { end, wait: None, started: false }
     }
 
-    /// Reads the next frame. Input: how long it may take to start (None: as long as the window is up). Return: as `read`; a pipe that closed inside the length is cut short, not closed.
+    /// Reads the next frame. Input: how long it may take to start (None: no limit). Return: as `read`; a pipe that closed inside the length is cut short, not closed.
     pub fn next<T: DeserializeOwned>(&mut self, wait: Option<Duration>) -> io::Result<Option<(u64, T)>> {
         (self.wait, self.started) = (wait, false);
         match read(self) {
@@ -97,16 +96,10 @@ impl Reader {
         }
     }
 
-    /// Hands each message of surface `id` to `on` until the pipe closes; a message of another generation is dropped. Inputs: the generation, how long the first message may take, and the handler. Return: Ok when the other side closed, otherwise what went wrong.
-    pub fn listen<T: DeserializeOwned>(&mut self, id: u64, first: Option<Duration>, mut on: impl FnMut(T)) -> io::Result<()> {
-        let mut wait = first;
-        while let Some((from, message)) = self.next(wait)? {
-            if from != id {
-                note(&format!("surface: {id} dropped a message of generation {from}"));
-                continue;
-            }
-            wait = None;
-            on(message);
+    /// Hands each message to `on` with its generation until the pipe closes; nothing is due, so each may take as long as it likes to start. Input: the handler. Return: Ok when the other side closed, otherwise what went wrong.
+    pub fn listen<T: DeserializeOwned>(&mut self, mut on: impl FnMut(u64, T)) -> io::Result<()> {
+        while let Some((id, message)) = self.next(None)? {
+            on(id, message);
         }
         Ok(())
     }

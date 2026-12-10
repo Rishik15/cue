@@ -5,8 +5,10 @@
 
 use std::ops::ControlFlow;
 
-/// A rectangle on the screen in physical pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+use serde::{Deserialize, Serialize};
+
+/// A rectangle on the screen in physical pixels; it crosses to a window's own process.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
     pub left: i32,
     pub top: i32,
