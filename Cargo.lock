@@ -1842,6 +1842,8 @@ version = "0.0.0"
 dependencies = [
  "cue",
  "cue-data",
+ "cue-domain",
+ "cue-process",
  "cue-runtime",
  "futures",
 ]
@@ -1860,6 +1862,7 @@ dependencies = [
 name = "cue-process"
 version = "0.0.0"
 dependencies = [
+ "cue-domain",
  "cue-platform",
  "cue-runtime",
  "proptest",

@@ -10,6 +10,7 @@ license = "MIT"
 edition = "2021"
 
 [dependencies]
+cue-domain = { path = "../cue-domain" }
 cue-platform = { path = "../cue-platform" }
 cue-runtime = { path = "../cue-runtime" }
 serde = { version = "1", features = ["derive"] }

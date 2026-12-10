@@ -1,10 +1,10 @@
 //! File: topmost.rs
-//! Purpose: Puts a window above all normal ones (Windows). The webview toolkit's own always-on-top flag did not hold on a window shown after being built hidden, so the note window asks the system directly.
-//! Contents: float_window — put the window at the top of the topmost band without moving, resizing or activating it; place_window — move and size it in one step, in that band, without activating it; hide_window — hide it without activating any window.
+//! Purpose: Puts a window above all normal ones, or lets another process put its own in front (Windows). The webview toolkit's own always-on-top flag did not hold on a window shown after being built hidden, so the note window asks the system directly.
+//! Contents: float_window — put the window at the top of the topmost band without moving, resizing or activating it; place_window — move and size it in one step, in that band, without activating it; hide_window — hide it without activating any window; allow_foreground — let one process take the foreground.
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    SetWindowPos, HWND_TOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    AllowSetForegroundWindow, SetWindowPos, HWND_TOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
 };
 
 use cue_domain::geometry::Rect;
@@ -24,4 +24,9 @@ pub fn place_window(window: isize, bounds: Rect) {
 pub fn hide_window(window: isize) {
     let flags = SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER;
     let _ = unsafe { SetWindowPos(HWND(window as _), None, 0, 0, 0, 0, flags) };
+}
+
+/// Lets process `pid` bring its own window to the front, until the user's next input. Return: Err when Windows refuses, because this process may not take the foreground itself. Safety: a plain call with a process id; one that is gone only makes it fail.
+pub fn allow_foreground(pid: u32) -> Result<(), String> {
+    unsafe { AllowSetForegroundWindow(pid) }.map_err(|e| e.to_string())
 }

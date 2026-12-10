@@ -1,5 +1,5 @@
 # File: scripts/verify/gpui-check.ps1
-# Purpose: measure cue-gpui (the GPUI experiment) the way dictionary-check.ps1 measures Cue's webview dictionary (ADR 0021), with the release build: a known word selected in a small helper window, the dictionary shortcut (Left Ctrl + Left Alt + D) must open the Card; with nothing selected it must open the Search window. For each it reports press to shown (the window visible, and the app's own "shown" log line), private MB idle before the first window, while open and after close, then 20 more open and close cycles and the private MB after them (drift); it saves one screenshot of each window. Your settings and looked-up words are set aside and restored, and the clipboard's text is put back.
+# Purpose: measure cue-gpui (the GPUI experiment) the way dictionary-check.ps1 measures Cue's webview dictionary (ADR 0021), with the release build: a known word selected in a small helper window, the dictionary shortcut (Left Ctrl + Left Alt + D) must open the Card; with nothing selected it must open the Search window. For each it reports press to shown (the window visible, and the app's own "shown" log line), private MB (the app and its window process together) idle before the first window, while open and after close, then 20 more open and close cycles and the private MB after them (drift); it saves one screenshot of each window. Your settings and looked-up words are set aside and restored, and the clipboard's text is put back.
 # Contents: Stop-Gpui, Close-Window, Shot, Type-Word, Seed-Recent, Drive-Search, Shown-Ms, Measure-Case, Cycles, Start-Host and the run.
 # -SearchOnly measures the Search window alone, pressed in an empty text box: nothing is selected, so nothing is copied and the clipboard is never touched (its sequence number is checked instead of the plain-text guard, which it turns into a no-op), and it runs whatever the clipboard holds.
 # -Seed opens a comma list of words from the Search window first (each typed, opened with Enter, closed), so its "Recent" list has rows; with an empty -Query, -Downs then walks that list.
@@ -26,7 +26,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "..\lib\clipformats.ps1")
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $null = [Win32]::SetProcessDPIAware()
-$word = if ($SearchOnly) { "" } else { "water" }; $title = "Cue Dictionary"
+$word = if ($SearchOnly) { "" } else { "water" }
 $pack = Join-Path $env:LOCALAPPDATA "dev.cue.app\models\dictionary\dictionary-en\dictionary.db"
 if (-not (Test-Path $pack)) { "SKIPPED: no dictionary Pack is installed ($pack not found)."; exit 0 }
 if (-not (Test-Path $Exe)) { throw "Build the release exe first (scripts\gpui.ps1 run). Not found: $Exe" }
@@ -37,14 +37,15 @@ function Stop-Gpui {
   cmd /c "taskkill /F /IM cue.exe >nul 2>&1 & taskkill /F /IM cue-gpui.exe >nul 2>&1"
   $null = Await "Cue and cue-gpui to exit" { -not (Get-Process cue, cue-gpui -ErrorAction SilentlyContinue) } 10000
 }
-# Presses Escape and waits until the dictionary window is gone; throws when it stays.
+# Presses Escape and waits until the dictionary window is gone, its process staying; throws when the window stays or the process was replaced.
 function Close-Window {
   Tap 0x1B 0x01
-  $null = Await "the dictionary window to close" { (Win $app.Id $null $title) -eq [IntPtr]::Zero } 5000
+  $null = Await "the dictionary window to close" { (DictionaryWindow) -eq [IntPtr]::Zero } 5000
+  if (@(WindowProcess $app.Id).Id -ne $child.Id) { throw "the window process did not survive the close" }
 }
 # Saves a picture of the dictionary window's rectangle (with its transparent margin) as a PNG. Input: file name.
 function Shot($name) {
-  $r = New-Object Win32+RECT; $null = [Win32]::GetWindowRect((Win $app.Id $null $title), [ref]$r)
+  $r = New-Object Win32+RECT; $null = [Win32]::GetWindowRect((DictionaryWindow), [ref]$r)
   $bmp = New-Object Drawing.Bitmap ($r.Right - $r.Left), ($r.Bottom - $r.Top)
   [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($r.Left, $r.Top, 0, 0, $bmp.Size)
   $bmp.Save((Join-Path $Shots $name), [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
@@ -55,7 +56,7 @@ function Type-Word($w) { foreach ($c in $w.ToUpper().ToCharArray()) { Tap ([byte
 function Seed-Recent {
   foreach ($w in ($Seed -split "," | Where-Object { $_ })) {
     Chord @($LCTRL, $LALT) 0x44 0x20
-    $null = Await "the Search window to take the keyboard" { [Win32]::GetForegroundWindow() -eq (Win $app.Id $null $title) } 5000
+    $null = Await "the Search window to take the keyboard" { [Win32]::GetForegroundWindow() -eq (DictionaryWindow) } 5000
     Type-Word $w; Start-Sleep -Milliseconds 400
     Tap 0x0D 0x1C; Start-Sleep -Milliseconds 600
     Tap 0x1B 0x01; Start-Sleep -Milliseconds 200
@@ -84,11 +85,11 @@ function Measure-Case($label, $shot, $want) {
   $mark = Get-LogMark
   $pressed = [Diagnostics.Stopwatch]::StartNew()
   Chord @($LCTRL, $LALT) 0x44 0x20
-  $ms = if ($null -ne (WaitUntil { Visible $app.Id $null $title } 5000)) { $pressed.ElapsedMilliseconds }
+  $ms = if ($null -ne (WaitUntil { DictionaryVisible } 5000)) { $pressed.ElapsedMilliseconds }
   Check "$label : window shown" ($null -ne $ms)
   if ($null -eq $ms) { return }
   Check "$label : decided $want" (Test-LogLine $mark "dictionary_decided" $want)
-  if ($want -eq "search") { $null = Await "the Search window to take the keyboard" { [Win32]::GetForegroundWindow() -eq (Win $app.Id $null $title) } 5000 }
+  if ($want -eq "search") { $null = Await "the Search window to take the keyboard" { [Win32]::GetForegroundWindow() -eq (DictionaryWindow) } 5000 }
   $open = Wait-Stable "private memory to settle while open" { (Snapshot $app.Id).PrivateMB } 0.5 30000
   Shot $shot
   if ($want -eq "search" -and ($Query -or $Downs)) { Drive-Search }
@@ -101,14 +102,14 @@ function Cycles($label, $n) {
   $times = foreach ($i in 1..$n) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     Chord @($LCTRL, $LALT) 0x44 0x20
-    $null = Await "$label open $i" { Visible $app.Id $null $title } 5000
+    $null = Await "$label open $i" { DictionaryVisible } 5000
     $sw.ElapsedMilliseconds
     Start-Sleep -Milliseconds 150
     Close-Window
     Start-Sleep -Milliseconds 100
   }
   $mb = Wait-Stable "private memory to settle after $n cycles" { (Snapshot $app.Id).PrivateMB } 0.5 30000
-  [pscustomobject]@{ Case = "$label x$n"; MedianMs = (Percentile $times 50); MaxMs = (Percentile $times 100); AfterMB = $mb; Handles = (Get-Process -Id $app.Id).HandleCount }
+  [pscustomobject]@{ Case = "$label x$n"; MedianMs = (Percentile $times 50); MaxMs = (Percentile $times 100); AfterMB = $mb; Handles = (Get-Process -Id $child.Id).HandleCount }
 }
 # The helper window: one text box holding the word, selected and focused; its title says "Caret" once a key leaves no selection.
 $hostCode = @"
@@ -142,7 +143,8 @@ try {
   $app = Start-Process (Resolve-Path $Exe) -PassThru
   $null = Await "the tray window to exist" { (Win $app.Id "tray_icon_app" $null) -ne [IntPtr]::Zero } 10000
   Wait-Hotkeys $mark
-  Check "no window before the first press" (-not (Visible $app.Id $null $title))
+  $child = Wait-WindowProcess $app.Id $mark
+  Check "no window before the first press" (-not (DictionaryVisible))
   $null = Wait-Stable "idle private memory" { (Snapshot $app.Id).PrivateMB } 0.5 60000
   $cold = Snapshot $app.Id
   $helper = Start-Host
@@ -160,7 +162,7 @@ try {
   } finally { Stop-Process $helper -Force -ErrorAction SilentlyContinue }
   $rows | Format-Table -AutoSize | Out-String
   $drift | Format-Table -AutoSize | Out-String
-  "threads idle {0}, handles now {1}; screenshots in {2}" -f $cold.Threads, (Get-Process -Id $app.Id).HandleCount, $Shots
+  "threads idle {0}, handles of the window process now {1}; screenshots in {2}" -f $cold.Threads, (Get-Process -Id $child.Id).HandleCount, $Shots
 } finally {
   Stop-Gpui
   try { Exit-UserData "cue-gpui" } finally {

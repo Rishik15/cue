@@ -22,5 +22,6 @@
   "selection_stopped": "selection: stopped",
   "selection_cancelled": "selection: cancelled ",
   "problem": "problem: ",
-  "gpui_surface_failed": "surface: {} failed: "
+  "gpui_surface_failed": "surface: {} failed: ",
+  "gpui_process_ready": "surface: its process is ready"
 }

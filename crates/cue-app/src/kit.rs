@@ -1,5 +1,5 @@
 //! File: crates/cue-app/src/kit.rs
-//! Purpose: The dev Kit window (`cue-gpui --kit`): one ordinary window showing every `cue_ui::kit` component as the design (Artifact v19) lays them out: a shortcut tray with Reset that cycles scripted states (rest, recording with live caps, a refused combination), two selects with floating popups, toggles, buttons, the error notice with Retry, the lookup list (search well, scroll area with its fade, footer). It exists to compare the kit with the design by screenshot; no setting is saved and no key is read: live capture is Cue's recorder, wired in ticket 10. Labels and the refusal text come from `cue_lib::host` (`Chord`, `admissible`).
+//! Purpose: The dev Kit window (`cue-gpui --kit` alone, `--open-kit` in the window process): one ordinary window showing every `cue_ui::kit` component as the design (Artifact v19) lays them out: a shortcut tray with Reset that cycles scripted states (rest, recording with live caps, a refused combination), two selects with floating popups, toggles, buttons, the error notice with Retry, the lookup list (search well, scroll area with its fade, footer). It exists to compare the kit with the design by screenshot; no setting is saved and no key is read: live capture is Cue's recorder, wired in ticket 10. Labels and the refusal text come from `cue_lib::host` (`Chord`, `admissible`).
 //! Contents: Choice — a select's state; Stage / Script — the tray's scripted states and their data; KitView — the window's state; open — build the window; modes, mics — the selects' options; the sections (shortcut, dictation, app, lookups); at_bottom / part_way — the page's end boundary and the list's middle; Render — the page.
 
 use cue_lib::host::{self, admissible, Chord, Key, Mods};
@@ -11,8 +11,8 @@ use cue_ui::kit::{
 use cue_ui::state::{Menu, Outcome};
 use cue_ui::tokens::{tokens, Tokens};
 use gpui_kit::{
-    px, size, App, AppContext, Bounds, Context, IntoElement, ParentElement, Render, ScrollHandle, SharedString, TitlebarOptions, Window,
-    WindowBounds, WindowOptions,
+    px, size, AnyWindowHandle, App, AppContext, Bounds, Context, IntoElement, ParentElement, Render, ScrollHandle, SharedString,
+    TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 
 /// The window title's prefix; the state follows it (`Cue Kit - rest`), which the screenshot script reads to know what the window shows.
@@ -114,8 +114,8 @@ pub struct KitView {
     page: ScrollHandle,
 }
 
-/// Opens the Kit window, or quits when it cannot be built (nothing else would keep the process reachable). Input: the app. Return: whether it is up.
-pub fn open(cx: &mut App) -> bool {
+/// Opens the Kit window. Input: the app. Return: it, None when it could not be built (logged).
+pub fn open(cx: &mut App) -> Option<AnyWindowHandle> {
     let (mode, family, dark) = host::theme();
     let view = KitView {
         t: tokens(&mode, &family, dark),
@@ -132,11 +132,7 @@ pub fn open(cx: &mut App) -> bool {
     let titlebar = Some(TitlebarOptions { title: Some(TITLE.into()), ..TitlebarOptions::default() });
     let opts = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), titlebar, ..WindowOptions::default() };
     let built = gpui_kit::open_window(opts, cx, |_, cx| cx.new(|_| view));
-    if let Err(e) = &built {
-        note(&format!("gpui: the Kit window could not be built: {e}"));
-        cx.quit();
-    }
-    built.is_ok()
+    built.map_err(|e| note(&format!("gpui: the Kit window could not be built: {e}"))).ok().map(|(window, _)| window)
 }
 
 /// The modes of the Shortcut behavior select.

@@ -1,14 +1,17 @@
 //! File: surface/mod.rs
-//! Purpose: A surface: one window in its own short-lived process (ADR 0034), the same executable started with `--window <role>`. The parent starts it, talks to it over one named pipe and always cleans it up; the child shows the window and ends with it.
-//! Contents: Role — which window a child shows; Ask / Told — the messages to and from the child; PIPE — where the child finds the pipe; the limits; Surfaces / Update (`parent`) — the parent's side; Attached / attach / Peer (`child`) — the child's side; `wire` — the frames.
-//! Neither side waits without a limit except for the next message of a window that is up, asleep in the kernel. Every message names its surface's generation, and one of another generation is dropped.
+//! Purpose: Cue's windows in one process of their own, kept warm: this executable started again with `--window`, once, with GPUI loaded and no window. The parent starts it, has it show one window after another over one named pipe, starts it again when it dies and always cleans it up; the child builds a window when it is asked to, destroys it on close and lives on.
+//! Contents: View / Show — what a window shows; Ask / Told — the messages to and from the child; PIPE — where the child finds the pipe; the limits; Surfaces / Update (`parent`) — the parent's side, over one live process (`process`) and its restart policy (`starts`); Attached / attach / Peer (`child`) — the child's side; `wire` — the frames.
+//! A surface is one window, named by its generation, which every message carries (0: the process itself); numbers only grow, and a message of a generation that is not up is dropped on both sides. Every answer that is due has a limit; with none due both sides sleep in the kernel.
 
 mod child;
 mod parent;
+mod process;
+mod starts;
 mod wire;
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
+use cue_domain::geometry::Rect;
 use serde::{Deserialize, Serialize};
 
 pub use child::{attach, Attached, Peer};
@@ -18,46 +21,60 @@ pub use parent::{Surfaces, Update};
 const PIPE: &str = "CUE_SURFACE_PIPE";
 /// The longest a child may take to start and connect. Generous: the first start after an update is scanned by the antivirus.
 const CONNECT: Duration = Duration::from_secs(10);
-/// The longest wait for the other side's first message; the child's comes once its app has started and its window is up.
+/// The longest wait for the other side's first message, for the window process to be ready for a window, and for a window asked for to show (Tauri's dictionary gives a hidden window the same).
 const FIRST: Duration = Duration::from_secs(10);
 /// The longest a started frame may stall, reading or writing.
 const STALL: Duration = Duration::from_secs(2);
-/// How long a child whose pipe closed may take to end by itself.
+/// How long a window may take to close, and the process to end when Cue quits or its pipe closed.
 const GRACE: Duration = Duration::from_secs(2);
 /// How long the OS may take to end a child it was told to end.
 const REAP: Duration = Duration::from_secs(5);
 
-/// Which window a child shows; it is known when the child is started.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role {
-    /// The dev Kit window.
-    Kit,
+/// What a dictionary window opens on: the word of a Card (None: the Search window), the anchor's visible lines (none: the window is centred) with the work area and scale of their monitor, the reading direction, the window the shortcut was pressed in (0 for none) and the moment of the press, on the one clock both processes share.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Show {
+    pub word: Option<String>,
+    pub lines: Vec<Rect>,
+    pub work: Rect,
+    pub scale: f32,
+    pub rtl: bool,
+    pub source: isize,
+    pub pressed: SystemTime,
 }
 
-impl Role {
-    /// The role's name on the command line.
-    pub fn name(self) -> &'static str {
-        match self {
-            Role::Kit => "kit",
-        }
-    }
-
-    /// The role with this name. Return: it, None for any other word.
-    pub fn parse(name: &str) -> Option<Role> {
-        (name == Role::Kit.name()).then_some(Role::Kit)
-    }
+/// Which window to show.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum View {
+    /// The dev Kit window.
+    Kit,
+    /// The dictionary's window: a Card or the Search window, as its `Show` says.
+    Dictionary(Show),
 }
 
 /// What the parent asks of the child.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 pub enum Ask {
-    /// Show the window: always the first message, sent once the child is tied to Cue.
+    /// The process may go on: always the first message, sent once the child is tied to Cue.
     Open,
+    /// A window of this generation may be asked for soon: get ready for it, and say so.
+    Prepare,
+    /// Build and show the window of this generation.
+    Show(View),
+    /// Destroy the window of this generation, shown or not; the process lives on.
+    Close,
+    /// Cue quits: close what is up, finish what was being written and end.
+    Quit,
 }
 
 /// What the child tells the parent.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 pub enum Told {
-    /// The window is up: always the first message.
+    /// The process runs (generation 0, its first message), or is ready to show the window of this generation.
+    Ready,
+    /// The window is visible.
     Shown,
+    /// The window has the keyboard for the first time (the Search window's), so it reads Escape itself from now on.
+    Focused,
+    /// The window and all it held are gone, or there was none to show; the process lives. It answers every `Ask::Prepare` once, unless the process dies: then `Update::Ended` comes.
+    Closed,
 }
