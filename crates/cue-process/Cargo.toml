@@ -1,0 +1,22 @@
+# File: crates/cue-process/Cargo.toml
+# Purpose: Cue's child processes, shared by the Tauri app's speech worker (`cue_lib`) and the GPUI port's window processes: start, tie, frame, queue, end, and the surface protocol on top. No Tauri or GPUI dependency.
+# Contents: [package], [dependencies], [lints], [dev-dependencies].
+
+[package]
+name = "cue-process"
+version = "0.0.0"
+publish = false
+license = "MIT"
+edition = "2021"
+
+[dependencies]
+cue-platform = { path = "../cue-platform" }
+cue-runtime = { path = "../cue-runtime" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+proptest = "1"

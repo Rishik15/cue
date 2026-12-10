@@ -6,11 +6,6 @@
 
 use std::collections::HashMap;
 
-use windows::Win32::Foundation::CloseHandle;
-use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-};
-
 /// The deepest parent chain followed.
 const DEPTH: usize = 16;
 
@@ -57,20 +52,9 @@ pub fn in_tree(parents: &HashMap<u32, u32>, pid: u32, root: u32) -> bool {
     false
 }
 
-/// Whether `pid` descends from `root` in the live process list; false when the list cannot be read. Safety: the snapshot handle is closed before returning; the entry is a local with its size set.
+/// Whether `pid` descends from `root` in the live process list; false when the list cannot be read.
 pub fn descends_from(pid: u32, root: u32) -> bool {
-    unsafe {
-        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
-        let mut parents = HashMap::new();
-        let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
-        while more {
-            parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
-            more = Process32NextW(snapshot, &mut entry).is_ok();
-        }
-        let _ = CloseHandle(snapshot);
-        in_tree(&parents, pid, root)
-    }
+    cue_platform::process_parents().is_some_and(|parents| in_tree(&parents, pid, root))
 }
 
 #[cfg(test)]

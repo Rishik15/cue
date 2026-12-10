@@ -1,5 +1,5 @@
 //! File: win/mod.rs
-//! Purpose: Windows backend for `platform`; the monitor, dark-mode, topmost and front-watch calls are `cue_platform`'s.
+//! Purpose: Windows backend for `platform`; the monitor, dark-mode, topmost, front-watch and child-tying calls are `cue_platform`'s.
 //! Contents: watch_typing / stop_typing — the keyboard watcher for snippet expansion; watch_clipboard / stop_clipboard_watch — copied text, for a note collecting it; local_time; play_wav (the OS end of `sound`); foreground_app name, insert (always pasted), selection read (`read`, `text_read`: the one read for Transform Text and the dictionary, with its `Grace`; `press_target` at the press, `menu_open_at_press` on the worker, `wake_clipboard_waits` for a cancel; a new read ends a grace), speaker mute, text before the cursor, submit key, clipboard primitives, elevation checks, overlay window (made on first use, `host`), tray popup menu, working-set trim, deferred directory removal, process helpers for the speech worker, zip unpacking, where the selection is on the screen (`anchor`: UI Automation, IAccessible2, the caret, the pointer at the press), start_input_pump / wake_input / send_keys / send_menu_mask / os_modifiers (the keyboard thread of the `input` module and its marked key sending).
 
 mod anchor;
@@ -67,8 +67,7 @@ pub use open::{open_url, run_installer};
 pub use popup::show_menu;
 pub use port_owner::port_owner;
 pub use process::{
-    background_engine, background_thread, disable_power_throttling, end_with_parent, harden_process, hide_console, performance_cores,
-    process_killer,
+    background_engine, background_thread, disable_power_throttling, harden_process, hide_console, performance_cores, process_killer,
 };
 pub use sound::play_wav;
 pub use text_read::{copy_over_read, read, wake as wake_clipboard_waits, Grace};

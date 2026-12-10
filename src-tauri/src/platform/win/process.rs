@@ -1,20 +1,15 @@
 //! File: process.rs
 //! Purpose: Process and CPU facts the speech worker needs: how many fast cores to use, and opting out of Windows' background throttling.
 //! Contents: performance_cores — physical cores of the fastest efficiency class; disable_power_throttling — turn EcoQoS off for this process; background_thread — low CPU and disk priority for the calling thread;
-//! process_killer — a function that terminates a child process; hide_console — no console window for a child process; background_engine — the same at below-normal priority for the engines; end_with_parent — a child that must not outlive Cue; harden_process — restrict where DLLs load from; count_fast — pure core counting; cpu_sets — the CPU sets Windows reports; job — the kill-on-close job object.
+//! process_killer — a function that terminates a child process; hide_console — no console window for a child process; background_engine — the same at below-normal priority for the engines; harden_process — restrict where DLLs load from; count_fast — pure core counting; cpu_sets — the CPU sets Windows reports. Tying a child to Cue (`end_with_parent`) is `cue_platform`'s.
 
 use std::collections::HashSet;
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command};
-use std::sync::OnceLock;
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Diagnostics::Debug::{SetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX};
-use windows::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-};
 use windows::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS};
 use windows::Win32::System::SystemInformation::{CpuSetInformation, GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION};
 use windows::Win32::System::Threading::{
@@ -101,31 +96,6 @@ pub fn hide_console(command: &mut Command) {
 /// No console window, and below-normal priority: an engine (speech, text model) that saturates a small PC must not starve the keyboard hook, the webview and the app it types into.
 pub fn background_engine(command: &mut Command) {
     command.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
-}
-
-/// One job for the whole app (kept as an integer: a raw handle is not `Sync`). Windows kills every process in it when Cue exits,
-/// however Cue exits, so a model server cannot be left running after a crash. Safety: the job handle lives for the whole process, or is closed here when it could not be configured.
-fn job() -> Option<HANDLE> {
-    static JOB: OnceLock<isize> = OnceLock::new();
-    let raw = *JOB.get_or_init(|| {
-        let Ok(job) = (unsafe { CreateJobObjectW(None, None) }) else { return 0 };
-        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        let size = std::mem::size_of_val(&info) as u32;
-        let set = unsafe { SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info as *const _ as _, size) };
-        if set.is_ok() {
-            return job.0 as isize;
-        }
-        let _ = unsafe { CloseHandle(job) };
-        0
-    });
-    (raw != 0).then_some(HANDLE(raw as _))
-}
-
-/// Ties `child` to Cue's lifetime. False when Windows refused: the child would outlive a crashed Cue, so the caller decides whether to keep it. Safety: both handles are valid for the call.
-pub fn end_with_parent(child: &Child) -> bool {
-    let Some(job) = job() else { return false };
-    unsafe { AssignProcessToJobObject(job, HANDLE(child.as_raw_handle())) }.is_ok()
 }
 
 /// A function that terminates `child` at once and may be called from any thread, any number of times. It holds the child's process handle by value, so the caller must keep the `Child` alive for as long as the function can still run.

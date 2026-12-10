@@ -213,11 +213,6 @@ pub fn process_killer(_child: &std::process::Child) -> impl Fn() + Send + Sync +
 /// Twin of the Windows `harden_process`: nothing to restrict.
 pub fn harden_process() {}
 
-/// Twin of the Windows `end_with_parent`: true, nothing to tie.
-pub fn end_with_parent(_child: &std::process::Child) -> bool {
-    true
-}
-
 /// Twin of the Windows `port_owner`: no owner is known.
 pub fn port_owner(_port: u16) -> Option<u32> {
     None

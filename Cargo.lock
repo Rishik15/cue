@@ -1770,6 +1770,7 @@ dependencies = [
  "cue-data",
  "cue-domain",
  "cue-platform",
+ "cue-process",
  "cue-runtime",
  "getrandom 0.3.4",
  "minisign-verify",
@@ -1802,6 +1803,7 @@ dependencies = [
  "cue-domain",
  "cue-features",
  "cue-platform",
+ "cue-process",
  "cue-runtime",
  "cue-ui",
  "futures",
@@ -1850,7 +1852,19 @@ version = "0.0.0"
 dependencies = [
  "cue-domain",
  "cue-runtime",
+ "getrandom 0.3.4",
  "windows 0.61.3",
+]
+
+[[package]]
+name = "cue-process"
+version = "0.0.0"
+dependencies = [
+ "cue-platform",
+ "cue-runtime",
+ "proptest",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

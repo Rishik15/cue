@@ -96,14 +96,17 @@ fn begins(line: &str, template: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || template.ends_with(' ') || rest.starts_with(|c: char| c.is_ascii_punctuation()))
 }
 
-/// Every log line a harness parses (`scripts/lib/log-lines.json`, `{}` for a number, `{name}` for a word; the harness matches it as a prefix) is one the app writes: a `stage: <name> at {} ms` line names a stage the source passes to `log::stage` and matches `stage_line`, any other is a line a log call in the source writes (`written_lines`, matched by `begins`), so a template kept only in a comment, a doc line or another string does not count. A renamed line fails here instead of timing out in a Windows run.
+/// Every log line a harness parses (`scripts/lib/log-lines.json`, `{}` for a number, `{name}` for a word; the harness matches it as a prefix) is one the app writes (cue-gpui's own lines, named `gpui_...`, are looked for in `crates/`, every other in `src/`): a `stage: <name> at {} ms` line names a stage the source passes to `log::stage` and matches `stage_line`, any other is a line a log call in the source writes (`written_lines`, matched by `begins`), so a template kept only in a comment, a doc line or another string does not count. A renamed line fails here instead of timing out in a Windows run.
 #[test]
 fn harness_log_lines_are_written_by_the_app() {
     let lines: serde_json::Value = serde_json::from_str(include_str!("../../../scripts/lib/log-lines.json")).unwrap();
-    let mut source = String::new();
-    sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut source);
-    let written = written_lines(&source);
+    let [tauri, gpui] = ["src", "../crates"].map(|folder| {
+        let mut source = String::new();
+        sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(folder), &mut source);
+        (written_lines(&source), source)
+    });
     for (name, template) in lines.as_object().unwrap() {
+        let (written, source) = if name.starts_with("gpui_") { &gpui } else { &tauri };
         let template = template.as_str().unwrap();
         let found = match template.strip_prefix("stage: ").and_then(|t| t.strip_suffix(" at {} ms")) {
             Some(stage) => {

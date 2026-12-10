@@ -16,6 +16,7 @@ use cue_features::dictionary::{self, Event};
 
 use crate::platform::{self, Ask, Instance};
 use crate::popup;
+use crate::surface;
 use crate::window_host::{self, Role};
 
 /// Inter as Cue bundles it for its native windows (`src-tauri/assets/fonts`): 400, 500 and 600, and the true 400 italic, so `.italic()` text is Inter's drawn italic rather than a slanted roman.
@@ -52,22 +53,23 @@ pub fn launch(cx: &mut App, instance: Instance) {
     }
 }
 
-/// A later launch asked something of this one (on the instance thread): to open the Search window, as the tray's item, or to quit, as the tray's Quit. Input: the ask.
+/// A later launch asked something of this one (on the instance thread): to open the Search window, as the tray's item, to quit, as the tray's Quit, or to open the Kit window in its own process. Input: the ask.
 fn asked(ask: Ask) {
-    dictionary::send(match ask {
-        Ask::Activate => Event::OpenSearch,
-        Ask::Quit => Event::Quit,
-    });
+    match ask {
+        Ask::Activate => dictionary::send(Event::OpenSearch),
+        Ask::Quit => dictionary::send(Event::Quit),
+        Ask::Kit => surface::open(surface::Role::Kit),
+    }
 }
 
-/// Sets up the dev Kit window (`--kit`): the kit, the fonts and the window, which ends the process when closed. Input: the app.
-pub fn launch_kit(cx: &mut App) {
+/// Sets up the dev Kit window (`--kit`): the kit, the fonts and the window, which ends the process when closed. Input: the app. Return: whether the window is up.
+pub fn launch_kit(cx: &mut App) -> bool {
     gpui_kit::base::init(cx);
     if let Err(e) = cx.text_system().add_fonts(FONTS.iter().map(|f| Cow::Borrowed(*f)).collect()) {
         note(&format!("gpui: Inter could not be loaded: {e}"));
     }
     cx.on_window_closed(|cx, _| cx.quit()).detach();
-    crate::kit::open(cx);
+    crate::kit::open(cx)
 }
 
 /// Runs each queued event on the GPUI thread; the task sleeps until one arrives. After each, with no window up and no open in flight, GPUI detaches from the display again (an open that showed nothing attached it at its press). Input: the queue and the async app.
