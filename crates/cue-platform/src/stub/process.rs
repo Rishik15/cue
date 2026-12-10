@@ -1,9 +1,9 @@
 //! File: stub/process.rs
 //! Purpose: The child-process twins for development on Linux.
-//! Contents: end_with_parent; spawn_suspended / tie_and_resume; ProcessExit; end_self.
+//! Contents: end_with_parent; TiedChild; ProcessExit; end_self.
 
 use std::io;
-use std::process::{Child, Command};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 /// How often a process is looked at. shortcut: polled, as std has no bounded wait and this target only runs tests; upgrade to a pidfd if Cue ships here.
@@ -14,25 +14,40 @@ pub fn end_with_parent(_child: &Child) -> bool {
     true
 }
 
-/// Twin of the Windows `spawn_suspended`: the child runs at once, as there is no job here for it to wait for. Return: it, or why it did not start.
-pub fn spawn_suspended(command: &mut Command) -> io::Result<Child> {
-    command.spawn()
-}
+/// Twin of the Windows `TiedChild`: a plain child, as there is no job here.
+pub struct TiedChild(Child);
 
-/// Twin of the Windows `tie_and_resume`: nothing to tie or resume.
-pub fn tie_and_resume(_child: &Child) -> io::Result<()> {
-    Ok(())
+impl TiedChild {
+    /// Starts `command` with no standard input or output. Return: the child, or why it did not start.
+    pub fn start(command: &mut Command) -> io::Result<Self> {
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(TiedChild)
+    }
+
+    /// The process id.
+    pub fn id(&self) -> u32 {
+        self.0.id()
+    }
+
+    /// The child's end, to wait for from another thread. Return: it; it never fails here.
+    pub fn exit(&self) -> io::Result<ProcessExit> {
+        Ok(ProcessExit(self.0.id()))
+    }
+
+    /// Tells the OS to end the process, without waiting; one that has ended is left alone.
+    pub fn terminate(&mut self) {
+        let _ = self.0.kill();
+    }
+
+    /// How the child ended, reaping it; ask only once its `exit` says it has, as this waits for it. Return: it, or why the OS does not say.
+    pub fn status(&mut self) -> io::Result<ExitStatus> {
+        self.0.wait()
+    }
 }
 
 /// Twin of the Windows `ProcessExit`: the child's process id.
 pub struct ProcessExit(u32);
 
 impl ProcessExit {
-    /// The end of `child`. Return: it; it never fails here.
-    pub fn of(child: &Child) -> io::Result<Self> {
-        Ok(ProcessExit(child.id()))
-    }
-
     /// Whether the process has ended: gone from /proc, or a zombie nobody has waited for yet.
     pub(super) fn ended(&self) -> bool {
         let stat = std::fs::read_to_string(format!("/proc/{}/stat", self.0)).unwrap_or_default();

@@ -1,12 +1,12 @@
 //! File: stub.rs
 //! Purpose: Placeholder backend for non-Windows targets (macOS comes later); every call is a harmless no-op, except the child process and pipe twins (`stub/`), which work so cue-process is tested on Linux too.
-//! Contents: the same surface as `win`: work_area_of, FrontWatch / in_front / roots / class_and_owner / watch_front, system_uses_dark_theme, float_window / place_window / hide_window, end_with_parent / spawn_suspended / tie_and_resume / ProcessExit / end_self (`stub/process.rs`), PipeServer / PipeEnd (`stub/pipe.rs`).
+//! Contents: the same surface as `win`: work_area_of, FrontWatch / in_front / roots / class_and_owner / watch_front, system_uses_dark_theme, float_window / place_window / hide_window, end_with_parent / TiedChild / ProcessExit / end_self (`stub/process.rs`), PipeServer / PipeEnd (`stub/pipe.rs`).
 
 mod pipe;
 mod process;
 
 pub use pipe::{PipeEnd, PipeServer};
-pub use process::{end_self, end_with_parent, spawn_suspended, tie_and_resume, ProcessExit};
+pub use process::{end_self, end_with_parent, ProcessExit, TiedChild};
 
 use cue_domain::geometry::Rect;
 

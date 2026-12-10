@@ -3,17 +3,17 @@
 //! Contents: Update — what the owner is told; Held / Hold — the child and its pipe while its surface lives, with why it was ended; Surface — one surface (open / ask; dropping it ends the child); run / finish / serve — its thread; Surfaces — the one surface up, under its generation (open / close).
 
 use std::io;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use cue_platform::{random_key, PipeEnd, PipeServer};
+use cue_platform::{random_key, PipeEnd, PipeServer, TiedChild};
 use cue_runtime::lock::lock;
 use cue_runtime::log::note;
 
 use super::wire::{encode, write, Reader, MAX_QUEUED};
 use super::{Ask, Role, Told, CONNECT, FIRST, GRACE, PIPE, REAP};
-use crate::child::{pipe_thread, Process};
+use crate::child::{pipe_thread, reap};
 use crate::queue::{outbox, Inbox, Outbox};
 
 /// What the owner of a surface is told, on the surface's thread.
@@ -28,7 +28,7 @@ pub enum Update {
 /// The child of a surface, a hold on its pipe once it connected, and why the surface was ended, once it was.
 #[derive(Default)]
 struct Held {
-    process: Option<Process>,
+    process: Option<TiedChild>,
     pipe: Option<PipeEnd>,
     why: Option<Result<(), String>>,
 }
@@ -51,7 +51,7 @@ impl Hold {
     }
 
     /// Keeps the child just started; when the surface was ended meanwhile the child is told to end.
-    fn keep(&self, mut process: Process) {
+    fn keep(&self, mut process: TiedChild) {
         let mut held = lock(&self.0);
         if held.why.is_some() {
             process.terminate();
@@ -74,7 +74,7 @@ impl Hold {
     }
 
     /// Lets go of the pipe and takes the child to reap it.
-    fn take(&self) -> Option<Process> {
+    fn take(&self) -> Option<TiedChild> {
         let mut held = lock(&self.0);
         held.pipe = None;
         held.process.take()
@@ -128,7 +128,7 @@ fn run(command: Command, id: u64, inbox: Inbox<Vec<u8>>, hold: &Arc<Hold>, on: &
         hold.end(served);
     }
     let grace = if hold.why().is_none() { GRACE } else { Duration::ZERO };
-    let status = hold.take().map(|process| process.reap(grace, REAP));
+    let status = hold.take().map(|process| reap(process, grace, REAP));
     finish(status, shown, hold.why())
 }
 
@@ -142,15 +142,15 @@ fn finish(status: Option<Option<ExitStatus>>, shown: bool, why: Option<Result<()
     }
 }
 
-/// Starts the child tied to Cue, connects and hands its messages on until the pipe closes. The child runs nothing before it is tied. shortcut: a Cue killed between creating the child and tying it leaves it suspended for good, having run nothing; create it inside the job once std's `spawn_with_attributes` is stable. Inputs: as `run`, and the handler of a message. Return: Ok when the child closed the pipe, otherwise what went wrong.
+/// Starts the child inside Cue's job, connects and hands its messages on until the pipe closes. Inputs: as `run`, and the handler of a message. Return: Ok when the child closed the pipe, otherwise what went wrong.
 fn serve(mut command: Command, id: u64, inbox: Inbox<Vec<u8>>, hold: &Arc<Hold>, on: impl FnMut(Told)) -> Result<(), String> {
     let key = random_key()?;
     let server = PipeServer::create(&key).map_err(|e| format!("its pipe could not be made: {e}"))?;
-    command.env(PIPE, &key).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    command.env(PIPE, &key);
     if hold.why().is_some() {
         return Ok(());
     }
-    let process = Process::start_tied(&mut command, REAP).map_err(|e| format!("its process did not start: {e}"))?;
+    let process = TiedChild::start(&mut command).map_err(|e| format!("its process did not start: {e}"))?;
     let (pid, exit) = (process.id(), process.exit());
     hold.keep(process);
     let exit = exit.map_err(|e| format!("its process cannot be watched: {e}"))?;

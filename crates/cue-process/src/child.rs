@@ -1,12 +1,12 @@
 //! File: child.rs
-//! Purpose: A child process of Cue: started tied to Cue's life, never left behind, and the named threads its pipes run on.
-//! Contents: Process — the child (start / start_tied / id / pipes / exit / terminate / kill / reap); pipe_thread — start a pipe thread; tests.
+//! Purpose: Cue's child processes: the speech worker's, started and then tied to Cue's life, the bounded end of a window's, and the named threads their pipes run on.
+//! Contents: pipe_thread — start a pipe thread; Process — the speech worker's child (start / pipes / kill); reap — end a window's child in bounded time; tests.
 
 use std::io;
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus};
 use std::time::Duration;
 
-use cue_platform::ProcessExit;
+use cue_platform::TiedChild;
 
 /// Starts one pipe thread. Inputs: its name and body. Returns why it could not start.
 pub fn pipe_thread(name: &str, body: impl FnOnce() + Send + 'static) -> io::Result<()> {
@@ -26,99 +26,51 @@ impl Process {
         Ok(Process { child })
     }
 
-    /// Starts `command` as a child that runs no code before it is tied to Cue. It replaces the command's creation flags. Inputs: the command, and how long to wait for the end of a child that could not be tied or let run. Return: it, or why it did not start; no child is kept then.
-    pub fn start_tied(command: &mut Command, limit: Duration) -> io::Result<Process> {
-        Self::release(cue_platform::spawn_suspended(command)?, limit, cue_platform::tie_and_resume)
-    }
-
-    /// Keeps a suspended child only when `tie` tied it and let it run, otherwise ends and reaps it. Inputs: the child, the longest wait for its end, and the tie (the seam that lets a test refuse it). Return: the process, or why it was ended.
-    fn release(child: Child, limit: Duration, tie: impl FnOnce(&Child) -> io::Result<()>) -> io::Result<Process> {
-        let tied = tie(&child);
-        let process = Process { child };
-        if let Err(e) = tied {
-            process.reap(Duration::ZERO, limit);
-            return Err(e);
-        }
-        Ok(process)
-    }
-
-    /// The process id.
-    pub fn id(&self) -> u32 {
-        self.child.id()
-    }
-
     /// Takes the child's piped stdin and stdout. Return: both, None when it has not both.
     pub fn pipes(&mut self) -> Option<(ChildStdin, ChildStdout)> {
         self.child.stdin.take().zip(self.child.stdout.take())
     }
 
-    /// The child's end, to wait for from another thread. Return: it, or why its handle could not be copied.
-    pub fn exit(&self) -> io::Result<ProcessExit> {
-        ProcessExit::of(&self.child)
-    }
-
-    /// Tells the OS to end the process, without waiting; one that has ended is left alone.
-    pub fn terminate(&mut self) {
-        let _ = self.child.kill();
-    }
-
     /// Ends the process and waits for it, so its memory and file handles are released when this returns.
     pub fn kill(mut self) {
-        self.terminate();
+        let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
 
-    /// Lets the process end by itself within `grace`, otherwise ends it and waits for at most `limit`. Return: how it ended, None when it is still there.
-    pub fn reap(mut self, grace: Duration, limit: Duration) -> Option<ExitStatus> {
-        let exit = self.exit();
-        if !exit.as_ref().is_ok_and(|e| e.within(grace)) {
-            self.terminate();
-            if !exit.is_ok_and(|e| e.within(limit)) {
-                return None;
-            }
+/// Lets a child end by itself within `grace`, otherwise ends it and waits for at most `limit`. Return: how it ended, None when it is still there.
+pub fn reap(mut child: TiedChild, grace: Duration, limit: Duration) -> Option<ExitStatus> {
+    let exit = child.exit();
+    if !exit.as_ref().is_ok_and(|e| e.within(grace)) {
+        child.terminate();
+        if !exit.is_ok_and(|e| e.within(limit)) {
+            return None;
         }
-        self.child.wait().ok()
     }
+    child.status().ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Longer than any step takes.
-    const SOON: Duration = Duration::from_secs(20);
-
-    /// A command for a child that stays for longer than the test.
-    fn stays() -> Command {
-        #[cfg(unix)]
-        let (program, args) = ("sleep", ["60"]);
-        #[cfg(windows)]
-        let (program, args) = ("ping", ["-n", "60", "127.0.0.1"]);
-        let mut command = Command::new(program);
-        command.args(args).stdout(std::process::Stdio::null());
-        command
-    }
-
-    /// A child that cannot be tied or let run is ended and reaped before the start fails, with the reason.
+    /// A child that stays is ended and reaped, and is no success.
     #[test]
-    fn a_child_that_is_not_tied_is_ended_and_reaped() {
-        let child = cue_platform::spawn_suspended(&mut stays()).expect("start the child");
+    fn a_child_that_stays_is_ended_and_reaped() {
+        #[cfg(unix)]
+        let (mut command, args) = (Command::new("sleep"), ["60"]);
+        #[cfg(windows)]
+        let (mut command, args) =
+            (Command::new(std::env::var("SystemRoot").expect("Windows") + r"\System32\PING.EXE"), ["-n", "60", "127.0.0.1"]);
+        let child = TiedChild::start(command.args(args)).expect("start the child");
         #[cfg(unix)]
         let listed = std::path::PathBuf::from(format!("/proc/{}", child.id()));
-        let exit = ProcessExit::of(&child).expect("its end");
-        assert!(!exit.within(Duration::ZERO), "it is there");
-        let refused = Process::release(child, SOON, |_| Err(io::Error::other("no tie")));
-        assert!(refused.is_err_and(|e| e.to_string() == "no tie"));
+        let exit = child.exit().expect("its end");
+        assert!(!exit.within(Duration::from_millis(300)), "it ended by itself");
+        let status = reap(child, Duration::ZERO, Duration::from_secs(20));
+        assert!(status.is_some_and(|s| !s.success()), "{status:?}");
         assert!(exit.within(Duration::ZERO), "it is still there");
         #[cfg(unix)]
         assert!(!listed.exists(), "it was not reaped");
-    }
-
-    /// A child that was tied is kept and runs.
-    #[test]
-    fn a_tied_child_is_kept() {
-        let process = Process::start_tied(&mut stays(), SOON).expect("start the child");
-        assert!(!process.exit().expect("its end").within(Duration::from_millis(300)), "it ended");
-        process.kill();
     }
 }

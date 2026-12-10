@@ -13,6 +13,7 @@ use cue_runtime::lock::lock;
 use proptest::prelude::*;
 
 use super::{Surfaces, Update};
+use crate::child::reap;
 use crate::frame::put_block;
 use crate::surface::wire::{encode, read, write, Reader, MAX_FRAME, VERSION};
 use crate::surface::{attach, Ask, Role, Told, CONNECT, PIPE};
@@ -362,7 +363,7 @@ fn a_child_that_does_not_end_does_not_hold_the_surface() {
     surfaces.close();
     let ended = rx.recv_timeout(SOON);
     let lived = !process.exit().expect("its end").within(Duration::ZERO);
-    process.kill();
+    reap(process, Duration::ZERO, SOON);
     assert_eq!(ended, Ok((id, Update::Ended(Ok(())))));
     assert!(lived, "the child was there all along");
 }

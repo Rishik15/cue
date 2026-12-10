@@ -41,7 +41,7 @@ fn path(key: &str) -> io::Result<HSTRING> {
 }
 
 /// A Win32 failure as an io::Error that keeps its code, so its kind (a broken pipe, a missing file) is known. Input: the failure.
-fn os_error(e: &Error) -> io::Error {
+pub(super) fn os_error(e: &Error) -> io::Error {
     WIN32_ERROR::from_error(e).map_or_else(|| io::Error::other(e.to_string()), |code| io::Error::from_raw_os_error(code.0 as i32))
 }
 
