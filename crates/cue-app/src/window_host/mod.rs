@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/window_host/mod.rs
 //! Purpose: The WindowHost, the one owner of the window up in the window process (`child`): the dictionary's window is built hidden from a `WindowSpec` (borderless, no-activate for a Card, moved to its physical bounds on its own monitor), revealed only once the window it was opened over is still in front (a Card also only once its click-away watch runs), given the keyboard by Tauri's `focus_window` on the GPUI thread, the window's own (a refusal keeps it, as Tauri's), and destroyed with its watch. Every close and focus callback names a generation, so a late one never touches a replacement. GPUI is attached to the display only while a window is up or may come; with none the process stays and is headless. The decisions are `slot`'s (its blur rule is `cue_domain::blur`); the Win32 calls are cue-app's `platform` (GPUI-only: handle, frame, no-activate, show), `cue_platform`'s (place, float, in front, click-away watch) and cue_lib's (focus).
-//! Contents: Host — the slot as a GPUI global; windowed / headless_when_empty — attach and detach GPUI; options — the GPUI options of a spec; prepare — the Win32 set-up of a hidden window; open — build one (destroyed when its set-up failed); keep — own an ordinary window; reveal — show it after the foreground recheck; take_keyboard — give it the keyboard and hand back the slot's answer; keep_watch / focus — the slot's answers; close / close_if / closed — destroy it, or forget one the system destroyed.
+//! Contents: Host — the slot as a GPUI global; windowed / headless_when_empty — attach and detach GPUI; options — the GPUI options of a spec; prepare — the Win32 set-up of a hidden window; own_close — a window's own close request goes down the close queue; open — build one (destroyed when its set-up failed); keep — own an ordinary window; reveal — show it after the foreground recheck; take_keyboard — give it the keyboard and hand back the slot's answer; keep_watch / focus — the slot's answers; close / close_if / closed — destroy it, or forget one the system destroyed; tests.
 
 mod slot;
 
@@ -83,6 +83,14 @@ fn prepare(window: &mut gpui_kit::Window, spec: &WindowSpec, cx: &mut App) -> bo
     set_up
 }
 
+/// Queues window `id`'s own close request (its close button, Alt+F4) as any other close (`child::close`) and refuses Windows' own. Left to Windows, WM_CLOSE destroys the window before GPUI can revoke its drop target (gpui-pre-windows 0.3.15 `window.rs` `register_drag_drop`), which then keeps the window and its DirectX devices for good: about 30 MB, 30 handles and 11 threads a window. Input: the window, the app and the generation.
+fn own_close(window: &gpui_kit::Window, cx: &App, id: u64) {
+    window.on_window_should_close(cx, move |_, _| {
+        crate::child::close(id);
+        false
+    });
+}
+
 /// Builds window `id` hidden from its spec, with the view `build` makes, and makes it the window up (a window it replaces is destroyed). A failure, or a no-activate set-up that failed, is logged and the hidden window destroyed, so a failed open is never shown. Input: the app, the generation, the spec and the view's builder. Return: the window's handle and view, None when it could not be built.
 pub fn open<V: Render>(
     cx: &mut App,
@@ -96,6 +104,7 @@ pub fn open<V: Render>(
     let mut set_up = false;
     let result = gpui_kit::open_window(options(cx, &spec), cx, |window, cx| {
         set_up = prepare(window, &spec, cx);
+        own_close(window, cx, id);
         if let Some(old) = slot(cx).put(Up::new(window.window_handle(), id, spec)) {
             destroy(old, cx);
         }
@@ -111,6 +120,7 @@ pub fn open<V: Render>(
 
 /// Makes an ordinary window that shows itself window `id`, the window up. Inputs: the app, the generation and the window.
 pub fn keep(cx: &mut App, id: u64, window: AnyWindowHandle) {
+    let _ = window.update(cx, |_, window, cx| own_close(window, cx, id));
     if let Some(old) = slot(cx).put(Up::new(window, id, WindowSpec::ordinary())) {
         destroy(old, cx);
     }
@@ -187,5 +197,22 @@ pub fn closed(cx: &mut App, window: WindowId) {
         drop(up.watch);
         note("dictionary: window closed by the system");
         crate::child::gone(cx, up.id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cue_process::surface::Ask;
+    use futures::{FutureExt, StreamExt};
+    use gpui_kit::TestAppContext;
+
+    /// A window's own close request is refused to Windows and queued as Cue's close of that window, so GPUI destroys it and frees what it holds.
+    #[gpui_kit::test]
+    fn a_windows_own_close_goes_through_the_queue(cx: &mut TestAppContext) {
+        let mut asks = crate::child::asks();
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| super::own_close(window, cx, 7));
+        assert!(!cx.simulate_close());
+        assert!(matches!(asks.next().now_or_never(), Some(Some((7, Ask::Close)))));
     }
 }
