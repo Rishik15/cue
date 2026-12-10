@@ -21,7 +21,7 @@ pub(super) enum Picked {
 }
 
 /// Shows a short message on the pill. Input: the sentence; it never carries the user's word into the log.
-pub(super) fn notice(text: &str) {
+pub fn notice(text: &str) {
     crate::log::note("dictionary: notice shown");
     let prefs = Prefs::load();
     overlay::notice(text, prefs.overlay_top, prefs.theme());

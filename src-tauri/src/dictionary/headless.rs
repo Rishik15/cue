@@ -1,6 +1,6 @@
 //! File: dictionary/headless.rs
-//! Purpose: The dictionary for an executable with no Tauri app (the GPUI experiment `cue-gpui`): one Lookup from a press to what it shows, through the same selection read, decision (`decide`) and anchor (`anchor`, `placement`) as `flow`, and the Search window's questions, over the data folders given at start. It opens no window and shows no pill: the caller opens the window (in its own process, which reads the packs and Looked Up itself) and logs a Notice.
-//! Contents: the re-exports of Recent (Book, Entry and Hit are `cue_data`'s) and of the window's lifecycle (`state`; its `Press`, what a press does, as Action); Dirs / DIRS / set_dirs — the data folders; Shown — what a Lookup shows; Asked / capture — what is taken at the press, on the input thread; lookup — run one; open_search — the Search window at the pointer (the tray's Open Search), handing what it shows to the caller before the read's grace ends; anchored — what a decision shows on the anchor; book — the installed packs; HITS / search — the Search window's prefix matches; define — a word's entry; record — add a shown Entry to Looked Up; recent — the newest Looked Up words.
+//! Purpose: The dictionary for an executable with no Tauri app (the GPUI experiment `cue-gpui`): one Lookup from a press to what it shows, through the same selection read, decision (`decide`) and anchor (`anchor`, `placement`) as `flow`, and the Search window's questions, over the data folders given at start. It opens no window: the caller opens it (in its own process, which reads the packs and Looked Up itself), and shows a Notice with `notice` while the Lookup is still wanted.
+//! Contents: the re-exports of notice (the message pill), of Recent (Book, Entry and Hit are `cue_data`'s) and of the window's lifecycle (`state`; its `Press`, what a press does, as Action); Dirs / DIRS / set_dirs — the data folders; Shown — what a Lookup shows; Asked / capture — what is taken at the press, on the input thread; lookup — run one; open_search — the Search window at the pointer (the tray's Open Search), handing what it shows to the caller before the read's grace ends; anchored — what a decision shows on the anchor; book — the installed packs; HITS / search — the Search window's prefix matches; define — a word's entry; record — add a shown Entry to Looked Up; recent — the newest Looked Up words; tests.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -12,6 +12,7 @@ use crate::placement::{is_rtl, Anchor};
 use crate::platform::{self, Target};
 
 use super::book::{Book, Entry, Hit};
+pub use super::lookup::notice;
 pub use super::saved::Recent;
 pub use super::state::{Mode, Phase, Press as Action, Session, State};
 
@@ -76,7 +77,7 @@ pub fn open_search() -> Shown {
     place.map_or_else(|| Shown::Notice("Could not find the screen".into()), |anchor| Shown::Search { anchor, source: 0 })
 }
 
-/// What a decision shows on the anchor asked at the press. Input: the decision, the anchor question and the window the shortcut was pressed in. Return: the outcome; a Notice when no monitor is known.
+/// What a decision shows on the anchor asked at the press; a failure is logged and shown by its first sentence, as `status::report` does (which also sets Tauri's tray tooltip). Input: the decision, the anchor question and the window the shortcut was pressed in. Return: the outcome; a Notice when no monitor is known.
 fn anchored(decision: Decision<String>, place: crate::anchor::Pending, source: isize) -> Shown {
     let screen = || Shown::Notice("Could not find the screen".into());
     match decision {
@@ -84,7 +85,11 @@ fn anchored(decision: Decision<String>, place: crate::anchor::Pending, source: i
             place.take().map_or_else(screen, |anchor| Shown::Card { word: entry.key, anchor, rtl: is_rtl(&text), source })
         }
         Decision::Search => place.take().map_or_else(screen, |anchor| Shown::Search { anchor, source }),
-        Decision::Notice(text) | Decision::Failed(text) => Shown::Notice(text),
+        Decision::Notice(text) => Shown::Notice(text),
+        Decision::Failed(why) => {
+            crate::log::note(&format!("problem: {why}"));
+            Shown::Notice(crate::status::headline(&why).into())
+        }
     }
 }
 
@@ -116,4 +121,19 @@ pub fn record(entry: &Entry) {
 pub fn recent() -> Vec<Recent> {
     let conn = DIRS.get().ok_or_else(|| String::from("no data folder")).and_then(|d| super::saved::words_conn_in(&d.data));
     super::saved::recent_with(conn, super::open::RECENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::{anchored, Decision, Shown, Target};
+
+    /// A Pack that cannot be read is a Notice with the pill's wording of `status::report`: the first sentence, without its full stop.
+    #[test]
+    fn a_failure_is_a_notice_of_its_first_sentence() {
+        let place = crate::anchor::start(&Target::default(), Instant::now());
+        let shown = anchored(Decision::Failed("The dictionary file is damaged (column 3). Try again.".into()), place, 0);
+        assert!(matches!(shown, Shown::Notice(text) if text == "The dictionary file is damaged (column 3)"));
+    }
 }

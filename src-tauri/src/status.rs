@@ -71,7 +71,7 @@ fn set_tooltip(app: &AppHandle, text: &str) {
 }
 
 /// The pill has room for one short line: the problem's first sentence.
-fn headline(problem: &str) -> &str {
+pub(crate) fn headline(problem: &str) -> &str {
     problem.split(". ").next().unwrap_or(problem).trim_end_matches('.')
 }
 

@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/app.rs
-//! Purpose: The resident host: it starts in the tray and never has a window (QuitMode::Explicit, GPUI headless), listens for later launches (which open Search or quit), starts cue_lib's keyboard input with the Dictionary shortcut, then, with all of that up, the window process (`surface`), and runs every event on the GPUI thread in one task that sleeps until one arrives. A press runs Cue's own Lookup and at the same time has the window process get ready; what the Lookup decided is handed to that process: a Card at the word or the Search window, or the open is dropped for a Notice (logged). Quit closes the window first and waits, bounded, for what its process was writing.
-//! Contents: launch — set everything up; asked — a later launch's ask; run_events — the event task, and Quit; Outside / Cue — the windows and Lookup threads the events drive (the seam for the tests); handle — one event; on_press — a shortcut press; open / close — the window; decided — what a Lookup decided; hand_over — give it to the window process; tests.
+//! Purpose: The resident host: it starts in the tray and never has a window (QuitMode::Explicit, GPUI headless), listens for later launches (which open Search or quit), starts cue_lib's keyboard input with the Dictionary shortcut, then, with all of that up, the window process (`surface`), and runs every event on the GPUI thread in one task that sleeps until one arrives. A press runs Cue's own Lookup and at the same time has the window process get ready; what the Lookup decided is handed to that process: a Card at the word or the Search window, or the open is dropped for a Notice, which Cue's own message pill shows. Quit closes the window first and waits, bounded, for what its process was writing.
+//! Contents: launch — set everything up; asked — a later launch's ask; run_events — the event task, and Quit; Outside / Cue — the windows, message pill and Lookup threads the events drive (the seam for the tests); handle — one event; on_press — a shortcut press; open / close — the window; decided — what a Lookup decided; hand_over — give it to the window process; tests.
 
 use std::time::Instant;
 
@@ -61,7 +61,7 @@ async fn run_events(mut queue: UnboundedReceiver<Event>, cx: &mut AsyncApp) {
     }
 }
 
-/// What the events drive outside this thread: the window and the Lookup's thread.
+/// What the events drive outside this thread: the window, the message pill and the Lookup's thread.
 trait Outside {
     /// Asks for a window. Return: its surface's generation, or why its process cannot start.
     fn open(&self) -> Result<u64, String>;
@@ -69,6 +69,8 @@ trait Outside {
     fn show(&self, id: u64, show: Show);
     /// Closes the window of surface `id`, without waiting.
     fn close(&self, id: u64);
+    /// Shows a sentence on the message pill, without waiting.
+    fn notice(&self, text: &str);
     /// Starts the Lookup of a press under generation `id`.
     fn look_up(&self, asked: Asked, id: u64);
     /// Decides the Search window at the pointer under generation `id`.
@@ -92,6 +94,11 @@ impl Outside for Cue {
     /// As `surface::close`.
     fn close(&self, id: u64) {
         surface::close(id);
+    }
+
+    /// As `host::dictionary::notice`.
+    fn notice(&self, text: &str) {
+        host::dictionary::notice(text);
     }
 
     /// As `dictionary::start`.
@@ -178,15 +185,15 @@ fn close(window: &mut Window, outside: &impl Outside) {
     outside.close(id);
 }
 
-/// Acts on what an open decided, logging the decision as Cue does: a Card or the Search window goes to the window process, anything else closes the open. Input: the outcome, the moment of the press or click, the window and what shows it.
+/// Acts on what an open decided, logging the decision as Cue does: a Card or the Search window goes to the window process, a Notice goes on the message pill, and that or nothing closes the open. Input: the outcome, the moment of the press or click, the window and what shows it.
 fn decided(shown: Shown, pressed: Instant, window: &mut Window, outside: &impl Outside) {
     phase("decision reached the app", pressed);
     let (name, ready) = match shown {
         Shown::Card { word, anchor, rtl, source } => ("card", window.decided(Some(word), anchor, (rtl, source), pressed)),
         Shown::Search { anchor, source } => ("search", window.decided(None, anchor, (false, source), pressed)),
-        Shown::Notice(_) => {
+        Shown::Notice(text) => {
             note("dictionary: decided notice");
-            note("dictionary: notice shown");
+            outside.notice(&text);
             return close(window, outside);
         }
         Shown::Nothing => {
@@ -228,6 +235,7 @@ mod tests {
         opened: Cell<u64>,
         closed: RefCell<Vec<u64>>,
         shown: RefCell<Vec<u64>>,
+        notices: RefCell<Vec<String>>,
         lookup: Cell<u64>,
     }
 
@@ -246,6 +254,11 @@ mod tests {
         /// Notes the surface closed.
         fn close(&self, id: u64) {
             self.closed.borrow_mut().push(id);
+        }
+
+        /// Notes the sentence shown.
+        fn notice(&self, text: &str) {
+            self.notices.borrow_mut().push(text.into());
         }
 
         /// Keeps the Lookup's generation.
@@ -337,6 +350,22 @@ mod tests {
             handle(Event::Surface(1, end), &mut window, &asks);
             handle(search(asks.lookup.get()), &mut window, &asks);
             assert!(!window.is_up() && asks.shown.borrow().is_empty());
+        }
+    }
+
+    /// A Notice shows its sentence and closes the open; one whose Lookup was dropped meanwhile (Escape) shows nothing.
+    #[test]
+    fn a_notice_shows_only_while_its_lookup_is_wanted() {
+        for (dropped, want) in [(false, vec!["No definition for zebra"]), (true, vec![])] {
+            let (_turn, asks, mut window) = (turn(), Asks::default(), Window::default());
+            handle(press(), &mut window, &asks);
+            if dropped {
+                handle(Event::Escape, &mut window, &asks);
+            }
+            let notice = Shown::Notice("No definition for zebra".into());
+            handle(Event::Shown(notice, asks.lookup.get(), Instant::now()), &mut window, &asks);
+            assert_eq!(*asks.notices.borrow(), want, "dropped {dropped}");
+            assert!(!window.is_up() && *asks.closed.borrow() == [1] && asks.shown.borrow().is_empty());
         }
     }
 

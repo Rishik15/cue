@@ -5,7 +5,7 @@
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -25,6 +25,8 @@ use crate::surface::{attach, Ask, Peer, Show, Told, View, CONNECT, FIRST, GRACE,
 const CHILD: &str = "CUE_TEST_CHILD";
 /// Where the child connects so the test sees its end.
 const WITNESS: &str = "CUE_TEST_WITNESS";
+/// Set for a window child that tells it is ready only once its witness connection gets a byte.
+const GATE: &str = "CUE_TEST_GATE";
 /// Longer than any step takes, limits of the surface included.
 const SOON: Duration = Duration::from_secs(20);
 /// How long a `slow` Card takes to close, well within `GRACE`.
@@ -90,6 +92,9 @@ fn window_child() {
     let (tx, asks) = channel();
     let mut seen = std::env::var(WITNESS).map(|at| TcpStream::connect(at).expect("the witness"));
     let peer = attach(move |id, ask| drop(tx.send((id, ask)))).expect("attach").join().expect("join");
+    if let (Ok(_), Ok(seen)) = (std::env::var(GATE), &mut seen) {
+        seen.read_exact(&mut [0]).expect("the go-ahead");
+    }
     peer.tell(0, &Told::Ready);
     let mut closes = Some(Duration::ZERO);
     for (id, ask) in asks {
@@ -365,11 +370,21 @@ fn a_replaced_window_that_hangs_fails_with_its_process() {
 /// A window opened, shown and closed before the process runs is still owed its close once it does: one that hangs on it is ended and started again.
 #[test]
 fn a_close_asked_before_the_process_runs_has_its_limit() {
-    let owner = Owner::over(|| child("windows"));
+    let (witness, at) = witness();
+    let first = AtomicBool::new(true);
+    let owner = Owner::over(move || {
+        let mut command = child("windows");
+        if first.swap(false, Ordering::SeqCst) {
+            command.env(WITNESS, &at).env(GATE, "1");
+        }
+        command
+    });
     let id = owner.surfaces.open().expect("open");
     owner.surfaces.show(id, opening(Some("stick")));
     owner.surfaces.close(id);
-    assert!(!lock(&owner.surfaces.current).ready, "the process ran too soon for this test");
+    let (mut gate, _) = witness.accept().expect("the child");
+    assert!(!lock(&owner.surfaces.current).ready);
+    gate.write_all(&[1]).expect("let the process go");
     owner.process();
     let ran = Instant::now();
     assert!(owner.failure(0).contains("did not close in time"));
