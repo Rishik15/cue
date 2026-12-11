@@ -133,7 +133,7 @@ fn handle(id: u64, ask: Ask, cx: &mut App) {
 /// How long a closing window may take to draw its fade before it is destroyed anyway: far more than the fade, for a window Windows draws no frames of (a locked screen).
 const LATE: Duration = Duration::from_millis(5 * SURFACE_OUT.ms);
 
-/// Ends window `id` if it is the one up. Cue is told first, as Tauri's `dismiss` retires its state before it destroys the window, so a press or the tray's Open Search right after opens a new one: an open still reading its words is dropped, so nothing shows after it, and its window is destroyed with all it holds; a window on the screen takes no more input and is destroyed once its last faded frame was drawn (`faded`), or after `LATE` (a window opened meanwhile replaces it at once). Inputs: the app and the generation.
+/// Ends window `id` if it is the one up. Cue is told first, as Tauri's `dismiss` retires its state before it destroys the window, so a press or the tray's Open Search right after opens a new one: an open still reading its words is dropped, so nothing shows after it, and its window is destroyed with all it holds; a window on the screen takes no more input and is destroyed once its last faded frame was drawn (`faded`), or after `LATE` (a window opened meanwhile replaces it at once), a wait the window owns (`window_host::end_late`), so none outlives it. Inputs: the app and the generation.
 pub fn gone(cx: &mut App, id: u64) {
     if cx.global_mut::<Child>().up.take_if(|(up, _)| *up == id).is_none() {
         return;
@@ -142,11 +142,11 @@ pub fn gone(cx: &mut App, id: u64) {
     if !window_host::leave(cx, id) {
         return window_host::close(cx);
     }
-    cx.spawn(async move |cx| {
+    let late = cx.spawn(async move |cx| {
         cx.background_executor().timer(LATE).await;
         cx.update(|cx| faded(cx, id));
-    })
-    .detach();
+    });
+    window_host::end_late(cx, id, late);
 }
 
 /// Destroys window `id`, whose fade is over, once the current update ends (it may be one of its own), and lets GPUI go headless when no window is coming; nothing when it is already gone. Inputs: the app and the generation.
@@ -318,6 +318,29 @@ pub mod tests {
         cx.update(|cx| gone(cx, 4));
         cx.update(|cx| faded(cx, 4));
         assert_eq!((cx.windows().len(), log.borrow().join(",")), (0, "3 Closed,4 Ready,destroyed,4 Closed,destroyed".into()));
+    }
+
+    /// The wait for a fade that is not drawn wakes the app only while its window is still there: closed by its fade, by the system or by a replacement, the window takes the wait with it.
+    #[gpui_kit::test]
+    fn a_window_gone_leaves_no_wait_behind(cx: &mut TestAppContext) {
+        process(cx);
+        for (id, how) in [(3, "late"), (4, "faded"), (5, "system"), (6, "replaced")] {
+            open(cx, id);
+            cx.update(|cx| gone(cx, id));
+            cx.run_until_parked();
+            match how {
+                "faded" => cx.update(|cx| faded(cx, id)),
+                "system" => cx.windows()[0].update(cx, |_, window, _| window.remove_window()).expect("the window"),
+                "replaced" => open(cx, 7),
+                _ => {}
+            }
+            cx.run_until_parked();
+            assert!(cx.dispatcher.advance_clock_to_next_timer(), "{how}");
+            assert!(cx.dispatcher.tick(false), "{how}: the timer is due");
+            assert_eq!(cx.dispatcher.tick(false), how == "late", "{how}: something woke");
+            cx.run_until_parked();
+            assert_eq!(cx.windows().len(), usize::from(how == "replaced"), "{how}");
+        }
     }
 
     /// Quit during the fade destroys the window without waiting for it, and the fade's end finds nothing to destroy.

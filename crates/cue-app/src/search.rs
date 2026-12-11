@@ -431,6 +431,32 @@ mod tests {
         assert_eq!(*log.borrow(), ["3 Closed", "destroyed"]);
     }
 
+    /// A window Windows refuses to fade comes up opaque and, with nothing to fade, is destroyed as it closes.
+    #[gpui_kit::test]
+    fn a_fade_refused_at_open_shows_the_window_opaque(cx: &mut TestAppContext) {
+        crate::platform::stub::refuse_fade();
+        let (_, mut cx, log) = open(cx, no_pack());
+        assert_eq!((frame(&mut cx), cx.windows().len()), (1.0, 1));
+        cx.update(|_, cx| child::dismiss(cx, 3));
+        cx.run_until_parked();
+        assert_eq!(*log.borrow(), ["3 Closed", "destroyed"]);
+    }
+
+    /// A window Windows refuses to fade on its way out is destroyed on that frame, not left on the screen.
+    #[gpui_kit::test]
+    fn a_fade_refused_at_close_ends_the_window(cx: &mut TestAppContext) {
+        let (_, mut cx, log) = open(cx, no_pack());
+        while frame(&mut cx) < 1.0 {}
+        cx.update(|_, cx| child::dismiss(cx, 3));
+        cx.run_until_parked();
+        assert_eq!(*log.borrow(), ["3 Closed"]);
+        crate::platform::stub::refuse_fade();
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        assert_eq!(*log.borrow(), ["3 Closed", "destroyed"]);
+    }
+
     /// With Windows' animations off the window is there at once and gone at once.
     #[gpui_kit::test]
     fn reduced_motion_shows_and_closes_at_once(cx: &mut TestAppContext) {

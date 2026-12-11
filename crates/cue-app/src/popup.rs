@@ -46,7 +46,7 @@ pub fn window_rect(p: &Placed, scale: f32) -> Rect {
     placement::grown(p.rect, px_of(MARGIN, scale))
 }
 
-/// Fades window `id` and moves its surface as far as it has come: once shown it fades in (from the opacity of the fading window it replaced, if any) while its surface rises `RISE` to its place, and once closing it fades out while that sinks `SINK`, each from where it is on screen; a window faded out is ended after that last frame was drawn (`child::faded`). The compositor fades the window as one picture (`platform::fade`); the distance is whole device pixels, so everything in the surface moves as one. GPUI scales no element, so the design's scale is left out. Input: the generation, whether it is shown, the window and the app. Return: how far below its place the surface stands in dip, for `framed`.
+/// Fades window `id` and moves its surface as far as it has come: once shown it fades in (from the opacity of the fading window it replaced, if any) while its surface rises `RISE` to its place, and once closing it fades out while that sinks `SINK`, each from where it is on screen; a window faded out is ended after that last frame was drawn (`child::faded`), and one Windows refuses to fade or make opaque at once (`window_host::paint`). The compositor fades the window as one picture (`platform::fade`); the distance is whole device pixels, so everything in the surface moves as one. GPUI scales no element, so the design's scale is left out. Input: the generation, whether it is shown, the window and the app. Return: how far below its place the surface stands in dip, for `framed`.
 pub fn appear(id: u64, shown: bool, window: &mut Window, cx: &mut App) -> f32 {
     let (leaving, start) = (window_host::leaving(cx, id), window_host::opacity(cx, id));
     let (spec, opacity, below) = match (leaving, shown) {
@@ -56,11 +56,13 @@ pub fn appear(id: u64, shown: bool, window: &mut Window, cx: &mut App) -> f32 {
     };
     let at = animate("appear", opacity, spec, window, cx);
     let below = animate("rise", below, spec, window, cx);
-    if shown {
-        crate::platform::fade(window, at);
-        window_host::drawn(cx, id, at);
-    }
-    if leaving && at == 0.0 {
+    if shown && !window_host::paint(cx, id, at, window) {
+        if leaving {
+            child::faded(cx, id);
+        } else {
+            child::dismiss(cx, id);
+        }
+    } else if leaving && at == 0.0 {
         window.on_next_frame(move |_, cx| child::faded(cx, id));
     }
     let scale = window.scale_factor();

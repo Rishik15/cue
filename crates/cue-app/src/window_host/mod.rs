@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/window_host/mod.rs
 //! Purpose: The WindowHost, the one owner of the window up in the window process (`child`): the dictionary's window is built hidden from a `WindowSpec` (borderless, no-activate for a Card, moved to its physical bounds on its own monitor), revealed only once the window it was opened over is still in front (a Card also only once its click-away watch runs), given the keyboard by Tauri's `focus_window` on the GPUI thread, the window's own (a refusal keeps it, as Tauri's), and destroyed with its watch. Every close and focus callback names a generation, so a late one never touches a replacement. GPUI is attached to the display only while a window is up or may come; with none the process stays and is headless. The decisions are `slot`'s (its blur rule is `cue_domain::blur`); the Win32 calls are cue-app's `platform` (GPUI-only: handle, frame, no-activate, show), `cue_platform`'s (place, float, in front, click-away watch) and cue_lib's (focus, raise).
-//! Contents: Host — the slot as a GPUI global; windowed / headless_when_empty — attach and detach GPUI; options — the GPUI options of a spec; prepare — the Win32 set-up of a hidden window; own_close — a window's own close request goes down the close queue; open — build one (destroyed when its set-up failed); keep — own an ordinary window; reveal — show it after the foreground recheck; take_keyboard — give it the keyboard and hand back the slot's answer; keep_watch / focus — the slot's answers; leave / hand_back / leaving — end its input and fade it out before it is destroyed; drawn / opacity — how opaque its picture is, for the window that replaces it; close / close_if / closed — destroy it, or forget one the system destroyed; shown — a test's window on the screen; tests.
+//! Contents: Host — the slot as a GPUI global; windowed / headless_when_empty — attach and detach GPUI; options — the GPUI options of a spec; prepare — the Win32 set-up of a hidden window; own_close — a window's own close request goes down the close queue; open — build one (destroyed when its set-up failed); keep — own an ordinary window; reveal — show it after the foreground recheck; take_keyboard — give it the keyboard and hand back the slot's answer; keep_watch / focus — the slot's answers; leave / hand_back / leaving — end its input and fade it out before it is destroyed; end_late — the task that ends it when its fade is not drawn; paint / opacity — draw its picture at an opacity, and how opaque it is, for the window that replaces it; close / close_if / closed — destroy it, or forget one the system destroyed; shown — a test's window on the screen; tests.
 
 mod slot;
 
@@ -9,11 +9,11 @@ use cue_lib::host;
 use cue_process::surface::Told;
 use cue_runtime::log::note;
 use gpui_kit::{
-    px, size, AnyWindowHandle, App, Bounds, Entity, Global, GraphicalEnvironment, Render, TitlebarOptions, WindowBackgroundAppearance,
-    WindowBounds, WindowId, WindowKind, WindowOptions, WindowingRequest,
+    px, size, AnyWindowHandle, App, Bounds, Entity, Global, GraphicalEnvironment, Render, Task, TitlebarOptions,
+    WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind, WindowOptions, WindowingRequest,
 };
 
-use slot::{on_monitor, Slot, Up};
+use slot::{on_monitor, Slot, Stage, Up};
 pub use slot::{Focus, WindowSpec};
 
 /// The window up, as a GPUI global.
@@ -71,12 +71,9 @@ fn options(cx: &App, spec: &WindowSpec) -> WindowOptions {
     }
 }
 
-/// Sets up a window GPUI just made hidden, before its first layout: no desktop frame, fully transparent until its view fades it in (`popup::appear`), no activation for a no-activate spec, and its physical bounds. GPUI creates a hidden window at the system's default place and keeps the spec's placement for its own activation, which Cue never uses (it injects an Alt press), so the window is moved here; the move is made twice because a move onto a monitor of another scale makes the window resize itself for the new DPI (as `dictionary/window.rs` `show`), then GPUI reads the new size and scale. Input: the window, the spec and the app. Return: false when a no-activate window could not be made so (`WindowSpec::set_up`), and it must not be shown.
+/// Sets up a window GPUI just made hidden, before its first layout: no desktop frame, no activation for a no-activate spec, and its physical bounds. GPUI creates a hidden window at the system's default place and keeps the spec's placement for its own activation, which Cue never uses (it injects an Alt press), so the window is moved here; the move is made twice because a move onto a monitor of another scale makes the window resize itself for the new DPI (as `dictionary/window.rs` `show`), then GPUI reads the new size and scale. Input: the window, the spec and the app. Return: false when a no-activate window could not be made so (`WindowSpec::set_up`), and it must not be shown.
 fn prepare(window: &mut gpui_kit::Window, spec: &WindowSpec, cx: &mut App) -> bool {
     crate::platform::borderless(window);
-    if !crate::platform::fade(window, 0.0) {
-        note("gpui: warning: a window could not be made one that fades");
-    }
     let set_up = spec.set_up(|| crate::platform::no_activate(window));
     match crate::platform::handle(window) {
         Some(handle) => {
@@ -97,7 +94,7 @@ fn own_close(window: &gpui_kit::Window, cx: &App, id: u64) {
     });
 }
 
-/// Builds window `id` hidden from its spec (its motion follows Windows' animation setting, read now), with the view `build` makes, and makes it the window up (a window it replaces is destroyed). A failure, or a no-activate set-up that failed, is logged and the hidden window destroyed, so a failed open is never shown. Input: the app, the generation, the spec and the view's builder. Return: the window's handle and view, None when it could not be built.
+/// Builds window `id` hidden from its spec (its motion follows Windows' animation setting, read now), with the view `build` makes, and makes it the window up (a window it replaces is destroyed), at the opacity its view fades it in from (`popup::appear`). A failure, or a set-up that failed (no-activate, or neither fading nor opaque), is logged and the hidden window destroyed, so a failed open is never shown. Input: the app, the generation, the spec and the view's builder. Return: the window's handle and view, None when it could not be built.
 pub fn open<V: Render>(
     cx: &mut App,
     id: u64,
@@ -115,9 +112,11 @@ pub fn open<V: Render>(
         if let Some(old) = slot(cx).put(Up::new(window.window_handle(), id, spec)) {
             destroy(old, cx);
         }
+        let start = opacity(cx, id);
+        set_up &= paint(cx, id, start, window);
         build(window, cx)
     });
-    let built = result.map_err(|e| e.to_string()).and_then(|w| if set_up { Ok(w) } else { Err("it could not be made no-activate".into()) });
+    let built = result.map_err(|e| e.to_string()).and_then(|w| if set_up { Ok(w) } else { Err("it could not be set up".into()) });
     if let Err(e) = &built {
         note(&format!("dictionary: the window could not be built: {e}"));
         close_if(cx, id);
@@ -203,9 +202,21 @@ pub fn leaving(cx: &mut App, id: u64) -> bool {
     slot(cx).leaving(id)
 }
 
-/// Notes the opacity window `id`'s picture is drawn at. Input: the app, the generation and the opacity.
-pub fn drawn(cx: &mut App, id: u64, opacity: f32) {
-    slot(cx).drawn(id, opacity);
+/// Keeps the task that ends window `id` when its fade is not drawn; it is cancelled when the window is destroyed or replaced. Input: the app, the generation and the task.
+pub fn end_late(cx: &mut App, id: u64, late: Task<()>) {
+    slot(cx).end_late(id, late);
+}
+
+/// Draws window `id`'s picture at an opacity (`Slot::paint`); a refusal is logged, once, since the window fades no more. Input: the app, the generation, the opacity and the window. Return: false when the window must end now.
+pub fn paint(cx: &mut App, id: u64, opacity: f32, window: &gpui_kit::Window) -> bool {
+    let fade = |opacity| {
+        let faded = crate::platform::fade(window, opacity);
+        if !faded {
+            note("gpui: warning: Windows refused to fade a window");
+        }
+        faded
+    };
+    slot(cx).paint(id, opacity, fade, || crate::platform::opaque(window))
 }
 
 /// The opacity window `id` was last drawn at, or fades in from (`Slot::put`). Input: the app and the generation. Return: it.
@@ -236,11 +247,14 @@ pub fn close_if(cx: &mut App, id: u64) {
     }
 }
 
-/// A closed window (the system destroyed it, or any close): when it is the one up it is forgotten with its watch, and its generation is over. Input: the app and the closed window.
+/// A closed window (the system destroyed it, or any close): when it is the one up it is forgotten with its watch, and its generation is over (one on its way out was already over, so GPUI only goes headless). Input: the app and the closed window.
 pub fn closed(cx: &mut App, window: WindowId) {
     if let Some(up) = slot(cx).take_where(|w| w.window_id() == window) {
         drop(up.watch);
         note("dictionary: window closed by the system");
+        if up.stage == Stage::Leaving {
+            return crate::child::faded(cx, up.id);
+        }
         crate::child::gone(cx, up.id);
     }
 }

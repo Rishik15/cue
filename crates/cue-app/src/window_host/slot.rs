@@ -1,12 +1,12 @@
 //! File: crates/cue-app/src/window_host/slot.rs
 //! Purpose: The WindowHost's decisions, free of GPUI and Win32 so they are tested on their own: what a window is (`WindowSpec`: its physical bounds from cue_domain's placement, its monitor, the window that must stay in front, how it activates and what closes it), the one window up under its generation (`Slot`), which callbacks may act on it (a stale generation never touches a replacement), whether its no-activate set-up held, whether it may be revealed, when its close may fade it out first and who gets the keyboard then, what a keyboard change or Tauri's focus request does under its close policy, and which display is the anchor's physical monitor.
-//! Contents: Activation, ClosePolicy, WindowSpec (card / search / ordinary / set_up); Stage / Up — the window up and how far along it is; Focus — what a keyboard change asks; Slot (with `cue_domain::blur::Focus` as `Held`) — put / take / take_if / take_where / keep_watch / revealable / revealed / leave / leaving / drawn / opacity / focus / took; hand_back — a closing window lets go of the keyboard; on_monitor; tests.
+//! Contents: Activation, ClosePolicy, WindowSpec (card / search / ordinary / set_up); Stage / Up — the window up and how far along it is; Focus — what a keyboard change asks; Slot (with `cue_domain::blur::Focus` as `Held`) — put / take / take_if / take_where / keep_watch / revealable / revealed / leave / leaving / end_late / paint / opacity / focus / took; hand_back — a closing window lets go of the keyboard; on_monitor; tests.
 
 use cue_domain::blur::Focus as Held;
 use cue_domain::geometry::Rect;
 use cue_domain::selection::{hands_back, Target};
 use cue_platform::FrontWatch;
-use gpui_kit::{Bounds, Pixels};
+use gpui_kit::{Bounds, Pixels, Task};
 
 /// How a window is brought up: never activated, even by a click (`WS_EX_NOACTIVATE` and `MA_NOACTIVATE`), or raised to take the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,7 +65,7 @@ pub enum Stage {
     Leaving,
 }
 
-/// The window up: its handle, its generation (the number of the open that built it), its spec, its click-away watch (dropping it removes the hooks), its stage, the window it was revealed over, with its process and thread then, and the opacity its picture was last drawn at (until it is drawn, that of the fading window it replaced).
+/// The window up: its handle, its generation (the number of the open that built it), its spec, its click-away watch (dropping it removes the hooks), its stage, the window it was revealed over, with its process and thread then, the opacity its picture was last drawn at (until it is drawn, that of the fading window it replaced), whether Windows fades it, and, on its way out, the task that ends it when its fade is not drawn (dropped, so cancelled, with the window).
 pub struct Up<W> {
     pub window: W,
     pub id: u64,
@@ -74,12 +74,14 @@ pub struct Up<W> {
     pub stage: Stage,
     pub back: Target,
     pub opacity: f32,
+    pub fades: bool,
+    pub late: Option<Task<()>>,
 }
 
 impl<W> Up<W> {
     /// A window just built: hidden, no watch. Input: its handle, generation and spec. Return: the entry.
     pub fn new(window: W, id: u64, spec: WindowSpec) -> Self {
-        Up { window, id, spec, watch: None, stage: Stage::Hidden, back: Target::NONE, opacity: 0.0 }
+        Up { window, id, spec, watch: None, stage: Stage::Hidden, back: Target::NONE, opacity: 0.0, fades: true, late: None }
     }
 }
 
@@ -150,12 +152,12 @@ impl<W> Slot<W> {
         }
     }
 
-    /// Starts window `id`'s way out when it is on the screen: its click-away watch ends and no focus change acts on it any more; it is destroyed later (`take_if`). Input: the generation. Return: its handle and the window it was revealed over, which gets the keyboard back; None when there is nothing on the screen to fade (a stale generation, a window never revealed, an ordinary one that shows itself).
+    /// Starts window `id`'s way out when it is on the screen: its click-away watch ends and no focus change acts on it any more; it is destroyed later (`take_if`). Input: the generation. Return: its handle and the window it was revealed over, which gets the keyboard back; None when there is nothing on the screen to fade (a stale generation, a window never revealed, an ordinary one that shows itself, one Windows does not fade).
     pub fn leave(&mut self, id: u64) -> Option<(W, Target)>
     where
         W: Copy,
     {
-        let up = self.up.as_mut().filter(|u| u.id == id && u.stage == Stage::Shown)?;
+        let up = self.up.as_mut().filter(|u| u.id == id && u.stage == Stage::Shown && u.fades)?;
         up.stage = Stage::Leaving;
         up.watch = None;
         Some((up.window, std::mem::take(&mut up.back)))
@@ -166,11 +168,28 @@ impl<W> Slot<W> {
         self.up.as_ref().is_some_and(|u| u.id == id && u.stage == Stage::Leaving)
     }
 
-    /// Notes the opacity window `id`'s picture is drawn at. Input: the generation and the opacity.
-    pub fn drawn(&mut self, id: u64, opacity: f32) {
+    /// Keeps the task that ends window `id` when its fade is not drawn, for as long as the window is up; for one no longer up it is dropped at once. Input: the generation and the task.
+    pub fn end_late(&mut self, id: u64, late: Task<()>) {
         if let Some(up) = self.up.as_mut().filter(|u| u.id == id) {
-            up.opacity = opacity;
+            up.late = Some(late);
         }
+    }
+
+    /// Draws window `id`'s picture at an opacity and notes it only when Windows took it. Once Windows refuses, the window fades no more: one coming up is made opaque, so it is never an invisible window with the keyboard, and one on its way out is over. Input: the generation, the opacity, what fades the window and what makes it opaque. Return: false when the window must end now.
+    pub fn paint(&mut self, id: u64, opacity: f32, fade: impl FnOnce(f32) -> bool, opaque: impl FnOnce() -> bool) -> bool {
+        let Some(up) = self.up.as_mut().filter(|u| u.id == id && u.fades) else {
+            return true;
+        };
+        up.fades = fade(opacity);
+        if up.fades {
+            up.opacity = opacity;
+            return true;
+        }
+        if up.stage == Stage::Leaving || !opaque() {
+            return false;
+        }
+        up.opacity = 1.0;
+        true
     }
 
     /// The opacity window `id` was last drawn at, or fades in from. Input: the generation. Return: it, 0 for a window no longer up.
@@ -301,15 +320,32 @@ mod tests {
         let up = |id| Up::new(id, id, WindowSpec::search(R, (R, 1.0), 7));
         let mut slot = search_up(3);
         slot.revealed(3, Target::NONE);
-        slot.drawn(3, 1.0);
+        slot.paint(3, 1.0, |_| true, || true);
         slot.leave(3);
-        slot.drawn(3, 0.4);
-        slot.drawn(2, 0.9);
+        slot.paint(3, 0.4, |_| true, || true);
+        slot.paint(2, 0.9, |_| true, || true);
         assert_eq!(slot.opacity(3), 0.4);
         slot.put(up(4));
         assert_eq!((slot.opacity(3), slot.opacity(4)), (0.0, 0.4));
         slot.put(up(5));
         assert_eq!(slot.opacity(5), 0.0);
+    }
+
+    /// Windows refuses to fade: a window coming up is made opaque, asked once, and has nothing to fade when it closes; one that cannot be made opaque ends, and so does one on its way out, whose opacity stays the one last drawn.
+    #[test]
+    fn a_refused_fade_never_leaves_an_invisible_window() {
+        for (leaving, opaque, want) in [(false, true, (true, 1.0)), (false, false, (false, 0.4)), (true, true, (false, 0.4))] {
+            let mut slot = search_up(3);
+            slot.revealed(3, Target::NONE);
+            assert!(slot.paint(3, 0.4, |_| true, || unreachable!("it fades")));
+            if leaving {
+                slot.leave(3);
+            }
+            let stays = slot.paint(3, 0.6, |_| false, || opaque);
+            assert_eq!((stays, slot.opacity(3)), want, "leaving {leaving}, opaque {opaque}");
+            assert!(slot.paint(3, 0.7, |_| unreachable!("refused before"), || unreachable!("refused before")));
+            assert_eq!(slot.leave(3), None);
+        }
     }
 
     /// A closing window in front raises the app it was shown over and may fade; with no app, one whose handle another process took, or a raise Windows refuses, it still is in front and may not; one that lost the front raises nothing. Its input ends every time.

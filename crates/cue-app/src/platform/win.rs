@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/platform/win.rs
 //! Purpose: The Win32 side of the dictionary windows: no frame drawn by the desktop (GPUI's PopUp is created as an overlapped window, so Windows gives it a caption, whose edge shows as a thin line above the transparent margin, and Windows 11's compositor draws its 1 px border and rounds its corners, upstream zed #61508), a Card that a click never activates (`WS_EX_NOACTIVATE`, which GPUI's PopUp kind does not set, and a window procedure answering `WM_MOUSEACTIVATE` with `MA_NOACTIVATE`, since GPUI's answers `MA_ACTIVATE`, which overrides the style; the keyboard stays in the user's app, as Cue's tray menu `popup/mod.rs`), showing a window built hidden without activating it (Tauri's `show`), fading a window as one picture, and ending a window's input while it fades out. Placing, floating, raising and the in-front test are cue_platform's and cue_lib's, called with `handle`.
-//! Contents: hwnd / handle — a GPUI window's handle, as HWND and as cue_platform takes it; set_style — set a window word, logging a warning when Windows refuses; borderless — popup style, no desktop border, square corners; GPUI_PROC / card_proc — GPUI's window procedure and the Card's in front of it; no_activate — add `WS_EX_NOACTIVATE` and `card_proc`; fade — the window's opacity in the desktop compositor; show — show it without activating; disable — no pointer or key reaches it any more.
+//! Contents: hwnd / handle — a GPUI window's handle, as HWND and as cue_platform takes it; set_style — set a window word, logging a warning when Windows refuses; borderless — popup style, no desktop border, square corners; GPUI_PROC / card_proc — GPUI's window procedure and the Card's in front of it; no_activate — add `WS_EX_NOACTIVATE` and `card_proc`; fade — the window's opacity in the desktop compositor; opaque — a window that does not fade, for one Windows refuses to fade; show — show it without activating; disable — no pointer or key reaches it any more.
 
 use std::sync::atomic::{AtomicIsize, Ordering};
 
@@ -103,6 +103,16 @@ pub fn fade(window: &Window, opacity: f32) -> bool {
         return false;
     }
     unsafe { SetLayeredWindowAttributes(hwnd, COLORREF(0), (opacity * 255.0).round() as u8, LWA_ALPHA).is_ok() }
+}
+
+/// Makes a window an ordinary opaque one again (no `WS_EX_LAYERED`, whose opacity Windows refused to set: a layered window is invisible until it has one). Input: the window. Return: whether it is opaque. Safety: as `no_activate`.
+pub fn opaque(window: &Window) -> bool {
+    let Some(hwnd) = hwnd(window) else {
+        return false;
+    };
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+    let layered = WS_EX_LAYERED.0 as isize;
+    style & layered == 0 || set_style(hwnd, GWL_EXSTYLE, style & !layered)
 }
 
 /// Shows a window built hidden without moving, resizing, reordering or activating it: the keyboard stays where it is (Tauri's `window.show()`; the caller then floats it with cue_platform's `float_window` and raises a window that takes the keyboard). Input: the window. Return: whether Windows showed it. Safety: as `no_activate`.
