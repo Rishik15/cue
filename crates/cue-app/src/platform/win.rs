@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/platform/win.rs
-//! Purpose: The Win32 side of the dictionary windows: no frame drawn by the desktop (GPUI's PopUp is created as an overlapped window, so Windows gives it a caption, whose edge shows as a thin line above the transparent margin, and Windows 11's compositor draws its 1 px border and rounds its corners, upstream zed #61508), a Card that a click never activates (`WS_EX_NOACTIVATE`, which GPUI's PopUp kind does not set, and a window procedure answering `WM_MOUSEACTIVATE` with `MA_NOACTIVATE`, since GPUI's answers `MA_ACTIVATE`, which overrides the style; the keyboard stays in the user's app, as Cue's tray menu `popup/mod.rs`), and showing a window built hidden without activating it (Tauri's `show`). Placing, floating, raising and the in-front test are cue_platform's and cue_lib's, called with `handle`.
-//! Contents: hwnd / handle — a GPUI window's handle, as HWND and as cue_platform takes it; set_style — set a window word, logging a warning when Windows refuses; borderless — popup style, no desktop border, square corners; GPUI_PROC / card_proc — GPUI's window procedure and the Card's in front of it; no_activate — add `WS_EX_NOACTIVATE` and `card_proc`; show — show it without activating.
+//! Purpose: The Win32 side of the dictionary windows: no frame drawn by the desktop (GPUI's PopUp is created as an overlapped window, so Windows gives it a caption, whose edge shows as a thin line above the transparent margin, and Windows 11's compositor draws its 1 px border and rounds its corners, upstream zed #61508), a Card that a click never activates (`WS_EX_NOACTIVATE`, which GPUI's PopUp kind does not set, and a window procedure answering `WM_MOUSEACTIVATE` with `MA_NOACTIVATE`, since GPUI's answers `MA_ACTIVATE`, which overrides the style; the keyboard stays in the user's app, as Cue's tray menu `popup/mod.rs`), showing a window built hidden without activating it (Tauri's `show`), and ending a window's input while it fades out. Placing, floating, raising and the in-front test are cue_platform's and cue_lib's, called with `handle`.
+//! Contents: hwnd / handle — a GPUI window's handle, as HWND and as cue_platform takes it; set_style — set a window word, logging a warning when Windows refuses; borderless — popup style, no desktop border, square corners; GPUI_PROC / card_proc — GPUI's window procedure and the Card's in front of it; no_activate — add `WS_EX_NOACTIVATE` and `card_proc`; show — show it without activating; disable — no pointer or key reaches it any more.
 
 use std::sync::atomic::{AtomicIsize, Ordering};
 
@@ -10,6 +10,7 @@ use windows::Win32::Foundation::{GetLastError, SetLastError, HWND, LPARAM, LRESU
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, MA_NOACTIVATE,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WINDOW_LONG_PTR_INDEX, WM_MOUSEACTIVATE,
@@ -98,4 +99,11 @@ pub fn show(window: &Window) -> bool {
     };
     let flags = SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER;
     unsafe { SetWindowPos(hwnd, None, 0, 0, 0, 0, flags).is_ok() }
+}
+
+/// Ends a window's input while it stays on the screen: Windows sends a disabled window no key and no pointer, and a click on it never activates it. Input: the window. Safety: as `no_activate`.
+pub fn disable(window: &Window) {
+    if let Some(hwnd) = hwnd(window) {
+        let _ = unsafe { EnableWindow(hwnd, false) };
+    }
 }

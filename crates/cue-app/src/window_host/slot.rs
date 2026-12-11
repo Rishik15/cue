@@ -144,15 +144,15 @@ impl<W> Slot<W> {
         }
     }
 
-    /// Starts window `id`'s way out when it is on the screen: its click-away watch ends and no focus change acts on it any more; it is destroyed later (`take_if`). Input: the generation. Return: its handle; None when there is nothing on the screen to fade (a stale generation, a window never revealed, an ordinary one that shows itself).
-    pub fn leave(&mut self, id: u64) -> Option<W>
+    /// Starts window `id`'s way out when it is on the screen: its click-away watch ends and no focus change acts on it any more; it is destroyed later (`take_if`). Input: the generation. Return: its handle and the window it was opened over (0 for none), which gets the keyboard back; None when there is nothing on the screen to fade (a stale generation, a window never revealed, an ordinary one that shows itself).
+    pub fn leave(&mut self, id: u64) -> Option<(W, isize)>
     where
         W: Copy,
     {
         let up = self.up.as_mut().filter(|u| u.id == id && u.stage == Stage::Shown)?;
         up.stage = Stage::Leaving;
         up.watch = None;
-        Some(up.window)
+        Some((up.window, up.spec.source))
     }
 
     /// Whether window `id` is on its way out. Input: the generation. Return: the answer.
@@ -248,7 +248,7 @@ mod tests {
         slot.revealed(3);
         assert_eq!(slot.focus(3, true, true), Focus::First);
         assert_eq!((slot.leave(2), slot.leaving(3)), (None, false));
-        assert_eq!(slot.leave(3), Some(3));
+        assert_eq!(slot.leave(3), Some((3, 7)));
         assert_eq!((slot.leave(3), slot.leaving(3)), (None, true));
         assert_eq!(slot.focus(3, false, false), Focus::Keep);
         assert_eq!(slot.put(Up::new(4, 4, WindowSpec::search(R, (R, 1.0), 7))).map(|u| u.id), Some(3));

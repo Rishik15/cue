@@ -1,12 +1,12 @@
 //! File: host.rs
 //! Purpose: The narrow, Tauri-free face of cue_lib for another executable on Cue's own data (the GPUI experiment `cue-gpui`, which runs instead of Cue): start (data folders, log, settings), the keyboard input with the Dictionary shortcut, the recorder's combination rules (`Chord`, `Key`, `admissible`), the reads a press needs (the window it was pressed in, its selection, where that is on the screen, the pointer), the message pill, and the saved theme. It holds no feature: the dictionary is `cue_features::dictionary`. No Tauri type crosses it.
-//! Contents: IDENTIFIER — Cue's app id, which names its data folders; Dirs — the data folders; start — set up the log, the panic guard and the settings, and name the folders; theme — the saved Appearance mode and family with Windows' dark setting; the re-exports (input, the press's reads, the pill and `focus_window`; placement, the front watch and the log are called from `cue_domain`, `cue_platform` and `cue_runtime` directly).
+//! Contents: IDENTIFIER — Cue's app id, which names its data folders; Dirs — the data folders; start — set up the log, the panic guard and the settings, and name the folders; theme — the saved Appearance mode and family with Windows' dark setting; the re-exports (input, the press's reads, the pill, `focus_window` and `raise_window`; placement, the front watch and the log are called from `cue_domain`, `cue_platform` and `cue_runtime` directly).
 
 use std::path::PathBuf;
 
 pub use crate::anchor::{start as ask_anchor, Pending};
 pub use crate::input::{admissible, start_headless as start_input, wake_waiters, Chord, Hooks, Input, Key, Mods, Part, Press, Stop};
-pub use crate::platform::{focus_window, menu_open_at_press, pointer_geometry, press_target, read};
+pub use crate::platform::{focus_window, menu_open_at_press, pointer_geometry, press_target, raise_window, read};
 pub use crate::status::{headline, show_pill};
 
 /// Cue's app id (`tauri.conf.json`): its data folders are named after it, so this executable reads the same settings, packs and Looked Up.

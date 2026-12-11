@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 
 use super::entry::{band, beyond, entry, level, wheel, Entry, FADE};
-use super::surface::{RADIUS, SEARCH};
+use super::surface::{MARGIN, RADIUS, SEARCH};
 use crate::glyphs::{icon, magnifier, Icon};
 use crate::kit::shadow;
 use crate::motion::{animate, ROW};
@@ -84,13 +84,14 @@ const TEXT: f32 = GUTTER + PAD;
 const THUMB: f32 = 4.0;
 const THUMB_IN: f32 = (GUTTER - THUMB) / 2.0;
 
-/// The surface's content: the field (not on the entry page), the page and the footer; a press inside it does not reach the margin under it. Input: the view data, the rows' intent handler, the window and the app. Return: the element.
+/// The surface's content, `SEARCH` square or what the placed window has inside its margin when the screen had no room for that (`LookupSurface.tsx` `size`; the page then shrinks, not the footer): the field (not on the entry page), the page and the footer; a press inside it does not reach the margin under it. Input: the view data, the rows' intent handler, the window and the app. Return: the element.
 pub fn search(s: Search, on: OnIntent, window: &mut Window, cx: &mut App) -> Div {
     let p = s.palette;
     let entry_page = !matches!(s.page, Page::Results(_));
+    let room = window.viewport_size().map(|side| (side - px(2.0 * MARGIN)).min(px(SEARCH)));
     v_flex()
-        .w(px(SEARCH))
-        .h(px(SEARCH))
+        .w(room.width)
+        .h(room.height)
         .text_color(p.ink)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .when(!entry_page, |d| d.child(field(p, s.input)))
@@ -112,7 +113,7 @@ fn field(p: &Palette, input: &Entity<InputState>) -> Div {
         .text_size(px(16.0))
         .line_height(px(24.0))
         .child(magnifier(p.muted))
-        .child(div().flex_1().min_w_0().child(Input::new(input)))
+        .child(div().debug_selector(|| "field-text".into()).flex_1().min_w_0().child(Input::new(input)))
 }
 
 /// The stage under the field: the entry page (its bottom sits on the footer, so its fade keeps square corners), or the results in a column that scrolls on `list` with its fades, the wheel overlay and its scrollbar, over the highlighted match's preview. Input: the palette, the page, the entry page's and the results' scroll handles, the intent handler, the window and the app. Return: the element.
@@ -256,12 +257,13 @@ fn row(p: &Palette, i: usize, r: &Row, (lit, first): (f32, bool), on: OnIntent) 
         .on_click(move |_, window, cx| on(Intent::Pick(i), window, cx))
         .child(
             h_flex()
+                .debug_selector(|| format!("word-{i}"))
                 .min_w_0()
                 .overflow_hidden()
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(head.to_owned()))
                 .child(div().truncate().child(tail.to_owned())),
         )
-        .child(pos(p, &r.pos, (14.0, 20.0)))
+        .child(pos(p, &r.pos, (14.0, 20.0)).debug_selector(|| format!("pos-{i}")))
 }
 
 /// A part of speech in 12 dip muted italic on the baseline of the word beside it. Input: the palette, the part of speech, and the word's size and line height. Return: the element.
@@ -350,21 +352,102 @@ fn cap(p: &Palette, key: Option<&str>) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{revealed, GUTTER, PAD, RADIUS, SEARCH, TEXT, THUMB, THUMB_IN, WELL};
+    use std::rc::Rc;
 
-    /// On the 410 dip surface the highlight fills x = 12..398, every text runs x = 20..390 (the well's 8 inset and 12 padding give its magnifier the same start), and the 4 dip thumb is centred in the 12 dip gutter at x = 402..406.
-    #[test]
-    fn fills_texts_and_thumb_stand_on_the_grid() {
-        assert_eq!((GUTTER, SEARCH - GUTTER), (12.0, 398.0));
-        assert_eq!((TEXT, SEARCH - TEXT), (20.0, 390.0));
-        assert_eq!((SEARCH - THUMB_IN - THUMB, SEARCH - THUMB_IN), (402.0, 406.0));
-        assert_eq!((WELL, SEARCH - WELL, TEXT - WELL), (8.0, 402.0, 12.0));
+    use gpui_kit::base::input::InputState;
+    use gpui_kit::{
+        px, size, AppContext, Background, Context, Entity, Hsla, IntoElement, Render, ScrollHandle, TestAppContext, VisualTestContext,
+        Window, WindowOptions,
+    };
+
+    use super::super::surface::framed;
+    use super::{revealed, search, Page, Results, Row, Search};
+    use crate::theme::{palette, Palette};
+
+    /// A window holding the Search window's content over twenty recent words, more than fit, the second one highlighted.
+    struct Probe {
+        p: Palette,
+        input: Entity<InputState>,
+        scroll: ScrollHandle,
+        list: ScrollHandle,
     }
 
-    /// The well is nested 8 dip inside the 20 dip window corner, so its own radius is 12 and the two corners share a centre; a row's corners are 8.
-    #[test]
-    fn the_well_is_concentric_with_the_window() {
-        assert_eq!((RADIUS, RADIUS - WELL, PAD), (20.0, 12.0, 8.0));
+    impl Render for Probe {
+        /// The production content in its production frame, fully shown.
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let rows = (0..20).map(|i| Row { word: format!("word {i}"), pos: "noun".into(), bold: 0 }).collect();
+            let page = Page::Results(Results::Rows { recent: true, rows, sel: 1, preview: None });
+            let view = Search { palette: &self.p, input: &self.input, page, scroll: &self.scroll, list: &self.list };
+            let content = search(view, Rc::new(|_, _, _| {}), window, cx);
+            framed(&self.p, None, content, (1.0, 0.0))
+        }
+    }
+
+    /// Lays the content out in a window of `side` dip square. Inputs: the context and the side. Return: the window's context and the palette.
+    fn laid_out(cx: &mut TestAppContext, side: f32) -> (VisualTestContext, Palette) {
+        let p = palette("Light", "default", false);
+        let opened = cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder("Look up a word"));
+                cx.new(|_| Probe { p, input, scroll: ScrollHandle::new(), list: ScrollHandle::new() })
+            })
+        });
+        let mut cx = VisualTestContext::from_window(opened.expect("a test window").0, cx);
+        cx.simulate_resize(size(px(side), px(side)));
+        for _ in 0..2 {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        }
+        (cx, p)
+    }
+
+    /// The shapes painted in a colour (GPUI paints a rounded one as a square inside and rounded strips round it, all with the whole shape's bounds, so those are one here), in dip from the surface's own top left corner (the window's less its 16 margin). Inputs: the window's context and the colour. Return: each one's left, top, right, bottom and corner radius, in paint order.
+    fn painted(cx: &mut VisualTestContext, colour: Hsla) -> Vec<[f32; 5]> {
+        cx.update(|window, _| {
+            let dip = |v: gpui_kit::ScaledPixels| v.as_f32() / window.scale_factor();
+            let of = |q: &gpui_kit::Quad| {
+                let (from, to) = (q.bounds.origin, q.bounds.bottom_right());
+                [dip(from.x) - 16.0, dip(from.y) - 16.0, dip(to.x) - 16.0, dip(to.y) - 16.0, dip(q.corner_radii.top_left)]
+            };
+            let mut shapes: Vec<[f32; 5]> = Vec::new();
+            for shape in window.painted_quads().iter().filter(|q| q.background == Background::from(colour)).map(of) {
+                match shapes.iter_mut().find(|seen| seen[..4] == shape[..4]) {
+                    Some(seen) => seen[4] = seen[4].max(shape[4]),
+                    None => shapes.push(shape),
+                }
+            }
+            shapes
+        })
+    }
+
+    /// The left and right edge of a named element, in dip from the surface's left. Inputs: the window's context and the name. Return: the two.
+    fn across(cx: &mut VisualTestContext, name: &'static str) -> (f32, f32) {
+        let b = cx.debug_bounds(name).expect(name);
+        (f32::from(b.left()) - 16.0, f32::from(b.right()) - 16.0)
+    }
+
+    /// As painted on the 410 dip surface: the well is 8 in from the top and sides and its corners, 12, are concentric with the surface's 20; the highlight runs x = 12..398 with corners of 8; a word starts at x = 20 and its part of speech ends at 390; the 4 dip thumb is at x = 402..406.
+    #[gpui_kit::test]
+    fn the_painted_surface_stands_on_the_grid(cx: &mut TestAppContext) {
+        let (mut cx, p) = laid_out(cx, 442.0);
+        assert_eq!(painted(&mut cx, p.card)[0], [0.0, 0.0, 410.0, 410.0, 20.0]);
+        assert_eq!(painted(&mut cx, p.well), [[8.0, 8.0, 402.0, 44.0, 12.0]]);
+        let [left, top, right, bottom, radius] = painted(&mut cx, p.sel)[0];
+        assert_eq!((left, right, bottom - top, radius), (12.0, 398.0, 36.0, 8.0));
+        assert_eq!((across(&mut cx, "word-1").0, across(&mut cx, "pos-1").1), (20.0, 390.0));
+        assert_eq!(across(&mut cx, "field-text"), (48.0, 390.0));
+        let thumb = painted(&mut cx, p.thumb)[0];
+        assert_eq!((thumb[0], thumb[2], thumb[4]), (402.0, 406.0, 2.0));
+    }
+
+    /// Where the screen leaves the surface 384 dip (1920 by 800 at 200%), it is 384 square with its footer, 40 high, inside it, and the columns keep their distance from its right edge.
+    #[gpui_kit::test]
+    fn a_small_screen_shrinks_the_surface_and_keeps_the_footer(cx: &mut TestAppContext) {
+        let (mut cx, p) = laid_out(cx, 416.0);
+        assert_eq!(painted(&mut cx, p.card)[0], [0.0, 0.0, 384.0, 384.0, 20.0]);
+        assert_eq!(painted(&mut cx, p.line).last(), Some(&[12.0, 344.0, 372.0, 345.0, 0.0]));
+        assert_eq!(across(&mut cx, "pos-1").1, 364.0);
     }
 
     /// In a 318 dip area that scrolls to 10 (eight 36 dip rows under the label, the user's Recent list): a row already clear stays put; a row under the bottom fade scrolls up exactly to clear it, the last one clamped to the end, where the fade is gone; a row above the top scrolls down to clear the top fade; the first row clamps at 0.

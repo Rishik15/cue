@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/search.rs
-//! Purpose: The Search window's GPUI view, after `src/lookup/LookupApp.tsx`: it holds the field (the kit's Input), the scrolls and the window's kept Book (dropped with the window) around the feature's Search state (`SearchState`), and draws with `cue_ui::dictionary::search`. The keys are the state's rules, bound like Zed's picker above the field's own bindings; Escape steps back from an entry, then closes; a click on the margin or anywhere outside the card (cue_platform's click-away watch, started once it has the keyboard), or the window losing the keyboard once it held it (ADR 0023, decided by the WindowHost), closes it. Searches and entries are read off the GPUI thread on the Book.
-//! Contents: actions Up / Down / Confirm / Back and bind — its keys; SearchView — the view; field — its search field; new; follow — the click-away watch; activation / answer — a keyboard change, and the host's answer to it or to the focus request (the watch, or a close); typed / searched / key / reveal / intent / apply / define / opened — the handlers; page — what the view draws under the field; Render.
+//! Purpose: The Search window's GPUI view, after `src/lookup/LookupApp.tsx`: it holds the field (the kit's Input), the scrolls and the window's kept Book (dropped with the window) around the feature's Search state (`SearchState`), and draws with `cue_ui::dictionary::search`. The keys are the state's rules, bound like Zed's picker above the field's own bindings; Escape steps back from an entry, then closes; a click on the margin or anywhere outside the card (cue_platform's click-away watch, started once it has the keyboard), or the window losing the keyboard once it held it (ADR 0023, decided by the WindowHost), closes it. From the moment it closes it acts on nothing: no key, click or answer still under way changes it or reaches Looked Up while it fades. Searches and entries are read off the GPUI thread on the Book.
+//! Contents: actions Up / Down / Confirm / Back and bind — its keys; SearchView — the view; field — its search field; new; follow — the click-away watch; activation / answer — a keyboard change, and the host's answer to it or to the focus request (the watch, or a close); typed / searched / key / reveal / intent / apply / define / opened — the handlers; page — what the view draws under the field; Render; tests.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -150,7 +150,7 @@ impl SearchView {
                 child::tell(cx, self.id, &Told::Focused);
                 self.follow(cx);
             }
-            Focus::Close => child::close(self.id),
+            Focus::Close => child::dismiss(cx, self.id),
             Focus::Keep => {}
         }
     }
@@ -176,7 +176,7 @@ impl SearchView {
         self.searching = Some(cx.spawn(async move |this, cx| {
             let (query, result) = task.await;
             let _ = this.update(cx, |this, cx| {
-                if this.state.searched(query, result) {
+                if !window_host::leaving(cx, this.id) && this.state.searched(query, result) {
                     cx.notify();
                 }
             });
@@ -202,8 +202,11 @@ impl SearchView {
         reveal(&self.list, if self.state.nav.sel == 0 { 0 } else { self.state.item() });
     }
 
-    /// What the pointer did to a row: a hover highlights it, a click opens its word's entry. Input: the intent, the window and the context.
+    /// What the pointer did to a row: a hover highlights it, a click opens its word's entry. Nothing once the window is closing. Input: the intent, the window and the context.
     fn intent(&mut self, intent: Intent, window: &mut Window, cx: &mut Context<Self>) {
+        if window_host::leaving(cx, self.id) {
+            return;
+        }
         match intent {
             Intent::Hover(row) if self.state.nav.sel != row => {
                 self.state.nav.sel = row;
@@ -221,7 +224,7 @@ impl SearchView {
     /// Carries out an effect of the rules; back on the results the field takes the keyboard again. Input: the effect, the stage before it, the window and the context.
     fn apply(&mut self, effect: Effect, was: Stage, window: &mut Window, cx: &mut Context<Self>) {
         match effect {
-            Effect::Close => child::close(self.id),
+            Effect::Close => child::dismiss(cx, self.id),
             Effect::Define(word) => self.define(word, window, cx),
             Effect::None if was == Stage::Entry && self.state.nav.stage == Stage::Typing => {
                 self.entry = None;
@@ -248,9 +251,9 @@ impl SearchView {
         }));
     }
 
-    /// Shows a read entry when it is for the entry page open now, and records it in Looked Up off this thread (the write waits on the database). Input: the entry's number, the reading and the context.
+    /// Shows a read entry when it is for the entry page open now, and records it in Looked Up off this thread (the write waits on the database); an answer that comes once the window is closing is dropped, as the user never sees it. Input: the entry's number, the reading and the context.
     fn opened(&mut self, asked: u64, found: Result<Option<Entry>, String>, cx: &mut Context<Self>) {
-        if !self.state.nav.answers(asked) {
+        if window_host::leaving(cx, self.id) || !self.state.nav.answers(asked) {
             return;
         }
         match found {
@@ -298,6 +301,83 @@ impl Render for SearchView {
             .on_action(cx.listener(|this, _: &Down, window, cx| this.key(Key::Down, window, cx)))
             .on_action(cx.listener(|this, _: &Confirm, window, cx| this.key(Key::Enter, window, cx)))
             .on_action(cx.listener(|this, _: &Back, window, cx| this.key(Key::Escape, window, cx)))
-            .on_mouse_down(MouseButton::Left, move |_, _, _| child::close(id))
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| child::dismiss(cx, id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    use cue_data::dictionary::book::Book;
+    use cue_data::dictionary::looked_up::Recent;
+    use cue_domain::geometry::Rect;
+    use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext, WindowOptions};
+
+    use super::{bind, child, Intent, Key, SearchView, Stage};
+
+    /// Opens Search window 3 on the screen over two recent words and no pack, so an entry's answer is "No pack has this word.". Input: the context. Return: the view and its window's context.
+    fn open(cx: &mut TestAppContext) -> (Entity<SearchView>, VisualTestContext) {
+        child::tests::process(cx);
+        let recent = ["serene", "serif"].map(|word| Recent { word: word.into(), pos: "noun".into() });
+        let words = (Vec::from(recent), Arc::new(Book::new(Vec::new())));
+        let none = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+        let opened = cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            bind(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| SearchView::new(3, words, (none, 0), Instant::now(), window, cx))
+            })
+        });
+        let (window, view) = opened.expect("a test window");
+        child::tests::show(cx, 3, window);
+        cx.run_until_parked();
+        (view, VisualTestContext::from_window(window, cx))
+    }
+
+    /// What the view holds: the query, the stage, the highlighted row, and whether it got an answer for an entry. Inputs: the view and its context. Return: the four.
+    fn state(view: &Entity<SearchView>, cx: &mut VisualTestContext) -> (String, Stage, usize, bool) {
+        view.update(cx, |v, _| (v.state.nav.query.clone(), v.state.nav.stage, v.state.nav.sel, v.entry.is_some() || v.failed.is_some()))
+    }
+
+    /// An open window takes text, arrows and Enter, and gets its entry's answer (so the two tests below would see any of them).
+    #[gpui_kit::test]
+    fn an_open_window_acts_on_its_input(cx: &mut TestAppContext) {
+        let (view, mut cx) = open(cx);
+        cx.simulate_keystrokes("down");
+        assert_eq!(state(&view, &mut cx), (String::new(), Stage::Typing, 1, false));
+        cx.simulate_keystrokes("enter");
+        assert_eq!(state(&view, &mut cx), (String::new(), Stage::Entry, 1, true));
+        cx.simulate_keystrokes("escape");
+        cx.simulate_input("s");
+        assert_eq!(state(&view, &mut cx).0, "s");
+    }
+
+    /// After Escape the window is still there to fade, but text, arrows, Enter and a click on a row do nothing.
+    #[gpui_kit::test]
+    fn escape_ends_its_input_at_once(cx: &mut TestAppContext) {
+        let (view, mut cx) = open(cx);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(cx.windows().len(), 1);
+        cx.simulate_input("s");
+        cx.simulate_keystrokes("down enter");
+        cx.update(|window, cx| view.update(cx, |v, cx| v.intent(Intent::Pick(1), window, cx)));
+        cx.run_until_parked();
+        assert_eq!(state(&view, &mut cx), (String::new(), Stage::Typing, 0, false));
+        assert!(cx.update(|window, cx| window.focused(cx).is_none()));
+    }
+
+    /// An entry still being read when the window closes is dropped: it is neither shown nor, in the same step, written to Looked Up.
+    #[gpui_kit::test]
+    fn a_pending_entry_is_dropped_on_close(cx: &mut TestAppContext) {
+        let (view, mut cx) = open(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| v.key(Key::Enter, window, cx));
+            child::dismiss(cx, 3);
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 1);
+        assert_eq!(state(&view, &mut cx), (String::new(), Stage::Entry, 0, false));
     }
 }

@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/child.rs
 //! Purpose: What runs in the window process (`surface::run`): GPUI loaded once and headless while no window is up, then one window after another, each built when Cue asks for it and destroyed on close with everything it held. It reads the packs and Looked Up itself and owns everything a window does. A window's own reasons to close (a click away, Escape, the keyboard lost) and Cue's arrive on one queue, each naming the window it means.
-//! Contents: FONTS / prepare — the kit and the bundled Inter faces; kit — the dev Kit window alone; ASKS / asks / send / close — the queue; Child / tell — the way back to Cue and the window up; start / run_asks / handle — the process's events; gone / told_closed — the end of a window; Content / load — what the dictionary's window shows; open / open_kit / open_dictionary — open one; WRITES / record / finish_writes — the Looked Up writes the process waits for.
+//! Contents: FONTS / prepare — the kit and the bundled Inter faces; kit — the dev Kit window alone; ASKS / asks / send / close — the queue; Tell / Child / tell — the way back to Cue and the window up; start / run_asks / handle — the process's events; gone / dismiss / told_closed — the end of a window; Content / load — what the dictionary's window shows; open / open_kit / open_dictionary — open one; WRITES / record / finish_writes — the Looked Up writes the process waits for; tests.
 //! shortcut: the settings (a window's theme among them) are read once, at the process's start; send the theme in `Show` once Cue can change settings while it runs.
 
 use std::borrow::Cow;
@@ -37,9 +37,12 @@ static ASKS: OnceLock<UnboundedSender<(u64, Ask)>> = OnceLock::new();
 /// The Looked Up writes started and not waited for yet.
 static WRITES: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
+/// Tells Cue something about a window: its generation and the message (`Peer::tell`).
+type Tell = Box<dyn Fn(u64, &Told)>;
+
 /// The way back to Cue and the window asked for: its generation and, while it is being opened, the task that does it (dropping it stops it). A GPUI global.
 struct Child {
-    peer: Peer,
+    told: Tell,
     up: Option<(u64, Option<Task<()>>)>,
 }
 
@@ -83,7 +86,7 @@ pub fn close(id: u64) {
 
 /// Tells Cue something about window `id`. Inputs: the app, the generation and the message.
 pub fn tell(cx: &App, id: u64, told: &Told) {
-    cx.global::<Child>().peer.tell(id, told);
+    (cx.global::<Child>().told)(id, told);
 }
 
 /// Sets the window process up on GPUI's first turn, all that windows share and no window, then tells Cue it runs. Inputs: the app, the queue and the way back to Cue.
@@ -91,7 +94,7 @@ pub fn start(cx: &mut App, asks: UnboundedReceiver<(u64, Ask)>, peer: Peer) {
     prepare(cx);
     crate::search::bind(cx);
     cx.on_window_closed(window_host::closed).detach();
-    cx.set_global(Child { peer, up: None });
+    cx.set_global(Child { told: Box::new(move |id, told| peer.tell(id, told)), up: None });
     cx.spawn(async move |cx| run_asks(asks, cx).await).detach();
     tell(cx, 0, &Told::Ready);
 }
@@ -127,7 +130,7 @@ fn handle(id: u64, ask: Ask, cx: &mut App) {
     }
 }
 
-/// Ends window `id` if it is the one up: an open still reading its words is dropped, so nothing shows after it, and its window is destroyed with all it holds, a window on the screen once it has faded out (a window opened meanwhile replaces it at once). Inputs: the app and the generation.
+/// Ends window `id` if it is the one up: an open still reading its words is dropped, so nothing shows after it, and its window is destroyed with all it holds; a window on the screen takes no more input and is destroyed once it has faded out (a window opened meanwhile replaces it at once). Inputs: the app and the generation.
 pub fn gone(cx: &mut App, id: u64) {
     if cx.global_mut::<Child>().up.take_if(|(up, _)| *up == id).is_none() {
         return;
@@ -147,6 +150,11 @@ pub fn gone(cx: &mut App, id: u64) {
         });
     })
     .detach();
+}
+
+/// Ends window `id` from one of its own handlers, as soon as GPUI has finished with the event, so no later key or answer still finds it open. Inputs: the app and the generation.
+pub fn dismiss(cx: &mut App, id: u64) {
+    cx.defer(move |cx| gone(cx, id));
 }
 
 /// Tells Cue window `id` is closed once GPUI has destroyed it (a task GPUI queued before this one). Inputs: the app and the generation.
@@ -223,5 +231,99 @@ pub fn finish_writes() {
     let writes = std::mem::take(&mut *lock(&WRITES));
     for write in writes {
         let _ = write.join();
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::time::Duration;
+
+    use gpui_kit::{AnyWindowHandle, Empty, TestAppContext};
+
+    use super::{gone, handle, window_host, Ask, Child, SURFACE_OUT};
+
+    /// What became of the windows, in order.
+    type Log = Rc<RefCell<Vec<String>>>;
+
+    /// Sets the window process's state up in a test app. Input: the context. Return: the log of every window destroyed and everything Cue is told.
+    pub fn process(cx: &mut TestAppContext) -> Log {
+        let log = Log::default();
+        let (told, destroyed) = (log.clone(), log.clone());
+        cx.update(|cx| {
+            cx.set_global(Child { told: Box::new(move |id, what| told.borrow_mut().push(format!("{id} {what:?}"))), up: None });
+            cx.on_window_closed(move |cx, window| {
+                destroyed.borrow_mut().push("destroyed".into());
+                window_host::closed(cx, window);
+            })
+            .detach();
+        });
+        log
+    }
+
+    /// Makes a window the one up and on the screen. Inputs: the context, its generation and the window.
+    pub fn show(cx: &mut TestAppContext, id: u64, window: AnyWindowHandle) {
+        cx.update(|cx| {
+            cx.global_mut::<Child>().up = Some((id, None));
+            window_host::shown(cx, id, window);
+        });
+    }
+
+    /// Opens an empty window `id` on the screen. Inputs: the context and the generation.
+    fn open(cx: &mut TestAppContext, id: u64) {
+        let window = cx.add_window(|_, _| Empty).into();
+        show(cx, id, window);
+    }
+
+    /// Lets time pass and runs what is due. Inputs: the context and the milliseconds.
+    fn pass(cx: &mut TestAppContext, ms: u64) {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.run_until_parked();
+    }
+
+    /// A closed window stays for its fade, is destroyed when that ends, and only then is Cue told, once, however often it is closed.
+    #[gpui_kit::test]
+    fn a_closed_window_fades_then_is_destroyed_then_told(cx: &mut TestAppContext) {
+        let log = process(cx);
+        open(cx, 3);
+        cx.update(|cx| gone(cx, 3));
+        cx.update(|cx| gone(cx, 3));
+        pass(cx, SURFACE_OUT.ms - 1);
+        assert_eq!((cx.windows().len(), log.borrow().len()), (1, 0));
+        assert!(cx.update(|cx| window_host::leaving(cx, 3)));
+        pass(cx, 1);
+        pass(cx, 1000);
+        assert_eq!(cx.windows().len(), 0);
+        assert_eq!(*log.borrow(), ["destroyed", "3 Closed"]);
+    }
+
+    /// A window opened during the fade replaces the fading one at once, and the old fade's end tells Cue about the old one only and leaves the new one up.
+    #[gpui_kit::test]
+    fn a_replacement_outlives_the_old_fade(cx: &mut TestAppContext) {
+        let log = process(cx);
+        open(cx, 3);
+        cx.update(|cx| gone(cx, 3));
+        pass(cx, SURFACE_OUT.ms / 2);
+        open(cx, 4);
+        assert_eq!((cx.windows().len(), log.borrow().join(",")), (1, "destroyed".into()));
+        pass(cx, 1000);
+        assert_eq!((cx.windows().len(), log.borrow().join(",")), (1, "destroyed,3 Closed".into()));
+        assert!(!cx.update(|cx| window_host::leaving(cx, 4)));
+        cx.update(|cx| gone(cx, 4));
+        pass(cx, 1000);
+        assert_eq!((cx.windows().len(), log.borrow().join(",")), (0, "destroyed,3 Closed,destroyed,4 Closed".into()));
+    }
+
+    /// Quit during the fade destroys the window without waiting for it, and the fade's end finds nothing to destroy.
+    #[gpui_kit::test]
+    fn quit_does_not_wait_for_the_fade(cx: &mut TestAppContext) {
+        let log = process(cx);
+        open(cx, 3);
+        cx.update(|cx| gone(cx, 3));
+        cx.update(|cx| handle(0, Ask::Quit, cx));
+        assert_eq!((cx.windows().len(), log.borrow().join(",")), (0, "destroyed".into()));
+        pass(cx, 1000);
+        assert_eq!(*log.borrow(), ["destroyed", "3 Closed"]);
     }
 }

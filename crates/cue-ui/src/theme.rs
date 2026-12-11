@@ -1,6 +1,6 @@
 //! File: crates/cue-ui/src/theme.rs
 //! Purpose: Cue's theme as the dictionary windows paint it: the saved Appearance mode and family resolved against `src/themes.json` (the same file the webview pages paint from) to one variant, and the lookup surface's derived colours worked out as `src/styles.css` mixes them (`color-mix` in sRGB).
-//! Contents: themes — `themes.json` parsed once; Palette — the colours the Card and Search window use; resolve — the variant a mode and family give; palette — the Palette of the saved theme; hex / mix / over — colour arithmetic; tests.
+//! Contents: WELL — how dark the search well is; themes — `themes.json` parsed once; Palette — the colours the Card and Search window use; resolve — the variant a mode and family give; palette — the Palette of the saved theme; hex / mix / over — colour arithmetic; tests.
 
 use std::sync::OnceLock;
 
@@ -9,6 +9,9 @@ use serde_json::Value;
 
 /// Cue's themes, the one source of every colour.
 const THEMES: &str = include_str!("../../../src/themes.json");
+
+/// How much of the card colour the search well keeps over black, in a dark and in a light theme: the light one is as dark as the muted placeholder stays readable on (4.5:1) in every family, which `scripts/check/check-themes.mjs` checks from this line.
+const WELL: (f32, f32) = (0.78, 0.94);
 
 /// `themes.json` parsed once for the whole process (an unreadable file is an empty value, which resolves to the fallback colours). Return: the parsed file.
 pub(crate) fn themes() -> &'static Value {
@@ -72,7 +75,7 @@ pub fn palette(mode: &str, family: &str, system_dark: bool) -> Palette {
         gloss: over(mix(ink, muted, 0.85), 1.0),
         thumb: over(mix(muted, card, 0.70), 1.0),
         mark: over(accent, 0.32),
-        well: over(mix(card, black, 0.78), 1.0),
+        well: over(mix(card, black, if dark { WELL.0 } else { WELL.1 }), 1.0),
         well_shadow: over(black, well),
         cap_line: over(ink, 0.14),
         ring: over(ink, 0.07),
@@ -100,7 +103,35 @@ pub(crate) fn over(c: Rgb, a: f32) -> Hsla {
 
 #[cfg(test)]
 mod tests {
-    use super::{hex, mix, palette, resolve, Value, THEMES};
+    use gpui_kit::{Hsla, Rgba};
+
+    use super::{hex, mix, palette, resolve, themes, Value, THEMES};
+
+    /// The WCAG contrast of two opaque colours. Input: the two. Return: the ratio, 1 to 21.
+    fn contrast(a: Hsla, b: Hsla) -> f32 {
+        let linear = |v: f32| if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        let light = |c: Hsla| {
+            let c = Rgba::from(c);
+            0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b) + 0.05
+        };
+        let (a, b) = (light(a), light(b));
+        a.max(b) / a.min(b)
+    }
+
+    /// The muted placeholder reads on the search well (4.5:1) in every family, dark and light, and the well is darker than the card.
+    #[test]
+    fn the_placeholder_reads_on_every_well() {
+        let families = themes()["families"].as_array().expect("families");
+        assert!(!families.is_empty());
+        for family in families.iter().filter_map(|f| f["id"].as_str()) {
+            for mode in ["Dark", "Light"] {
+                let p = palette(mode, family, false);
+                let got = contrast(p.muted, p.well);
+                assert!(got >= 4.5, "{family} {mode}: {got}");
+                assert!(p.well.l < p.card.l, "{family} {mode}: the well is not recessed");
+            }
+        }
+    }
 
     /// Each mode picks its variant: Dark and Light always, System following Windows; an unknown family is the default one.
     #[test]
