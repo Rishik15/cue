@@ -1,6 +1,6 @@
 //! File: crates/cue-ui/src/motion.rs
-//! Purpose: Every duration and curve of the kit's motion, as the approved design (Artifact v19) sets them in CSS, as one table of `Spec`s a component asks for by name; a transition's value is sampled by `animate` from the one place that owns the clock (GPUI's `motion::transition`, which retargets from the value on screen and follows the reduced-motion setting).
-//! Contents: Curve / Spec — a timing; the named specs (HOVER, PRESS, SHADOW, SWITCH, THUMB, CHEVRON, POPUP_IN, POPUP_OUT, FADE, CAP); easing — a curve as GPUI's Easing; transition — a Spec as GPUI's Transition; animate — a value moving to its target; popup_spec — the opening or closing popup's timing; tests.
+//! Purpose: Every duration and curve of the kit's motion and of the dictionary windows', as their approved designs set them in CSS, as one table of `Spec`s a component asks for by name; a transition's value is sampled by `animate` from the one place that owns the clock (GPUI's `motion::transition`, which retargets from the value on screen and follows the reduced-motion setting).
+//! Contents: Curve / Spec — a timing; the named specs (HOVER, PRESS, SHADOW, SWITCH, THUMB, CHEVRON, POPUP_IN, POPUP_OUT, FADE, CAP, SURFACE_IN, SURFACE_OUT, ROW); easing — a curve as GPUI's Easing; transition — a Spec as GPUI's Transition; animate — a value moving to its target; popup_spec — the opening or closing popup's timing; tests.
 
 use std::time::Duration;
 
@@ -12,6 +12,7 @@ use gpui_kit::{App, ElementId, Window};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Curve {
     Ease,
+    EaseIn,
     EaseOut,
     Bezier(f32, f32, f32, f32),
 }
@@ -43,11 +44,18 @@ pub const POPUP_IN: Spec = Spec { ms: 100, curve: Curve::EaseOut };
 pub const POPUP_OUT: Spec = Spec { ms: 80, curve: Curve::EaseOut };
 /// A list's edge fade appearing or going: 120 ms ease-out.
 pub const FADE: Spec = Spec { ms: 120, curve: Curve::EaseOut };
+/// A dictionary window opening: 110 ms on `.float-card`'s curve.
+pub const SURFACE_IN: Spec = Spec { ms: 110, curve: Curve::Bezier(0.2, 0.8, 0.2, 1.0) };
+/// A dictionary window closing: 80 ms ease-in.
+pub const SURFACE_OUT: Spec = Spec { ms: 80, curve: Curve::EaseIn };
+/// The highlight of a listed word moving to another row: 80 ms ease-out.
+pub const ROW: Spec = Spec { ms: 80, curve: Curve::EaseOut };
 
-/// A curve as GPUI's easing (CSS `ease` is `cubic-bezier(.25, .1, .25, 1)` and `ease-out` `cubic-bezier(0, 0, .58, 1)`).
+/// A curve as GPUI's easing (CSS `ease` is `cubic-bezier(.25, .1, .25, 1)`, `ease-in` `cubic-bezier(.42, 0, 1, 1)` and `ease-out` `cubic-bezier(0, 0, .58, 1)`).
 fn easing(curve: Curve) -> Easing {
     match curve {
         Curve::Ease => Easing::Ease,
+        Curve::EaseIn => Easing::EaseIn,
         Curve::EaseOut => Easing::EaseOut,
         Curve::Bezier(x1, y1, x2, y2) => Easing::CubicBezier { x1, y1, x2, y2 },
     }

@@ -59,7 +59,7 @@ impl RenderOnce for ScrollArea {
             .relative()
             .h(px(self.height))
             .child(column)
-            .child(list_fade(self.tokens.card, &self.handle, true))
+            .child(list_fade(self.tokens.card, &self.handle))
             .child(div().absolute().inset_0().child(bar))
     }
 }

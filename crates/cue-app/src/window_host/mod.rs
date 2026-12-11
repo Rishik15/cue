@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/window_host/mod.rs
 //! Purpose: The WindowHost, the one owner of the window up in the window process (`child`): the dictionary's window is built hidden from a `WindowSpec` (borderless, no-activate for a Card, moved to its physical bounds on its own monitor), revealed only once the window it was opened over is still in front (a Card also only once its click-away watch runs), given the keyboard by Tauri's `focus_window` on the GPUI thread, the window's own (a refusal keeps it, as Tauri's), and destroyed with its watch. Every close and focus callback names a generation, so a late one never touches a replacement. GPUI is attached to the display only while a window is up or may come; with none the process stays and is headless. The decisions are `slot`'s (its blur rule is `cue_domain::blur`); the Win32 calls are cue-app's `platform` (GPUI-only: handle, frame, no-activate, show), `cue_platform`'s (place, float, in front, click-away watch) and cue_lib's (focus).
-//! Contents: Host — the slot as a GPUI global; windowed / headless_when_empty — attach and detach GPUI; options — the GPUI options of a spec; prepare — the Win32 set-up of a hidden window; own_close — a window's own close request goes down the close queue; open — build one (destroyed when its set-up failed); keep — own an ordinary window; reveal — show it after the foreground recheck; take_keyboard — give it the keyboard and hand back the slot's answer; keep_watch / focus — the slot's answers; close / close_if / closed — destroy it, or forget one the system destroyed; tests.
+//! Contents: Host — the slot as a GPUI global; windowed / headless_when_empty — attach and detach GPUI; options — the GPUI options of a spec; prepare — the Win32 set-up of a hidden window; own_close — a window's own close request goes down the close queue; open — build one (destroyed when its set-up failed); keep — own an ordinary window; reveal — show it after the foreground recheck; take_keyboard — give it the keyboard and hand back the slot's answer; keep_watch / focus — the slot's answers; leave / leaving — fade it out before it is destroyed; close / close_if / closed — destroy it, or forget one the system destroyed; tests.
 
 mod slot;
 
@@ -141,6 +141,7 @@ pub fn reveal(cx: &mut App, id: u64, window: &gpui_kit::Window) -> bool {
         return false;
     };
     cue_platform::float_window(handle);
+    slot(cx).revealed(id);
     crate::child::tell(cx, id, &Told::Shown);
     true
 }
@@ -166,6 +167,19 @@ pub fn keep_watch(cx: &mut App, id: u64, watch: cue_platform::FrontWatch) -> boo
 /// Window `id` took or lost the keyboard. Input: the app, the generation, whether it is active and whether it is in front. Return: what its close policy asks (`Slot::focus`).
 pub fn focus(cx: &mut App, id: u64, active: bool, in_front: bool) -> Focus {
     slot(cx).focus(id, active, in_front)
+}
+
+/// Starts window `id`'s way out: its view is drawn again and fades (`leaving`), for the caller to destroy it once faded (`close_if`). Input: the app and the generation. Return: false when there is nothing on the screen to fade (`Slot::leave`), so the caller closes at once.
+pub fn leave(cx: &mut App, id: u64) -> bool {
+    let Some(window) = slot(cx).leave(id) else {
+        return false;
+    };
+    window.update(cx, |_, window, _| window.refresh()).is_ok()
+}
+
+/// Whether window `id` is on its way out. Input: the app and the generation. Return: the answer.
+pub fn leaving(cx: &mut App, id: u64) -> bool {
+    slot(cx).leaving(id)
 }
 
 /// Destroys a window taken from the slot: its watch ends, the window is removed. Input: the window and the app.

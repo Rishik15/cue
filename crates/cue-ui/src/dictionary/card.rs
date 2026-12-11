@@ -1,5 +1,5 @@
 //! File: crates/cue-ui/src/dictionary/card.rs
-//! Purpose: The Card's content as `src/ui/DictCard.tsx` lays it out: the entry 300 dip wide and as tall as its content up to 320, its bottom fade rounded to the Card's own 16 dip corner, measured once laid out so the app can place the window at that height.
+//! Purpose: The Card's content as `src/ui/DictCard.tsx` lays it out: the entry `CARD_W` wide and as tall as its content up to `CARD_MAX_H`, its bottom fade rounded to the Card's own corner, measured once laid out so the app can place the window at that height.
 //! Contents: card.
 
 use gpui_kit::base::{v_flex, ElementExt};

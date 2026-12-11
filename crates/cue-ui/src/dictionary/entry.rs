@@ -1,6 +1,6 @@
 //! File: crates/cue-ui/src/dictionary/entry.rs
-//! Purpose: A word's entry as `src/ui/DictCard.tsx` lays it out, shared by the Card and the Search window's entry page: a title pinned at the top ("Dictionary", or "<Language> - English"; 16/22, ink softened toward muted) with a 1.5 dip hairline through the middle of its capitals (centred on the title's line: Inter's capitals sit centred in it), then the scrolling entry (`LookupScroll.tsx`): each word 16.5/25 semibold with its part of speech beside it (12 muted), meanings 13/18 behind an 18 dip indent with their number (12 muted, only when there are several), examples 12/16 italic muted; spacing on the 4 dip grid (DESIGN.md): title 16 top, 12 under, its hairline 8 after it; gaps 4 after a head, 8 after each meaning, 4 before an example, 8 more before a further part of speech; paddings 20 sides, 20 bottom; a 2 dip thumb 8 dip in from the right edge, drawn only while the entry overflows, 40 dip a wheel notch, and 28 dip fades of the card colour at an edge with more text beyond it, whose corners follow the surface's rounded corner where the entry meets it (GPUI clips children to a rectangle only).
-//! Contents: Entry / Block / Sense — the entry as the view takes it; title — the title for a pack's language; entry — the title and the scrolling entry; head — a section's head; sense — one numbered meaning; NOTCH / scroll_by — the fixed scroll step; FADE / GUTTER / beyond / band_corners / band — a band's visibility, corners and quad; fades — the 28 dip bands, painted from this frame's layout; wheel — the fixed step a wheel notch; TRACK_CUT / Track — the scroll as the shorter track sees it; scrollbar — the kit's thumb in the native card's look; tests.
+//! Purpose: A word's entry as `src/ui/DictCard.tsx` lays it out, in the approved sizes (dip), shared by the Card and the Search window's entry page: a title pinned at the top ("Dictionary", or "<Language> - English"; 16/24, ink softened toward muted) with a 1.5 hairline through the middle of its capitals, then the scrolling entry (`LookupScroll.tsx`): each word 16/24 semibold with its part of speech beside it (12 muted italic), meanings 14/20 behind a 20 indent with their number (12 muted, only when there are several), examples 12/16 italic muted. Gaps: title 16 top and 12 under, its hairline 8 after it, 4 after a head, 4 before an example, 12 after each meaning, 8 more before a further part of speech; paddings 20 sides and bottom. A 2 dip thumb 7 in from the right edge, drawn only while the entry overflows, 40 a wheel notch, and 28 fades of the card colour at an edge with more text beyond it, whose corners follow the surface's rounded corner where the entry meets it (GPUI clips children to a rectangle only).
+//! Contents: Entry / Block / Sense — the entry as the view takes it; title — the title for a pack's language; entry — the title and the scrolling entry; INTER_DROP / level — two sizes of text on one baseline; head — a section's head; sense — one numbered meaning; NOTCH / scroll_by — the fixed scroll step; FADE / GUTTER / beyond / band_corners / band — a band's visibility, corners and quad; fades — the 28 dip bands, painted from this frame's layout; wheel — the fixed step a wheel notch; TRACK_CUT / Track — the scroll as the shorter track sees it; INSET / scrollbar — the kit's thumb in the native card's look; tests.
 
 use gpui_kit::base::{h_flex, v_flex, Scrollbar, ScrollbarHandle, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder;
@@ -51,7 +51,7 @@ pub fn entry(p: &Palette, e: &Entry, scroll: &ScrollHandle, corner: f32) -> Div 
         .px(px(20.0))
         .pt(px(16.0))
         .pb(px(12.0))
-        .child(div().text_size(px(16.0)).line_height(px(22.0)).text_color(p.title).child(title(&e.language)))
+        .child(div().text_size(px(16.0)).line_height(px(24.0)).text_color(p.title).child(title(&e.language)))
         .child(div().ml(px(8.0)).h(px(1.5)).min_w_0().flex_1().bg(p.title_rule));
     let blocks = e.blocks.iter().enumerate().map(|(i, block)| {
         let word = (i == 0 || e.blocks[i - 1].word != block.word).then_some(block.word.as_str());
@@ -79,44 +79,50 @@ pub fn entry(p: &Palette, e: &Entry, scroll: &ScrollHandle, corner: f32) -> Div 
     v_flex().flex_auto().min_h_0().child(heading).child(frame)
 }
 
-/// A section's head: the word with its part of speech beside it on its baseline (wrapped out of the 25 dip line, so hidden, when it does not fit), or the part of speech alone (12/17 muted). Input: the palette, the word (None for a further part of speech of the same word) and the block. Return: the element.
+/// How far Inter's baseline sits below the middle of its line, per dip of font size: (ascent - descent) / 2 from the bundled fonts' metrics (1984 and 494 of 2048 units), as GPUI centres the ascent plus descent in the line height.
+const INTER_DROP: f32 = (1984.0 - 494.0) / 2048.0 / 2.0;
+
+/// The line height that puts smaller text on the baseline of the text beside it when both lines' tops are aligned: the other's line, taller by the difference in drops. Input: the text's size, and the size and line height of the text beside it. Return: the line height in dip.
+pub(crate) fn level(size: f32, (beside, line): (f32, f32)) -> f32 {
+    line + 2.0 * INTER_DROP * (beside - size)
+}
+
+/// A section's head: the word with its part of speech beside it on its baseline (wrapped out of the 24 dip line, so hidden, when it does not fit), or the part of speech alone (12/16), in muted italic. Input: the palette, the word (None for a further part of speech of the same word) and the block. Return: the element.
 fn head(p: &Palette, word: Option<&str>, block: &Block) -> AnyElement {
-    let pos = div().text_size(px(12.0)).text_color(p.muted).child(block.pos.clone());
+    let pos = div().text_size(px(12.0)).italic().text_color(p.muted).child(block.pos.clone());
     let Some(word) = word else {
-        return pos.mb(px(4.0)).line_height(px(17.0)).truncate().into_any_element();
+        return pos.mb(px(4.0)).line_height(px(16.0)).truncate().into_any_element();
     };
     h_flex()
         .mb(px(4.0))
-        .h(px(25.0))
+        .h(px(24.0))
         .flex_wrap()
-        .items_baseline()
+        .items_start()
         .gap_x(px(8.0))
         .overflow_hidden()
         .child(
             div()
                 .max_w_full()
                 .truncate()
-                .text_size(px(16.5))
-                .line_height(px(25.0))
+                .text_size(px(16.0))
+                .line_height(px(24.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.ink)
                 .child(word.to_owned()),
         )
-        .child(pos)
+        .child(pos.line_height(px(level(12.0, (16.0, 24.0)))))
         .into_any_element()
 }
 
-/// How far Inter's baseline sits below the middle of its line, per dip of font size: (ascent - descent) / 2 from the bundled fonts' metrics (1984 and 494 of 2048 units), as GPUI centres the ascent plus descent in the line height.
-const INTER_DROP: f32 = (1984.0 - 494.0) / 2048.0 / 2.0;
-
-/// One meaning: its number centred in the 18 dip indent on the gloss's first baseline (none when it is the only one; its line is taller by the difference in drops, so the 12 and 13 dip baselines meet with both lines' tops aligned), the gloss in 13/18 and the example under it in 12/16 italic muted. Input: the palette, the number and the sense. Return: the element.
+/// One meaning: its number centred in the 20 dip indent on the gloss's first baseline (none when it is the only one), the gloss in 14/20 and the example under it in 12/16 italic muted. Input: the palette, the number and the sense. Return: the element.
 fn sense(p: &Palette, number: Option<usize>, s: &Sense) -> Div {
     let number = div()
-        .w(px(18.0))
+        .w(px(20.0))
+        .h(px(20.0))
         .flex_none()
         .text_center()
         .text_size(px(12.0))
-        .line_height(px(18.0 + 2.0 * INTER_DROP * (13.0 - 12.0)))
+        .line_height(px(level(12.0, (14.0, 20.0))))
         .text_color(p.muted)
         .child(number.map(|n| n.to_string()).unwrap_or_default());
     let example = s
@@ -124,8 +130,8 @@ fn sense(p: &Palette, number: Option<usize>, s: &Sense) -> Div {
         .as_ref()
         .map(|x| div().mt(px(4.0)).text_size(px(12.0)).line_height(px(16.0)).italic().text_color(p.muted).child(x.clone()));
     let gloss =
-        v_flex().flex_1().min_w_0().text_size(px(13.0)).line_height(px(18.0)).text_color(p.gloss).child(s.gloss.clone()).children(example);
-    h_flex().mb(px(8.0)).items_start().child(number).child(gloss)
+        v_flex().flex_1().min_w_0().text_size(px(14.0)).line_height(px(20.0)).text_color(p.gloss).child(s.gloss.clone()).children(example);
+    h_flex().mb(px(12.0)).items_start().child(number).child(gloss)
 }
 
 /// Dip scrolled by one wheel notch or one arrow key on an entry: two lines of text, as the native card (`DictCard.tsx` NOTCH).
@@ -208,8 +214,11 @@ pub(crate) fn wheel(scroll: &ScrollHandle, notch: f32) -> impl IntoElement {
     .inset_0()
 }
 
-/// How far the scrollbar's track stops above the scroll area's bottom, in dip (its thumb then runs to 16 above it, `.lookup-scroll` track margin).
+/// How far the scrollbar's track stops above the scroll area's bottom, in dip (its thumb then runs to 15 above it).
 const TRACK_CUT: f32 = 8.0;
+
+/// How far the thumb is in from the right edge and from its track's ends, in dip.
+const INSET: f32 = 7.0;
 
 /// The entry's scroll as its scrollbar sees it: the track is `TRACK_CUT` shorter than the scroll area, so the content and the viewport are both counted that much shorter. The kit hides the bar when the content is no taller than its track; counted whole, content that fits (as tall as the area) would still be taller than the shorter track and the bar would show.
 #[derive(Clone)]
@@ -240,14 +249,14 @@ impl ScrollbarHandle for Track {
     }
 }
 
-/// The kit's vertical scrollbar in the native card's look: a 2 dip thumb of the muted colour over the card, 8 dip in from the right edge, at least 24 tall, running 8 dip under the title to 16 dip above the bottom (`.lookup-scroll` track margin), shown only while the entry is taller than its area (as the webview's `overflow-y: auto`; no track or thumb when it fits). The kit takes the inset off both ends of the thumb after its minimum, so the minimum is 24 plus both insets and the track reaches 8 dip past each painted end. Input: the palette and the scroll handle. Return: the overlay.
+/// The kit's vertical scrollbar in the native card's look: a 2 dip thumb of the muted colour over the card, `INSET` in from the right edge, at least 24 tall, running 7 dip under the title to 15 dip above the bottom (`.lookup-scroll` track margin), shown only while the entry is taller than its area (as the webview's `overflow-y: auto`; no track or thumb when it fits). The kit takes the inset off both ends of the thumb after its minimum, so the minimum is 24 plus both insets and the track reaches 7 dip past each painted end. Input: the palette and the scroll handle. Return: the overlay.
 fn scrollbar(p: &Palette, scroll: &ScrollHandle) -> Div {
     let thumb = p.thumb;
     div().absolute().top_0().bottom(px(TRACK_CUT)).left_0().right_0().child(
         Scrollbar::vertical(&Track(scroll.clone())).id("entry-scrollbar").mode(ScrollbarMode::Always).viewport_from_layout().styles(
             move |s| {
                 s.track(|t| t.width(px(16.0)))
-                    .thumb(move |t| t.bg(thumb).width(px(2.0)).inset(px(8.0)).radius(px(0.0)).min_length(px(24.0 + 2.0 * 8.0)))
+                    .thumb(move |t| t.bg(thumb).width(px(2.0)).inset(px(INSET)).radius(px(0.0)).min_length(px(24.0 + 2.0 * INSET)))
             },
         ),
     )
@@ -255,7 +264,7 @@ fn scrollbar(p: &Palette, scroll: &ScrollHandle) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{band_corners, beyond, title};
+    use super::{band_corners, beyond, level, title, INTER_DROP};
 
     /// A band shows only at an edge with more than half a dip of content beyond it; content that fits shows none.
     #[test]
@@ -266,12 +275,21 @@ mod tests {
         assert_eq!(beyond(119.8, 120.0), (true, false));
     }
 
-    /// On the Card's 16 dip corner the band's left corner takes 16 and its right end, 12 dip in, the remaining 4, which keeps it inside the rounded corner; above another row both stay square.
+    /// On the Card's 20 dip corner the band's left corner takes 20 and its right end, 12 dip in, the remaining 8, which keeps it inside the rounded corner; above another row both stay square.
     #[test]
     fn band_corners_follow_the_surface_corner() {
-        assert_eq!(band_corners(16.0, 12.0), (16.0, 4.0));
+        assert_eq!(band_corners(20.0, 12.0), (20.0, 8.0));
         assert_eq!(band_corners(0.0, 12.0), (0.0, 0.0));
-        assert_eq!(band_corners(16.0, 0.0), (16.0, 16.0));
+        assert_eq!(band_corners(20.0, 0.0), (20.0, 20.0));
+    }
+
+    /// Small text beside larger text meets its baseline: half its own line plus its drop is as far down as the larger text's.
+    #[test]
+    fn level_text_shares_one_baseline() {
+        for (size, beside, line) in [(12.0, 14.0, 20.0), (12.0, 16.0, 24.0), (12.0, 20.0, 28.0)] {
+            let down = |size: f32, line: f32| line / 2.0 + INTER_DROP * size;
+            assert!((down(size, level(size, (beside, line))) - down(beside, line)).abs() < 1e-4);
+        }
     }
 
     /// The title is "Dictionary" for English, in any case, and names any other language.

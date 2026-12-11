@@ -1,5 +1,5 @@
 //! File: crates/cue-app/src/card.rs
-//! Purpose: The Card of a selected word: its lifecycle around `cue_ui`'s Card content (the entry with its notch at the word, 300 dip wide and as tall as its content up to 320). The window is built hidden at the tallest card (`WindowHost`); the first layout measures the content, the Card is placed again at its own height and its window moved there, its click-away watch starts on those bounds, the host reveals it once the word's window is still in front, and only then does it fade and rise in (110 ms, `.float-card`). It never takes the keyboard: a click away closes it here, Escape, typing and the shortcut from Cue's own process (`app`).
+//! Purpose: The Card of a selected word: its lifecycle around `cue_ui`'s Card content (the entry with its notch at the word, `CARD_W` wide and as tall as its content up to `CARD_MAX_H`). The window is built hidden at the tallest card (`WindowHost`); the first layout measures the content, the Card is placed again at its own height and its window moved there, its click-away watch starts on those bounds, the host reveals it once the word's window is still in front, and only then does it fade and rise in (`popup::appear`). It never takes the keyboard: a click away closes it here, Escape, typing and the shortcut from Cue's own process (`app`).
 //! Contents: edge_of — which card edge carries the notch; CardView — the view; CardView::new; settle — place at the measured height, move the window, start the watch, reveal it (or close a Card that could not be placed, moved, watched or revealed); Render — the framed Card; tests.
 
 use std::time::Instant;
@@ -9,12 +9,11 @@ use cue_domain::placement::{Kind, Side, ARROW_INSET};
 use cue_lib::host;
 use cue_process::surface::Show;
 use cue_runtime::log::note;
-use cue_ui::dictionary::{card, fade_in, framed, Edge, CARD_MAX_H, CARD_W};
+use cue_ui::dictionary::{card, framed, Edge, CARD_MAX_H, CARD_W};
 use cue_ui::theme::{palette, Palette};
-use gpui_kit::base::motion;
 use gpui_kit::{Context, IntoElement, Pixels, Render, ScrollHandle, Window};
 
-use crate::popup::{placed, px_of, window_rect};
+use crate::popup::{appear, placed, px_of, window_rect};
 use crate::{child, window_host};
 
 /// The edge the notch is on for the side of the text the card sits on (a card below the text points up from its top edge). Input: the side. Return: the edge, None for a centred card.
@@ -51,7 +50,7 @@ impl CardView {
         CardView { id, entry, view, on, p, scroll: ScrollHandle::new(), notch: None, settled: false, shown: false, pressed }
     }
 
-    /// The content measured `height` dip: the Card is placed at that height (at most 320), its window moved there, its notch put at the word and its click-away watch started on the window's bounds, the card grown by the transparent margin (as Tauri's `dictionary/commands.rs` `reveal`, so a click on the notch or the shadow keeps it); then the host reveals it (only while the word's window is still in front) and it goes to Looked Up (written off this thread). A Card that cannot be placed, moved, watched (it would stay up through clicks elsewhere) or revealed is closed unseen. Runs once. Input: the height, the window and the context.
+    /// The content measured `height` dip: the Card is placed at that height (at most `CARD_MAX_H`), its window moved there, its notch put at the word and its click-away watch started on the window's bounds, the card grown by the transparent margin (as Tauri's `dictionary/commands.rs` `reveal`, so a click on the notch or the shadow keeps it); then the host reveals it (only while the word's window is still in front) and it goes to Looked Up (written off this thread). A Card that cannot be placed, moved, watched (it would stay up through clicks elsewhere) or revealed is closed unseen. Runs once. Input: the height, the window and the context.
     fn settle(&mut self, height: Pixels, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.settled, true) {
             return;
@@ -80,14 +79,14 @@ impl CardView {
 impl Render for CardView {
     /// The margin, then the surface fading in once placed; until then it is laid out invisibly and measured.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = motion::transition("card-in", if self.shown { 1.0_f32 } else { 0.0 }, fade_in(), window, cx);
+        let shown = appear(self.id, self.shown, window, cx);
         let view = cx.entity().downgrade();
         let content = card(&self.p, &self.view, &self.scroll, move |bounds, window, cx| {
             window.defer(cx, move |window, cx| {
                 let _ = view.update(cx, |card, cx| card.settle(bounds.size.height, window, cx));
             });
         });
-        framed(&self.p, true, self.notch, content, shown)
+        framed(&self.p, self.notch, content, shown)
     }
 }
 

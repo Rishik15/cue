@@ -31,5 +31,6 @@ pub use scroll::ScrollArea;
 pub use search::search_well;
 pub use select::{Event as SelectEvent, Item, Select};
 pub use shortcut::{Event as ShortcutEvent, Shortcut};
+pub(crate) use style::shadow;
 pub use style::{floating, BODY, HINT_WIDTH, SMALL, TITLE};
 pub use toggle::Toggle;

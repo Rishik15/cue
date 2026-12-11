@@ -13,7 +13,7 @@ use cue_features::dictionary::{self as dict, clip, Effect, Key, SearchState, Sta
 use cue_lib::host;
 use cue_process::surface::Told;
 use cue_runtime::log::note;
-use cue_ui::dictionary::{fade_in, framed, reveal, scroll_by, search, Intent, Page, Search, NOTCH};
+use cue_ui::dictionary::{framed, reveal, scroll_by, search, Intent, Page, Search, NOTCH};
 use cue_ui::theme::{palette, Palette};
 use gpui_kit::base::input::{InputEditorStyle, InputEvent, InputState};
 use gpui_kit::{
@@ -197,7 +197,7 @@ impl SearchView {
         self.apply(effect, was, window, cx);
     }
 
-    /// Scrolls the results the least that shows the highlighted row whole and clear of the bottom fade (`reveal` in `LookupRows.tsx`); the first row brings back the "Recent" label above it. Input: none.
+    /// Scrolls the results the least that shows the highlighted row whole and clear of the fades (`reveal` in `LookupRows.tsx`); the first row brings back the "Recent" label above it. Input: none.
     fn reveal(&self) {
         reveal(&self.list, if self.state.nav.sel == 0 { 0 } else { self.state.item() });
     }
@@ -281,13 +281,15 @@ impl Render for SearchView {
     /// The margin (a click there closes the window), holding the keys, then the surface fading in with the field, the page and the footer.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let id = self.id;
-        let shown = gpui_kit::base::motion::transition("search-in", if self.shown { 1.0_f32 } else { 0.0 }, fade_in(), window, cx);
+        let shown = crate::popup::appear(id, self.shown, window, cx);
         let listener = cx.listener(|this, intent: &Intent, window, cx| this.intent(*intent, window, cx));
         let content = search(
             Search { palette: &self.p, input: &self.input, page: self.page(), scroll: &self.scroll, list: &self.list },
             Rc::new(move |intent, window, cx| listener(&intent, window, cx)),
+            window,
+            cx,
         );
-        framed(&self.p, false, None, content, shown)
+        framed(&self.p, None, content, shown)
             .key_context(CONTEXT)
             .track_focus(&self.page)
             .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, window, cx| this.activation(window, cx)))

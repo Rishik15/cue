@@ -1,6 +1,6 @@
 //! File: crates/cue-ui/src/theme.rs
 //! Purpose: Cue's theme as the dictionary windows paint it: the saved Appearance mode and family resolved against `src/themes.json` (the same file the webview pages paint from) to one variant, and the lookup surface's derived colours worked out as `src/styles.css` mixes them (`color-mix` in sRGB).
-//! Contents: themes — `themes.json` parsed once; Palette — the colours and weights the Card and Search window use; resolve — the variant a mode and family give; palette — the Palette of the saved theme; hex / mix / over — colour arithmetic; tests.
+//! Contents: themes — `themes.json` parsed once; Palette — the colours the Card and Search window use; resolve — the variant a mode and family give; palette — the Palette of the saved theme; hex / mix / over — colour arithmetic; tests.
 
 use std::sync::OnceLock;
 
@@ -16,7 +16,7 @@ pub(crate) fn themes() -> &'static Value {
     PARSED.get_or_init(|| serde_json::from_str(THEMES).unwrap_or_default())
 }
 
-/// The colours and text weights of the dictionary surfaces, named for their roles in `styles.css`.
+/// The colours of the dictionary surfaces, named for their roles in `styles.css`; the search well with its inner shadow, the key cap's border, and the surface's ring and its near and far drop shadow are the approved design's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub dark: bool,
@@ -26,14 +26,17 @@ pub struct Palette {
     pub control: Hsla,
     pub line: Hsla,
     pub sel: Hsla,
-    pub selected: Hsla,
     pub title: Hsla,
     pub title_rule: Hsla,
     pub gloss: Hsla,
     pub thumb: Hsla,
     pub mark: Hsla,
-    pub shadow: Hsla,
-    pub w_strong: f32,
+    pub well: Hsla,
+    pub well_shadow: Hsla,
+    pub cap_line: Hsla,
+    pub ring: Hsla,
+    pub near: Hsla,
+    pub far: Hsla,
 }
 
 /// An sRGB colour as three channels from 0 to 1.
@@ -54,6 +57,8 @@ pub fn palette(mode: &str, family: &str, system_dark: bool) -> Palette {
     let (card, ink, muted) = (role("card", [0.17, 0.17, 0.18]), role("ink", [0.96, 0.96, 0.97]), role("muted", [0.64, 0.64, 0.66]));
     let accent = role("accent", [0.04, 0.52, 1.0]);
     let (line, sel) = if dark { (0.10, 0.10) } else { (0.08, 0.07) };
+    let (well, near, far) = if dark { (0.40, 0.30, 0.38) } else { (0.10, 0.10, 0.08) };
+    let black = [0.0; 3];
     Palette {
         dark,
         card: over(card, 1.0),
@@ -62,14 +67,17 @@ pub fn palette(mode: &str, family: &str, system_dark: bool) -> Palette {
         control: over(role("control", card), 1.0),
         line: over(ink, line),
         sel: over(ink, sel),
-        selected: over(ink, 0.10),
         title: over(mix(ink, muted, 0.75), 1.0),
         title_rule: over(mix(ink, card, 0.16), 1.0),
         gloss: over(mix(ink, muted, 0.85), 1.0),
         thumb: over(mix(muted, card, 0.70), 1.0),
         mark: over(accent, 0.32),
-        shadow: over([0.0, 0.0, 0.0], if dark { 0.5 } else { 0.16 }),
-        w_strong: if dark { 500.0 } else { 470.0 },
+        well: over(mix(card, black, 0.78), 1.0),
+        well_shadow: over(black, well),
+        cap_line: over(ink, 0.14),
+        ring: over(ink, 0.07),
+        near: over(black, near),
+        far: over(black, far),
     }
 }
 
@@ -116,12 +124,12 @@ mod tests {
         assert_eq!(mix([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0.75), [0.75, 0.0, 0.25]);
     }
 
-    /// A dark theme has the stronger hairline, highlight, shadow and weight `styles.css` gives it; a light one the softer ones.
+    /// A dark theme has the stronger hairline, highlight and shadows; a light one the softer ones.
     #[test]
     fn dark_and_light_take_their_own_strengths() {
         let (dark, light) = (palette("Dark", "default", false), palette("Light", "default", false));
         assert!(dark.dark && !light.dark);
-        assert_eq!((dark.line.a, dark.sel.a, dark.shadow.a, dark.w_strong), (0.10, 0.10, 0.5, 500.0));
-        assert_eq!((light.line.a, light.sel.a, light.shadow.a, light.w_strong), (0.08, 0.07, 0.16, 470.0));
+        assert_eq!((dark.line.a, dark.sel.a, dark.well_shadow.a, dark.near.a, dark.far.a), (0.10, 0.10, 0.40, 0.30, 0.38));
+        assert_eq!((light.line.a, light.sel.a, light.well_shadow.a, light.near.a, light.far.a), (0.08, 0.07, 0.10, 0.10, 0.08));
     }
 }

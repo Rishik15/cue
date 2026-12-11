@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/popup.rs
 //! Purpose: The dictionary's windows, a Card or the Search window, opened through the WindowHost beside their anchor and destroyed on close, so idle keeps no window, view or pack connection. Placement is cue_domain's (`placement`): sizes in dip become physical pixels at the anchor monitor's scale, and the window is the placed card grown by the transparent margin.
-//! Contents: phase — a timing line of a press; px_of / placed — the placement of a card of a size on an anchor; window_rect — the window round a placed card (a Card's click-away bounds); open_card / open_search — build each through the host.
+//! Contents: phase — a timing line of a press; px_of / placed — the placement of a card of a size on an anchor; window_rect — the window round a placed card (a Card's click-away bounds); appear — how far in a window's surface is; open_card / open_search — build each through the host.
 
 use std::time::Instant;
 
@@ -12,9 +12,10 @@ use cue_domain::geometry::Rect;
 use cue_domain::placement::{self, Kind, Placed, Request};
 use cue_process::surface::Show;
 use cue_runtime::log::note;
-use gpui_kit::AppContext;
+use gpui_kit::{App, AppContext, Window};
 
 use cue_ui::dictionary::{CARD_MAX_H, CARD_W, MARGIN, SEARCH};
+use cue_ui::motion::{animate, SURFACE_IN, SURFACE_OUT};
 
 use crate::card::CardView;
 use crate::search::SearchView;
@@ -40,6 +41,14 @@ pub fn window_rect(p: &Placed, scale: f32) -> Rect {
     placement::grown(p.rect, px_of(MARGIN, scale))
 }
 
+/// How far in window `id`'s surface is: it fades in while it rises 4 dip to its place once shown, and fades out while it sinks 2 once the window is closing. GPUI scales no element, so the design's scale is left out. Input: the generation, whether it is shown, the window and the app. Return: the opacity and how far below its place it stands in dip, for `framed`.
+pub fn appear(id: u64, shown: bool, window: &mut Window, cx: &mut App) -> (f32, f32) {
+    let leaving = window_host::leaving(cx, id);
+    let (spec, travel) = if leaving { (SURFACE_OUT, 2.0) } else { (SURFACE_IN, 4.0) };
+    let at = animate("appear", f32::from(u8::from(shown && !leaving)), spec, window, cx);
+    (at, (1.0 - at) * travel)
+}
+
 /// Logs how long after the press a step of an open was reached (`gpui: <step> at N ms`), so each phase of a press can be timed from the log. Input: the step and the moment of the press.
 pub fn phase(step: &str, pressed: Instant) {
     note(&format!("gpui: {step} at {} ms", pressed.elapsed().as_millis()));
@@ -59,7 +68,7 @@ pub fn open_card(cx: &mut gpui_kit::App, id: u64, entry: Entry, show: Show, pres
     built.is_some()
 }
 
-/// Builds Search window `id` hidden at its fixed 360 by 360 dip beside the anchor (centred when there is none), then reveals it and has it take the keyboard (`window_host::take_keyboard`); the answer goes to the view (`SearchView::answer`: once it has the keyboard it starts cue_platform's click-away watch on the card's bounds, a refusal closes it). A window that may not be revealed (the app left the front) is never seen: its generation is over (`child::gone`). Input: the app, its number, what it opens on, the recent words with the installed packs and the moment of the press. Return: whether it was shown; a failure is logged.
+/// Builds Search window `id` hidden at its fixed size (`SEARCH`) beside the anchor (centred when there is none), then reveals it and has it take the keyboard (`window_host::take_keyboard`); the answer goes to the view (`SearchView::answer`: once it has the keyboard it starts cue_platform's click-away watch on the card's bounds, a refusal closes it). A window that may not be revealed (the app left the front) is never seen: its generation is over (`child::gone`). Input: the app, its number, what it opens on, the recent words with the installed packs and the moment of the press. Return: whether it was shown; a failure is logged.
 pub fn open_search(cx: &mut gpui_kit::App, id: u64, show: Show, words: (Vec<Recent>, Arc<Book>), pressed: Instant) -> bool {
     let Some(at) = placed(&show, Kind::Search, (SEARCH, SEARCH)) else {
         note("dictionary: no room for the search window");

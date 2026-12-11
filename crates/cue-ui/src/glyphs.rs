@@ -1,6 +1,6 @@
 //! File: crates/cue-ui/src/glyphs.rs
-//! Purpose: The line icons, drawn as stroked paths at 1:1 so their strokes keep the design's weight: the Search window's 16 dip magnifier (1.6 stroke, `LookupField.tsx`, its lens on the box's left edge) and 11 dip Enter glyph (lucide `corner-down-left`, stroke 2 in its 24 box, `LookupFooter.tsx`), and the kit's round-capped icons (Artifact v19): chevron, reset, search, microphone, warning and the footer's 12 dip Enter.
-//! Contents: Seg / K — an outline's pieces; magnifier; enter; Icon / icon — the kit's icons; outline — an icon's pieces; stroke — paints one stroked outline in a box.
+//! Purpose: The line icons, drawn as stroked paths at 1:1 so their strokes keep the design's weight: the Search window's 16 dip magnifier (1.6 stroke, `LookupField.tsx`, its lens on the box's left edge); and the round-capped icons of the kit (Artifact v19) and the Search window's footer: chevron, reset, search, microphone, warning and the 12 dip Enter (lucide `corner-down-left`).
+//! Contents: Seg / K — an outline's pieces; magnifier; Icon / icon — the kit's icons; outline — an icon's pieces; stroke — paints one stroked outline in a box.
 
 use gpui_kit::{
     canvas, point, px, Bounds, Hsla, IntoElement, LineCap, LineJoin, PathBuilder, PathStyle, Pixels, Point, StrokeOptions, Styled, Window,
@@ -41,22 +41,6 @@ pub fn magnifier(color: Hsla) -> impl IntoElement {
         },
     )
     .size(px(16.0))
-    .flex_none()
-}
-
-/// The 11 dip Enter glyph: lucide's `corner-down-left` (24 box, stroke 2) scaled to 11. Input: the colour. Return: the element.
-pub fn enter(color: Hsla) -> impl IntoElement {
-    let scale = 11.0 / 24.0;
-    let head = [Seg::M(9.0, 10.0), Seg::L(4.0, 15.0), Seg::L(9.0, 20.0)];
-    let tail = [Seg::M(20.0, 4.0), Seg::L(20.0, 11.0), Seg::C([20.0, 13.21, 18.21, 15.0, 16.0, 15.0]), Seg::L(4.0, 15.0)];
-    canvas(
-        |_, _, _| {},
-        move |b, (), w, _| {
-            stroke(&head, b, (scale, 2.0 * scale, false), color, (0.0, w));
-            stroke(&tail, b, (scale, 2.0 * scale, false), color, (0.0, w));
-        },
-    )
-    .size(px(11.0))
     .flex_none()
 }
 

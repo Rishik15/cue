@@ -1,28 +1,20 @@
 //! File: crates/cue-ui/src/dictionary/surface.rs
-//! Purpose: The dictionary window's surface as `src/ui/LookupSurface.tsx` and `.lookup-card` draw it: the card colour, radius 16 for a Card and the Search window alike (one radius scale), a soft drop shadow in the window's 16 dip transparent margin, and for a Card the soft notch (the macOS Look Up popover's wide shallow pointer) whose tip is at the word, 36 dip from the card's start edge.
-//! Contents: MARGIN / SIZES / RADIUS — the transparent border, the two surfaces' sizes and their corner radius; fade_in — the open's fade and rise; Edge — which card edge carries the notch; NOTCH / notch_point — the notch outline in its 36 by 9 box and its place on an edge; surface — the card with its shadow and notch; framed — the window's content: the margin round the surface fading in; paint_notch — draws it; tests.
+//! Purpose: The dictionary window's surface as `src/ui/LookupSurface.tsx` draws it, in the approved design's sizes and shadow: the card colour, one radius for a Card and the Search window, a 1 dip ring and two soft drop shadows in the window's 16 dip transparent margin, and for a Card the soft notch (the macOS Look Up popover's wide shallow pointer) whose tip is at the word, 36 dip from the card's start edge.
+//! Contents: MARGIN / CARD_W / CARD_MAX_H / SEARCH / RADIUS — the transparent border, the two surfaces' sizes and their corner radius; Edge — which card edge carries the notch; NOTCH / notch_point — the notch outline in its 36 by 9 box and its place on an edge; paint_notch — draws it; framed — the window's content: the margin round the surface as far in as it is shown; surface — the card with its ring, shadows and notch; tests.
 
-use std::time::Duration;
+use gpui_kit::{canvas, div, point, px, Div, Hsla, ParentElement, PathBuilder, Pixels, Point, Styled, Window};
 
-use gpui_kit::base::Transition;
-use gpui_kit::{canvas, div, point, px, BoxShadow, Div, Hsla, ParentElement, PathBuilder, Pixels, Point, Styled, Window};
-
+use crate::kit::shadow;
 use crate::theme::Palette;
 
 /// The transparent border round the card, in dip: room for the shadow and the notch (`dictionary/window.rs` MARGIN).
 pub const MARGIN: f32 = 16.0;
-/// A Card is 300 wide and as tall as its content up to 320; the Search window is 360 by 360 (dip, `LookupSurface.tsx` SIZES).
-pub const CARD_W: f32 = 300.0;
-pub const CARD_MAX_H: f32 = 320.0;
-pub const SEARCH: f32 = 360.0;
-/// The corner radius of a Card and of the Search window (dip, `styles.css` `.lookup-card`).
-pub const RADIUS: f32 = 16.0;
-
-/// The open and rise of a shown surface: 110 ms on `.float-card`'s curve (cubic-bezier(0.2, 0.8, 0.2, 1)).
-pub fn fade_in() -> Transition {
-    let curve = gpui_kit::base::Easing::cubic_bezier(0.2, 0.8, 0.2, 1.0).ok();
-    curve.into_iter().fold(Transition::new(Duration::from_millis(110)), Transition::easing)
-}
+/// A Card is 350 wide and as tall as its content up to 370; the Search window is 410 by 410 (dip).
+pub const CARD_W: f32 = 350.0;
+pub const CARD_MAX_H: f32 = 370.0;
+pub const SEARCH: f32 = 410.0;
+/// The corner radius of a Card and of the Search window (dip); a shape nested `n` inside it is `RADIUS - n`.
+pub const RADIUS: f32 = 20.0;
 
 /// The card edge the notch stands on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,17 +76,17 @@ fn paint_notch((edge, arrow): (Edge, f32), origin: Point<Pixels>, size: (f32, f3
     }
 }
 
-/// The window's content: the transparent margin in Inter round the surface, which fades and rises 3 dip in as `shown` goes from 0 to 1. Input: the palette, whether it is a Card, the notch, the card element holding the content and how far it is shown. Return: the element, for the view to add its keys and margin clicks to.
-pub fn framed(p: &Palette, card: bool, notch: Option<(Edge, f32)>, content: Div, shown: f32) -> Div {
-    div().size_full().p(px(MARGIN)).font_family("Inter").child(surface(p, card, notch, content).opacity(shown).mt(px((1.0 - shown) * 3.0)))
+/// The window's content: the transparent margin in Inter round the surface, as far in as it is shown. Input: the palette, the notch (a Card's), the card element holding the content, and the surface's opacity with how far it stands below its place (dip). Return: the element, for the view to add its keys and margin clicks to.
+pub fn framed(p: &Palette, notch: Option<(Edge, f32)>, content: Div, (shown, below): (f32, f32)) -> Div {
+    div().size_full().p(px(MARGIN)).font_family("Inter").child(surface(p, notch, content).opacity(shown).mt(px(below)))
 }
 
-/// The surface: the card (radius 16, its colour and its drop shadow, children clipped to its corners' bounding rectangle) and, for a Card, the notch over its edge. Input: the palette, whether it is a Card, the notch (edge and offset in dip) and the card element holding the content. Return: the element, the card's size set by the caller.
-fn surface(p: &Palette, card: bool, notch: Option<(Edge, f32)>, content: Div) -> Div {
-    let (dy, blur) = if card { (2.0, 9.0) } else { (3.0, 8.0) };
-    let shadow = BoxShadow { color: p.shadow, offset: point(px(0.0), px(dy)), blur_radius: px(blur), spread_radius: px(0.0), inset: false };
+/// The surface: the card (its radius, colour and two drop shadows, children clipped to its corners' bounding rectangle), the 1 dip ring round it (a border of its own, since GPUI keeps a spread shadow's corners at the card's radius) and, for a Card, the notch over its edge. GPUI's blur is the shadow's sigma, half of the CSS blur, so the design's 2 and 12 are 1 and 6 here. Input: the palette, the notch (edge and offset in dip) and the card element holding the content. Return: the element, the card's size set by the caller.
+fn surface(p: &Palette, notch: Option<(Edge, f32)>, content: Div) -> Div {
+    let drops = vec![shadow(p.near, 1.0, 1.0, 0.0, false), shadow(p.far, 4.0, 6.0, 0.0, false)];
     let fill = p.card;
-    let mut outer = div().relative().child(content.rounded(px(RADIUS)).bg(p.card).shadow(vec![shadow]).overflow_hidden());
+    let ring = div().absolute().inset(px(-1.0)).rounded(px(RADIUS + 1.0)).border_1().border_color(p.ring);
+    let mut outer = div().relative().child(content.rounded(px(RADIUS)).bg(p.card).shadow(drops).overflow_hidden()).child(ring);
     if let Some(notch) = notch {
         outer = outer.child(
             canvas(

@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/window_host/slot.rs
-//! Purpose: The WindowHost's decisions, free of GPUI and Win32 so they are tested on their own: what a window is (`WindowSpec`: its physical bounds from cue_domain's placement, its monitor, the window that must stay in front, how it activates and what closes it), the one window up under its generation (`Slot`), which callbacks may act on it (a stale generation never touches a replacement), whether its no-activate set-up held, whether it may be revealed, what a keyboard change or Tauri's focus request does under its close policy, and which display is the anchor's physical monitor.
-//! Contents: Activation, ClosePolicy, WindowSpec (card / search / ordinary / set_up); Up — the window up; Focus — what a keyboard change asks; Slot (with `cue_domain::blur::Focus` as `Held`) — put / take / take_if / take_where / keep_watch / revealable / focus / took; on_monitor; tests.
+//! Purpose: The WindowHost's decisions, free of GPUI and Win32 so they are tested on their own: what a window is (`WindowSpec`: its physical bounds from cue_domain's placement, its monitor, the window that must stay in front, how it activates and what closes it), the one window up under its generation (`Slot`), which callbacks may act on it (a stale generation never touches a replacement), whether its no-activate set-up held, whether it may be revealed, when its close may fade it out first, what a keyboard change or Tauri's focus request does under its close policy, and which display is the anchor's physical monitor.
+//! Contents: Activation, ClosePolicy, WindowSpec (card / search / ordinary / set_up); Stage / Up — the window up and how far along it is; Focus — what a keyboard change asks; Slot (with `cue_domain::blur::Focus` as `Held`) — put / take / take_if / take_where / keep_watch / revealable / revealed / leave / leaving / focus / took; on_monitor; tests.
 
 use cue_domain::blur::Focus as Held;
 use cue_domain::geometry::Rect;
@@ -56,18 +56,27 @@ impl WindowSpec {
     }
 }
 
-/// The window up: its handle, its generation (the number of the open that built it), its spec and its click-away watch (dropping it removes the hooks).
+/// How far along a window is: built and not shown, shown, or fading out on its way to being destroyed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Hidden,
+    Shown,
+    Leaving,
+}
+
+/// The window up: its handle, its generation (the number of the open that built it), its spec, its click-away watch (dropping it removes the hooks) and its stage.
 pub struct Up<W> {
     pub window: W,
     pub id: u64,
     pub spec: WindowSpec,
     pub watch: Option<FrontWatch>,
+    pub stage: Stage,
 }
 
 impl<W> Up<W> {
-    /// A window just built: no watch. Input: its handle, generation and spec. Return: the entry.
+    /// A window just built: hidden, no watch. Input: its handle, generation and spec. Return: the entry.
     pub fn new(window: W, id: u64, spec: WindowSpec) -> Self {
-        Up { window, id, spec, watch: None }
+        Up { window, id, spec, watch: None, stage: Stage::Hidden }
     }
 }
 
@@ -128,9 +137,32 @@ impl<W> Slot<W> {
         watched.then_some(up.spec.source)
     }
 
-    /// Window `id` took or lost the keyboard: the first take while it is in front is its first real one (Cue is told, the click-away watch starts); active but not in front is a raise Windows refused, so it changes nothing and a later real take is still the first; a loss closes a focus-leaves window under Tauri's blur rule (`Focus::lost`: only after it held the keyboard and once it is no longer in front, so a passing loss while Windows settles the raise keeps it). A stale generation is ignored. Input: the generation, whether it is active now and whether it is in front. Return: what to do.
+    /// Marks window `id` as shown. Input: the generation.
+    pub fn revealed(&mut self, id: u64) {
+        if let Some(up) = self.up.as_mut().filter(|u| u.id == id) {
+            up.stage = Stage::Shown;
+        }
+    }
+
+    /// Starts window `id`'s way out when it is on the screen: its click-away watch ends and no focus change acts on it any more; it is destroyed later (`take_if`). Input: the generation. Return: its handle; None when there is nothing on the screen to fade (a stale generation, a window never revealed, an ordinary one that shows itself).
+    pub fn leave(&mut self, id: u64) -> Option<W>
+    where
+        W: Copy,
+    {
+        let up = self.up.as_mut().filter(|u| u.id == id && u.stage == Stage::Shown)?;
+        up.stage = Stage::Leaving;
+        up.watch = None;
+        Some(up.window)
+    }
+
+    /// Whether window `id` is on its way out. Input: the generation. Return: the answer.
+    pub fn leaving(&self, id: u64) -> bool {
+        self.up.as_ref().is_some_and(|u| u.id == id && u.stage == Stage::Leaving)
+    }
+
+    /// Window `id` took or lost the keyboard: the first take while it is in front is its first real one (Cue is told, the click-away watch starts); active but not in front is a raise Windows refused, so it changes nothing and a later real take is still the first; a loss closes a focus-leaves window under Tauri's blur rule (`Focus::lost`: only after it held the keyboard and once it is no longer in front, so a passing loss while Windows settles the raise keeps it). A stale generation and a window on its way out are ignored. Input: the generation, whether it is active now and whether it is in front. Return: what to do.
     pub fn focus(&mut self, id: u64, active: bool, in_front: bool) -> Focus {
-        let Some(close) = self.up.as_ref().filter(|u| u.id == id).map(|u| u.spec.close) else {
+        let Some(close) = self.up.as_ref().filter(|u| u.id == id && u.stage != Stage::Leaving).map(|u| u.spec.close) else {
             return Focus::Keep;
         };
         if active {
@@ -206,6 +238,21 @@ mod tests {
         assert_eq!(slot.focus(2, true, true), Focus::First);
         assert_eq!(slot.focus(2, true, true), Focus::Keep);
         assert_eq!(slot.focus(1, false, false), Focus::Keep);
+    }
+
+    /// Only a window on the screen fades out, once; on its way out it answers no focus change, and a replacement takes its place at once.
+    #[test]
+    fn only_a_shown_window_leaves_and_then_ignores_focus() {
+        let mut slot = search_up(3);
+        assert_eq!(slot.leave(3), None);
+        slot.revealed(3);
+        assert_eq!(slot.focus(3, true, true), Focus::First);
+        assert_eq!((slot.leave(2), slot.leaving(3)), (None, false));
+        assert_eq!(slot.leave(3), Some(3));
+        assert_eq!((slot.leave(3), slot.leaving(3)), (None, true));
+        assert_eq!(slot.focus(3, false, false), Focus::Keep);
+        assert_eq!(slot.put(Up::new(4, 4, WindowSpec::search(R, (R, 1.0), 7))).map(|u| u.id), Some(3));
+        assert!(!slot.leaving(4));
     }
 
     /// Losing the keyboard closes the Search window only after it held it and once it is no longer in front.

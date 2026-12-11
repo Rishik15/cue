@@ -1,12 +1,12 @@
 //! File: crates/cue-app/src/child.rs
 //! Purpose: What runs in the window process (`surface::run`): GPUI loaded once and headless while no window is up, then one window after another, each built when Cue asks for it and destroyed on close with everything it held. It reads the packs and Looked Up itself and owns everything a window does. A window's own reasons to close (a click away, Escape, the keyboard lost) and Cue's arrive on one queue, each naming the window it means.
-//! Contents: FONTS / prepare — the kit and the bundled Inter faces; kit — the dev Kit window alone; ASKS / asks / send / close — the queue; Child / tell — the way back to Cue and the window up; start / run_asks / handle — the process's events; gone — the end of a window; Content / load — what the dictionary's window shows; open / open_kit / open_dictionary — open one; WRITES / record / finish_writes — the Looked Up writes the process waits for.
+//! Contents: FONTS / prepare — the kit and the bundled Inter faces; kit — the dev Kit window alone; ASKS / asks / send / close — the queue; Child / tell — the way back to Cue and the window up; start / run_asks / handle — the process's events; gone / told_closed — the end of a window; Content / load — what the dictionary's window shows; open / open_kit / open_dictionary — open one; WRITES / record / finish_writes — the Looked Up writes the process waits for.
 //! shortcut: the settings (a window's theme among them) are read once, at the process's start; send the theme in `Show` once Cue can change settings while it runs.
 
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use cue_data::dictionary::book::{Book, Entry};
 use cue_data::dictionary::looked_up::Recent;
@@ -14,6 +14,7 @@ use cue_features::dictionary as dict;
 use cue_process::surface::{Ask, Peer, Show, Told, View};
 use cue_runtime::lock::lock;
 use cue_runtime::log::note;
+use cue_ui::motion::SURFACE_OUT;
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use futures::StreamExt;
 use gpui_kit::{App, AppContext, AsyncApp, Global, Task};
@@ -126,12 +127,30 @@ fn handle(id: u64, ask: Ask, cx: &mut App) {
     }
 }
 
-/// Ends window `id` if it is the one up: an open still reading its words is dropped, so nothing shows after it, its window is destroyed with all it holds, and Cue is told once GPUI has destroyed it (a task GPUI queued before this one). Inputs: the app and the generation.
+/// Ends window `id` if it is the one up: an open still reading its words is dropped, so nothing shows after it, and its window is destroyed with all it holds, a window on the screen once it has faded out (a window opened meanwhile replaces it at once). Inputs: the app and the generation.
 pub fn gone(cx: &mut App, id: u64) {
     if cx.global_mut::<Child>().up.take_if(|(up, _)| *up == id).is_none() {
         return;
     }
-    window_host::close(cx);
+    if !window_host::leave(cx, id) {
+        window_host::close(cx);
+        return told_closed(cx, id);
+    }
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_millis(SURFACE_OUT.ms)).await;
+        cx.update(|cx| {
+            window_host::close_if(cx, id);
+            if cx.global::<Child>().up.is_none() {
+                window_host::headless_when_empty(cx);
+            }
+            told_closed(cx, id);
+        });
+    })
+    .detach();
+}
+
+/// Tells Cue window `id` is closed once GPUI has destroyed it (a task GPUI queued before this one). Inputs: the app and the generation.
+fn told_closed(cx: &App, id: u64) {
     cx.spawn(async move |cx| cx.update(|cx| tell(cx, id, &Told::Closed))).detach();
 }
 
