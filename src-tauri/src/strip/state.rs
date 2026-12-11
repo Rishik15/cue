@@ -1,6 +1,6 @@
 //! File: strip/state.rs
 //! Purpose: The open strip's state with no app handle, so its rules are tested without the OS: the ready/open handshake that sends the open event exactly once whichever side comes first, the session check every command makes, the window round each card the page measures, and the result Paste may deliver (that of the run the page accepted).
-//! Contents: Session — one open strip; State — the window's number, the page's readiness, the session and the window to return to, with `owns`, `retire`, `live`, Paste's retirement (`paste`), the handshake, the session check, cancel's new run session and the first placement; Session::publish — keep a run's result only while the run is current; hands_back — whether a close gives the app the foreground; Row — a row as the open event carries it; rows — the rows to send, results only for a text under `EXACT_LIMIT`.
+//! Contents: Session — one open strip; State — the window's number, the page's readiness, the session and the window to return to, with `owns`, `retire`, `live`, Paste's retirement (`paste`), the handshake, the session check, cancel's new run session and the first placement; Session::publish — keep a run's result only while the run is current; Row — a row as the open event carries it; rows — the rows to send, results only for a text under `EXACT_LIMIT`.
 
 use std::time::Instant;
 
@@ -160,12 +160,6 @@ impl State {
         crate::log::note(&placement::line("strip", first, &s.anchor, size, &at));
         Some((win, bounds::frame(&at, win, scale), first, s.pressed))
     }
-}
-
-/// Whether closing strip window `strip` must hand the foreground to `back`: that very strip (not a newer one) is the window in front, and `now`, what `back`'s handle names today, is still that window of that process and thread (Windows reuses the handles of closed windows). Input: the strip's handle (0 when unknown), the window in front, the app window kept at the press, and its owner now. Return: the answer.
-pub fn hands_back(strip: isize, front: isize, back: &Target, now: &Target) -> bool {
-    let known = back.window != 0 && back.pid != 0 && back.thread != 0;
-    strip != 0 && strip == front && known && (now.window, now.pid, now.thread) == (back.window, back.pid, back.thread)
 }
 
 /// A row as the open event carries it.

@@ -1,11 +1,11 @@
 //! File: strip/tests.rs
-//! Purpose: Protect where the strip's window goes, through the path `strip_place` takes (`State::place`: the page's measured card in dip, the window in physical pixels): at the pointer's box near every edge and corner of a monitor with a negative origin at every common scale, flipped left at the right edge, the card never moving while the views change, below the last line of a wrapped selection (above its first without room) and never over a line, centred without an anchor, a bad size refused; and the session state (the open event sent exactly once, another session's command finding nothing, cancel renewing the epoch, the first good placement showing, Paste delivering Rust's text of the run it names, a late run never replacing the accepted one, results left out for a long text, the app window to return to outliving the session, and handing the foreground back only from the strip in front to the same app window, process and thread).
+//! Purpose: Protect where the strip's window goes, through the path `strip_place` takes (`State::place`: the page's measured card in dip, the window in physical pixels): at the pointer's box near every edge and corner of a monitor with a negative origin at every common scale, flipped left at the right edge, the card never moving while the views change, below the last line of a wrapped selection (above its first without room) and never over a line, centred without an anchor, a bad size refused; and the session state (the open event sent exactly once, another session's command finding nothing, cancel renewing the epoch, the first good placement showing, Paste delivering Rust's text of the run it names, a late run never replacing the accepted one, results left out for a long text, and the app window to return to outliving the session).
 //! Contents: tests of `State::place` (with `bounds`) and the rest of `state`.
 
 use std::time::Instant;
 
 use super::bounds::{Card, Frame, MARGIN};
-use super::state::{hands_back, rows as open_rows, Session, State, EXACT_LIMIT};
+use super::state::{rows as open_rows, Session, State, EXACT_LIMIT};
 use crate::palette::{Group, Item};
 use crate::placement::Anchor;
 use crate::platform::{Geometry, Rect, Source, Target};
@@ -216,26 +216,6 @@ fn the_window_to_return_to_outlives_the_session() {
 /// An app window `window` of process 7, thread 9.
 fn app(window: isize) -> Target {
     Target { window, pid: 7, thread: 9, ..Target::default() }
-}
-
-/// The foreground is handed back only by the strip window being destroyed, while that very window is in front: an older strip's close never raises its app over a newer strip in front, and a strip with no handle hands nothing.
-#[test]
-fn only_the_strip_in_front_hands_back() {
-    let back = app(0x2a);
-    assert!(hands_back(0x10, 0x10, &back, &app(0x2a)));
-    assert!(!hands_back(0x10, 0x20, &back, &app(0x2a)), "a newer strip is in front");
-    assert!(!hands_back(0, 0, &back, &app(0x2a)), "no handle for the strip");
-}
-
-/// The app window is raised only while the handle still names that window of that process and thread: a closed window or a handle reused by another process or thread is left alone, and a session with no window or owner hands nothing.
-#[test]
-fn a_gone_or_reused_app_window_is_not_raised() {
-    let back = app(0x2a);
-    assert!(!hands_back(0x10, 0x10, &back, &Target::window_only(0x2a)), "the window is gone");
-    assert!(!hands_back(0x10, 0x10, &back, &Target { pid: 8, ..app(0x2a) }), "reused by another process");
-    assert!(!hands_back(0x10, 0x10, &back, &Target { thread: 3, ..app(0x2a) }), "reused by another thread");
-    assert!(!hands_back(0x10, 0x10, &Target::default(), &Target::default()), "no app window");
-    assert!(!hands_back(0x10, 0x10, &Target::window_only(0x2a), &Target::window_only(0x2a)), "owner unknown");
 }
 
 /// A command of another session finds nothing: no run, no place, no cancel, no result.

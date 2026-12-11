@@ -1,6 +1,6 @@
 # File: crates/cue-app/Cargo.toml
 # Purpose: the GPUI port's executable and composition root, `cue-gpui` (Cue's dictionary Card and Search window in GPUI) on Cue's own `cue_lib`: it starts itself again for a window of its own process (`cue-process`), wires the dictionary feature (`cue-features`) to the GPUI views (`cue-ui`), owns the windows (the WindowHost), the tray, the single instance and the Win32 calls. Lints and the release profile are the workspace's, so its numbers compare with Cue's.
-# Contents: [package], [[bin]] (keeps the exe name cue-gpui), [dependencies], [target] Win32 dependencies, [dev-dependencies] (GPUI's test support), [lints].
+# Contents: [package], [[bin]] (keeps the exe name cue-gpui), [dependencies], [target] Win32 dependencies, [dev-dependencies] (GPUI's test support, a real pack and Looked Up in a temporary folder), [lints].
 
 [package]
 name = "cue-app"
@@ -33,6 +33,8 @@ windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dw
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
+tempfile = "3"
 
 [lints]
 workspace = true

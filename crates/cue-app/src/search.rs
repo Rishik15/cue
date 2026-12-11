@@ -307,21 +307,23 @@ impl Render for SearchView {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::sync::Arc;
     use std::time::Instant;
 
     use cue_data::dictionary::book::Book;
-    use cue_data::dictionary::looked_up::Recent;
+    use cue_data::dictionary::looked_up::{words_conn_in, Recent};
     use cue_domain::geometry::Rect;
-    use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext, WindowOptions};
+    use cue_features::dictionary::Listing;
+    use gpui_kit::{point, px, AppContext, Entity, Modifiers, TestAppContext, VisualTestContext, WindowOptions};
 
-    use super::{bind, child, Intent, Key, SearchView, Stage};
+    use super::{bind, child, dict, host, window_host, Focus, Intent, Key, SearchView, Stage};
 
-    /// Opens Search window 3 on the screen over two recent words and no pack, so an entry's answer is "No pack has this word.". Input: the context. Return: the view and its window's context.
-    fn open(cx: &mut TestAppContext) -> (Entity<SearchView>, VisualTestContext) {
-        child::tests::process(cx);
+    /// Opens Search window 3 on the screen over two recent words. Inputs: the context and the Book; with no pack an entry's answer is "No pack has this word.". Return: the view, its window's context and the log of `child::tests::process`.
+    fn open(cx: &mut TestAppContext, book: Book) -> (Entity<SearchView>, VisualTestContext, child::tests::Log) {
+        let log = child::tests::process(cx);
         let recent = ["serene", "serif"].map(|word| Recent { word: word.into(), pos: "noun".into() });
-        let words = (Vec::from(recent), Arc::new(Book::new(Vec::new())));
+        let words = (Vec::from(recent), Arc::new(book));
         let none = Rect { left: 0, top: 0, right: 0, bottom: 0 };
         let opened = cx.update(|cx| {
             gpui_kit::base::init(cx);
@@ -333,7 +335,25 @@ mod tests {
         let (window, view) = opened.expect("a test window");
         child::tests::show(cx, 3, window);
         cx.run_until_parked();
-        (view, VisualTestContext::from_window(window, cx))
+        (view, VisualTestContext::from_window(window, cx), log)
+    }
+
+    /// A Book with no pack.
+    fn no_pack() -> Book {
+        Book::new(Vec::new())
+    }
+
+    /// A Book over one real pack file of "calm", "serene" and "serif". Input: the folder it is made in.
+    fn pack(dir: &Path) -> Book {
+        let path = dir.join("en.db");
+        let conn = rusqlite::Connection::open(&path).expect("pack");
+        conn.execute_batch("CREATE TABLE meta (k TEXT, v TEXT); CREATE TABLE entries (key TEXT PRIMARY KEY, data TEXT NOT NULL)")
+            .expect("schema");
+        for word in ["calm", "serene", "serif"] {
+            let data = format!(r#"[{{"w":"{word}","p":"noun","s":[{{"g":"a meaning"}}]}}]"#);
+            conn.execute("INSERT INTO entries VALUES (?1, ?2)", [word, data.as_str()]).expect("entry");
+        }
+        Book::new(vec![("en", "English", path)])
     }
 
     /// What the view holds: the query, the stage, the highlighted row, and whether it got an answer for an entry. Inputs: the view and its context. Return: the four.
@@ -341,10 +361,10 @@ mod tests {
         view.update(cx, |v, _| (v.state.nav.query.clone(), v.state.nav.stage, v.state.nav.sel, v.entry.is_some() || v.failed.is_some()))
     }
 
-    /// An open window takes text, arrows and Enter, and gets its entry's answer (so the two tests below would see any of them).
+    /// An open window takes text, arrows and Enter, and gets its entry's answer (so the tests below would see any of them).
     #[gpui_kit::test]
     fn an_open_window_acts_on_its_input(cx: &mut TestAppContext) {
-        let (view, mut cx) = open(cx);
+        let (view, mut cx, _) = open(cx, no_pack());
         cx.simulate_keystrokes("down");
         assert_eq!(state(&view, &mut cx), (String::new(), Stage::Typing, 1, false));
         cx.simulate_keystrokes("enter");
@@ -354,10 +374,38 @@ mod tests {
         assert_eq!(state(&view, &mut cx).0, "s");
     }
 
+    /// Cue hears of a close before any of the fade has passed, while the window is still there to fade. Inputs: the context and what closes the window.
+    fn tells_cue_at_once(cx: &mut TestAppContext, close: impl FnOnce(&Entity<SearchView>, &mut VisualTestContext)) {
+        let (view, mut cx, log) = open(cx, no_pack());
+        assert!(log.borrow().is_empty());
+        close(&view, &mut cx);
+        cx.run_until_parked();
+        assert_eq!(*log.borrow(), ["3 Closed"]);
+        assert!(cx.windows().len() == 1 && cx.update(|_, cx| window_host::leaving(cx, 3)));
+    }
+
+    /// Escape tells Cue at once.
+    #[gpui_kit::test]
+    fn escape_tells_cue_at_once(cx: &mut TestAppContext) {
+        tells_cue_at_once(cx, |_, cx| cx.simulate_keystrokes("escape"));
+    }
+
+    /// A click on the margin tells Cue at once.
+    #[gpui_kit::test]
+    fn a_margin_click_tells_cue_at_once(cx: &mut TestAppContext) {
+        tells_cue_at_once(cx, |_, cx| cx.simulate_click(point(px(2.0), px(2.0)), Modifiers::none()));
+    }
+
+    /// The host's answer to a lost keyboard (decided in `slot`) tells Cue at once.
+    #[gpui_kit::test]
+    fn a_lost_keyboard_tells_cue_at_once(cx: &mut TestAppContext) {
+        tells_cue_at_once(cx, |view, cx| view.update(cx, |v, cx| v.answer(Focus::Close, cx)));
+    }
+
     /// After Escape the window is still there to fade, but text, arrows, Enter and a click on a row do nothing.
     #[gpui_kit::test]
     fn escape_ends_its_input_at_once(cx: &mut TestAppContext) {
-        let (view, mut cx) = open(cx);
+        let (view, mut cx, _) = open(cx, no_pack());
         cx.simulate_keystrokes("escape");
         assert_eq!(cx.windows().len(), 1);
         cx.simulate_input("s");
@@ -368,16 +416,51 @@ mod tests {
         assert!(cx.update(|window, cx| window.focused(cx).is_none()));
     }
 
-    /// An entry still being read when the window closes is dropped: it is neither shown nor, in the same step, written to Looked Up.
+    /// The matches of a search still under way when the window closes are dropped; while it is open they are listed.
     #[gpui_kit::test]
-    fn a_pending_entry_is_dropped_on_close(cx: &mut TestAppContext) {
-        let (view, mut cx) = open(cx);
+    fn a_pending_search_is_dropped_on_close(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().expect("dir");
+        let (view, mut cx, _) = open(cx, pack(dir.path()));
+        cx.simulate_input("ser");
+        assert_eq!(view.update(&mut cx, |v, _| v.state.words()), ["serene", "serif"]);
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.input.update(cx, |state, cx| state.set_value("c", window, cx));
+                v.typed(window, cx);
+            });
+            child::dismiss(cx, 3);
+        });
+        cx.run_until_parked();
+        assert_eq!(state(&view, &mut cx).0, "c");
+        view.update(&mut cx, |v, _| assert_eq!(v.state.listing(), Listing::Waiting));
+    }
+
+    /// An entry shown while the window is open is written to Looked Up exactly once; one that is found only after the window closed is neither shown nor written. Every write is counted by a trigger, as a word written twice keeps one row.
+    #[gpui_kit::test]
+    fn only_an_entry_the_user_sees_is_recorded_and_once(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().expect("dir");
+        let data = dir.path().join("data");
+        let conn = words_conn_in(&data).expect("Looked Up");
+        conn.execute_batch(
+            "CREATE TABLE writes (word TEXT); CREATE TRIGGER count AFTER INSERT ON words BEGIN INSERT INTO writes VALUES (new.word); END",
+        )
+        .expect("trigger");
+        let written = || {
+            child::finish_writes();
+            conn.query_row("SELECT coalesce(group_concat(word), '') FROM writes", [], |r| r.get::<_, String>(0)).expect("writes")
+        };
+        dict::set_dirs(host::Dirs { data, local: dir.path().join("local") });
+        let (view, mut cx, _) = open(cx, pack(dir.path()));
+        cx.simulate_keystrokes("enter");
+        assert!(view.update(&mut cx, |v, _| v.entry.is_some()));
+        assert_eq!(written(), "serene");
+        cx.simulate_keystrokes("escape down");
         cx.update(|window, cx| {
             view.update(cx, |v, cx| v.key(Key::Enter, window, cx));
             child::dismiss(cx, 3);
         });
         cx.run_until_parked();
-        assert_eq!(cx.windows().len(), 1);
-        assert_eq!(state(&view, &mut cx), (String::new(), Stage::Entry, 0, false));
+        assert_eq!(state(&view, &mut cx), (String::new(), Stage::Entry, 1, false));
+        assert_eq!(written(), "serene");
     }
 }

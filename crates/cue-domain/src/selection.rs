@@ -1,6 +1,6 @@
 //! File: selection.rs
 //! Purpose: The vocabulary of reading the selected text at a shortcut press, shared by whoever reads it (`cue_lib`'s `platform::read`) and by what is decided from it: where the text is, what the read found, why it found nothing and why it ended early. Plain values: nothing here reads anything.
-//! Contents: Target — an opaque token for the window and field the text is for, with `NONE`, `is_terminal` and `same_as` (window, process and thread equal and, when the token carries a UIA runtime id, the same field: that id, or the same control type and automation id after an app rebuilt the element; a press-time placeholder token of a window with unstable ids, `has_unstable_field_ids`, compares the window level only); Stop — why a press's work ended early; Read / Refusal — what a read found and why it found nothing (with the sentence the user sees, `Refusal::sentence`).
+//! Contents: Target — an opaque token for the window and field the text is for, with `NONE`, `is_terminal` and `same_as` (window, process and thread equal and, when the token carries a UIA runtime id, the same field: that id, or the same control type and automation id after an app rebuilt the element; a press-time placeholder token of a window with unstable ids, `has_unstable_field_ids`, compares the window level only); hands_back — whether a closing window of Cue's gives the app it was opened over the foreground (the strip's and the GPUI dictionary's); Stop — why a press's work ended early; Read / Refusal — what a read found and why it found nothing (with the sentence the user sees, `Refusal::sentence`); tests.
 
 use std::time::Instant;
 
@@ -93,6 +93,12 @@ impl Target {
     }
 }
 
+/// Whether closing Cue's window `closing` must hand the foreground to `back`: that very window (not a newer one) is the window in front, and `now`, what `back`'s handle names today, is still that window of that process and thread (Windows reuses the handles of closed windows). Input: the closing window's handle (0 when unknown), the window in front, the app window kept when Cue's opened, and its owner now. Return: the answer.
+pub fn hands_back(closing: isize, front: isize, back: &Target, now: &Target) -> bool {
+    let known = back.window != 0 && back.pid != 0 && back.thread != 0;
+    closing != 0 && closing == front && known && (now.window, now.pid, now.thread) == (back.window, back.pid, back.thread)
+}
+
 /// Why a press's work ended early: Escape, the same shortcut pressed again, or the key state was reset (lock, resume, desktop change, a full queue).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
@@ -151,5 +157,35 @@ impl Refusal {
             Refusal::SendFailed => "Cue could not send the copy keys to the app.",
             Refusal::TooLong => "Selection is too long",
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{hands_back, Target};
+
+    /// An app window `window` of process 7, thread 9.
+    fn app(window: isize) -> Target {
+        Target { window, pid: 7, thread: 9, ..Target::default() }
+    }
+
+    /// The foreground is handed back only by the window being destroyed, while that very window is in front: an older one's close never raises its app over a newer one in front, and a window with no handle hands nothing.
+    #[test]
+    fn only_the_window_in_front_hands_back() {
+        let back = app(0x2a);
+        assert!(hands_back(0x10, 0x10, &back, &app(0x2a)));
+        assert!(!hands_back(0x10, 0x20, &back, &app(0x2a)), "a newer window is in front");
+        assert!(!hands_back(0, 0, &back, &app(0x2a)), "no handle for the window");
+    }
+
+    /// The app window is raised only while the handle still names that window of that process and thread: a closed window or a handle reused by another process or thread is left alone, and no window or an unknown owner hands nothing.
+    #[test]
+    fn a_gone_or_reused_app_window_is_not_raised() {
+        let back = app(0x2a);
+        assert!(!hands_back(0x10, 0x10, &back, &Target::window_only(0x2a)), "the window is gone");
+        assert!(!hands_back(0x10, 0x10, &back, &Target { pid: 8, ..app(0x2a) }), "reused by another process");
+        assert!(!hands_back(0x10, 0x10, &back, &Target { thread: 3, ..app(0x2a) }), "reused by another thread");
+        assert!(!hands_back(0x10, 0x10, &Target::default(), &Target::default()), "no app window");
+        assert!(!hands_back(0x10, 0x10, &Target::window_only(0x2a), &Target::window_only(0x2a)), "owner unknown");
     }
 }

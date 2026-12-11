@@ -316,9 +316,16 @@ mod tests {
         assert!(!window.is_up() && *asks.closed.borrow() == [1, 2] && asks.opened.get() == 2);
     }
 
-    /// A click away closes the window; the press after it opens a new one, and nothing that still comes of the old one touches the new Lookup, which then shows.
+    /// The window says it closes (a click away, Escape; it may still be fading): a press or the tray's Open Search right after opens a new one, and nothing that still comes of the old one touches the new Lookup, which then shows.
     #[test]
-    fn a_press_after_the_window_closed_opens_a_new_one() {
+    fn an_open_after_the_window_closed_opens_a_new_one() {
+        for again in [press(), Event::OpenSearch] {
+            opens_anew(again);
+        }
+    }
+
+    /// Closes a focused Search window and opens another. Input: the event that opens it.
+    fn opens_anew(again: Event) {
         let (_turn, asks, mut window) = (turn(), Asks::default(), Window::default());
         for event in [press(), told(1, Told::Ready)] {
             handle(event, &mut window, &asks);
@@ -328,9 +335,9 @@ mod tests {
         }
         assert!(!window.is_up());
         let old = asks.lookup.get();
-        handle(press(), &mut window, &asks);
+        handle(again, &mut window, &asks);
         let new = asks.lookup.get();
-        assert!(asks.opened.get() == 2 && new != old, "the press opened, it did not close");
+        assert!(asks.opened.get() == 2 && new != old, "it opened, it neither closed nor did nothing");
         for event in [told(1, Told::Closed), Event::Surface(0, Update::Ended(Ok(())))] {
             handle(event, &mut window, &asks);
         }

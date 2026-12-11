@@ -4,6 +4,8 @@
 
 mod slot;
 
+use cue_domain::selection::Target;
+use cue_lib::host;
 use cue_process::surface::Told;
 use cue_runtime::log::note;
 use gpui_kit::{
@@ -132,6 +134,7 @@ pub fn reveal(cx: &mut App, id: u64, window: &gpui_kit::Window) -> bool {
         note("dictionary: not revealed: closed, or a card without its click-away watch");
         return false;
     };
+    let back = host::window_owner(source);
     if !cue_platform::in_front(source) {
         note("dictionary: stopped, the app left the front");
         return false;
@@ -141,7 +144,7 @@ pub fn reveal(cx: &mut App, id: u64, window: &gpui_kit::Window) -> bool {
         return false;
     };
     cue_platform::float_window(handle);
-    slot(cx).revealed(id);
+    slot(cx).revealed(id, back);
     crate::child::tell(cx, id, &Told::Shown);
     true
 }
@@ -151,7 +154,7 @@ pub fn take_keyboard(cx: &mut App, id: u64, window: &gpui_kit::Window, then: imp
     let Some(handle) = crate::platform::handle(window) else {
         return false;
     };
-    let took = cue_lib::host::focus_window(handle);
+    let took = host::focus_window(handle);
     cx.defer(move |cx| {
         let answer = slot(cx).took(id, took);
         then(answer, cx);
@@ -171,26 +174,23 @@ pub fn focus(cx: &mut App, id: u64, active: bool, in_front: bool) -> Focus {
 
 /// Starts window `id`'s way out: its input ends now, as if it were destroyed (nothing in it holds or takes the keyboard again, `hand_back`, and its view acts on nothing more, `leaving`); only its picture stays, drawn again to fade, for the caller to destroy it once faded (`close_if`). Input: the app and the generation. Return: false when there is nothing on the screen to fade (`Slot::leave`) or it could not let go of the keyboard, so the caller closes at once.
 pub fn leave(cx: &mut App, id: u64) -> bool {
-    let Some((window, source)) = slot(cx).leave(id) else {
+    let Some((window, back)) = slot(cx).leave(id) else {
         return false;
     };
     let left = window.update(cx, |_, window, cx| {
         window.disable_focus(cx);
-        hand_back(window, source)
+        hand_back(window, &back)
     });
     left.unwrap_or(false)
 }
 
-/// Gives the keyboard of a window on its way out back to the window it was opened over, as Windows does when a window is destroyed, with the strip's `raise_window` (it asks once and waits for nothing), and ends the pointer's way to it; a window that is not in front has no keyboard to give. Input: the window and the one it was opened over, 0 for none. Return: false when it still holds the keyboard, which only destroying it then ends.
-fn hand_back(window: &gpui_kit::Window, source: isize) -> bool {
+/// Gives the keyboard of a window on its way out back to the window it was revealed over, as Windows does when a window is destroyed, with the strip's `raise_window` (it asks once and waits for nothing), and ends the pointer's way to it (`slot::hand_back`). Input: the window and the one it was revealed over. Return: false when it still holds the keyboard, which only destroying it then ends.
+fn hand_back(window: &gpui_kit::Window, back: &Target) -> bool {
     let Some(handle) = crate::platform::handle(window) else {
         return true;
     };
-    if source != 0 && cue_platform::in_front(handle) {
-        cue_lib::host::raise_window(source);
-    }
-    crate::platform::disable(window);
-    !cue_platform::in_front(handle)
+    let now = host::window_owner(back.window);
+    slot::hand_back(handle, back, &now, host::foreground_window, host::raise_window, || crate::platform::disable(window))
 }
 
 /// Whether window `id` is on its way out. Input: the app and the generation. Return: the answer.
@@ -234,7 +234,7 @@ pub fn closed(cx: &mut App, window: WindowId) {
 #[cfg(test)]
 pub fn shown(cx: &mut App, id: u64, window: AnyWindowHandle) {
     keep(cx, id, window);
-    slot(cx).revealed(id);
+    slot(cx).revealed(id, Target::NONE);
 }
 
 #[cfg(test)]

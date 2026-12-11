@@ -1,9 +1,10 @@
 //! File: crates/cue-app/src/window_host/slot.rs
-//! Purpose: The WindowHost's decisions, free of GPUI and Win32 so they are tested on their own: what a window is (`WindowSpec`: its physical bounds from cue_domain's placement, its monitor, the window that must stay in front, how it activates and what closes it), the one window up under its generation (`Slot`), which callbacks may act on it (a stale generation never touches a replacement), whether its no-activate set-up held, whether it may be revealed, when its close may fade it out first, what a keyboard change or Tauri's focus request does under its close policy, and which display is the anchor's physical monitor.
-//! Contents: Activation, ClosePolicy, WindowSpec (card / search / ordinary / set_up); Stage / Up — the window up and how far along it is; Focus — what a keyboard change asks; Slot (with `cue_domain::blur::Focus` as `Held`) — put / take / take_if / take_where / keep_watch / revealable / revealed / leave / leaving / focus / took; on_monitor; tests.
+//! Purpose: The WindowHost's decisions, free of GPUI and Win32 so they are tested on their own: what a window is (`WindowSpec`: its physical bounds from cue_domain's placement, its monitor, the window that must stay in front, how it activates and what closes it), the one window up under its generation (`Slot`), which callbacks may act on it (a stale generation never touches a replacement), whether its no-activate set-up held, whether it may be revealed, when its close may fade it out first and who gets the keyboard then, what a keyboard change or Tauri's focus request does under its close policy, and which display is the anchor's physical monitor.
+//! Contents: Activation, ClosePolicy, WindowSpec (card / search / ordinary / set_up); Stage / Up — the window up and how far along it is; Focus — what a keyboard change asks; Slot (with `cue_domain::blur::Focus` as `Held`) — put / take / take_if / take_where / keep_watch / revealable / revealed / leave / leaving / focus / took; hand_back — a closing window lets go of the keyboard; on_monitor; tests.
 
 use cue_domain::blur::Focus as Held;
 use cue_domain::geometry::Rect;
+use cue_domain::selection::{hands_back, Target};
 use cue_platform::FrontWatch;
 use gpui_kit::{Bounds, Pixels};
 
@@ -64,19 +65,20 @@ pub enum Stage {
     Leaving,
 }
 
-/// The window up: its handle, its generation (the number of the open that built it), its spec, its click-away watch (dropping it removes the hooks) and its stage.
+/// The window up: its handle, its generation (the number of the open that built it), its spec, its click-away watch (dropping it removes the hooks), its stage and the window it was revealed over, with its process and thread then.
 pub struct Up<W> {
     pub window: W,
     pub id: u64,
     pub spec: WindowSpec,
     pub watch: Option<FrontWatch>,
     pub stage: Stage,
+    pub back: Target,
 }
 
 impl<W> Up<W> {
     /// A window just built: hidden, no watch. Input: its handle, generation and spec. Return: the entry.
     pub fn new(window: W, id: u64, spec: WindowSpec) -> Self {
-        Up { window, id, spec, watch: None, stage: Stage::Hidden }
+        Up { window, id, spec, watch: None, stage: Stage::Hidden, back: Target::NONE }
     }
 }
 
@@ -137,22 +139,22 @@ impl<W> Slot<W> {
         watched.then_some(up.spec.source)
     }
 
-    /// Marks window `id` as shown. Input: the generation.
-    pub fn revealed(&mut self, id: u64) {
+    /// Marks window `id` as shown. Input: the generation and the window it was shown over, with its owner.
+    pub fn revealed(&mut self, id: u64, back: Target) {
         if let Some(up) = self.up.as_mut().filter(|u| u.id == id) {
-            up.stage = Stage::Shown;
+            (up.stage, up.back) = (Stage::Shown, back);
         }
     }
 
-    /// Starts window `id`'s way out when it is on the screen: its click-away watch ends and no focus change acts on it any more; it is destroyed later (`take_if`). Input: the generation. Return: its handle and the window it was opened over (0 for none), which gets the keyboard back; None when there is nothing on the screen to fade (a stale generation, a window never revealed, an ordinary one that shows itself).
-    pub fn leave(&mut self, id: u64) -> Option<(W, isize)>
+    /// Starts window `id`'s way out when it is on the screen: its click-away watch ends and no focus change acts on it any more; it is destroyed later (`take_if`). Input: the generation. Return: its handle and the window it was revealed over, which gets the keyboard back; None when there is nothing on the screen to fade (a stale generation, a window never revealed, an ordinary one that shows itself).
+    pub fn leave(&mut self, id: u64) -> Option<(W, Target)>
     where
         W: Copy,
     {
         let up = self.up.as_mut().filter(|u| u.id == id && u.stage == Stage::Shown)?;
         up.stage = Stage::Leaving;
         up.watch = None;
-        Some((up.window, up.spec.source))
+        Some((up.window, std::mem::take(&mut up.back)))
     }
 
     /// Whether window `id` is on its way out. Input: the generation. Return: the answer.
@@ -189,6 +191,22 @@ impl<W> Slot<W> {
     }
 }
 
+/// Ends a closing window's input: the window it was revealed over gets the keyboard back, only from the window in front and only while its handle still names the same process and thread (the strip's rule, `hands_back`), and no key or pointer reaches the closing one. Input: the closing window, the one to give back to as it was and as its handle is owned now, what reads the window in front, the raise and the disable. Return: false when the closing window still is in front (nothing to give back to, or Windows refused), so only destroying it ends that.
+pub fn hand_back(
+    closing: isize,
+    back: &Target,
+    now: &Target,
+    front: impl Fn() -> isize,
+    raise: impl FnOnce(isize),
+    disable: impl FnOnce(),
+) -> bool {
+    if hands_back(closing, front(), back, now) {
+        raise(back.window);
+    }
+    disable();
+    front() != closing
+}
+
 /// Whether a display is the anchor's physical monitor: its work area, in its own logical pixels, is the anchor's physical work area at the anchor's scale. Logical rectangles of displays at different scales can overlap, so a point is never compared across them. Input: the display's work area, the anchor's work area and scale. Return: the answer.
 pub fn on_monitor(visible: Bounds<Pixels>, work: Rect, scale: f32) -> bool {
     let near = |logical: Pixels, physical: i32| (f32::from(logical) * scale - physical as f32).abs() < 1.0;
@@ -198,9 +216,10 @@ pub fn on_monitor(visible: Bounds<Pixels>, work: Rect, scale: f32) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
     use std::time::Instant;
 
-    use super::{on_monitor, Activation, Focus, Slot, Up, WindowSpec};
+    use super::{hand_back, on_monitor, Activation, Focus, Slot, Target, Up, WindowSpec};
     use cue_domain::geometry::Rect;
     use cue_domain::placement::Anchor;
     use cue_features::dictionary::Window;
@@ -213,6 +232,11 @@ mod tests {
         let mut slot = Slot::default();
         slot.put(Up::new(id, id, WindowSpec::search(R, (R, 1.0), 7)));
         slot
+    }
+
+    /// The app window 7 of a process and its thread 9. Input: the process.
+    fn app(pid: u32) -> Target {
+        Target { window: 7, pid, thread: 9, ..Target::default() }
     }
 
     /// A display's work area in its own logical pixels: the physical one divided by its scale, as GPUI's Windows display does.
@@ -245,14 +269,38 @@ mod tests {
     fn only_a_shown_window_leaves_and_then_ignores_focus() {
         let mut slot = search_up(3);
         assert_eq!(slot.leave(3), None);
-        slot.revealed(3);
+        slot.revealed(3, app(1));
         assert_eq!(slot.focus(3, true, true), Focus::First);
         assert_eq!((slot.leave(2), slot.leaving(3)), (None, false));
-        assert_eq!(slot.leave(3), Some((3, 7)));
+        assert_eq!(slot.leave(3), Some((3, app(1))));
         assert_eq!((slot.leave(3), slot.leaving(3)), (None, true));
         assert_eq!(slot.focus(3, false, false), Focus::Keep);
         assert_eq!(slot.put(Up::new(4, 4, WindowSpec::search(R, (R, 1.0), 7))).map(|u| u.id), Some(3));
         assert!(!slot.leaving(4));
+    }
+
+    /// A closing window in front raises the app it was shown over and may fade; with no app, one whose handle another process took, or a raise Windows refuses, it still is in front and may not; one that lost the front raises nothing. Its input ends every time.
+    #[test]
+    fn a_closing_window_hands_back_to_the_same_app_only() {
+        let cases = [
+            ("same app", 3, app(1), app(1), true, (vec![7], true)),
+            ("refused raise", 3, app(1), app(1), false, (vec![7], false)),
+            ("reused handle", 3, app(1), app(2), true, (vec![], false)),
+            ("no app", 3, Target::NONE, Target::NONE, true, (vec![], false)),
+            ("not in front", 5, app(1), app(1), true, (vec![], true)),
+        ];
+        for (case, in_front, back, now, granted, want) in cases {
+            let (front, raised, disabled) = (Cell::new(in_front), RefCell::new(Vec::new()), Cell::new(false));
+            let raise = |window| {
+                raised.borrow_mut().push(window);
+                if granted {
+                    front.set(window);
+                }
+            };
+            let let_go = hand_back(3, &back, &now, || front.get(), raise, || disabled.set(true));
+            assert_eq!((raised.take(), let_go), want, "{case}");
+            assert!(disabled.get(), "{case}");
+        }
     }
 
     /// Losing the keyboard closes the Search window only after it held it and once it is no longer in front.

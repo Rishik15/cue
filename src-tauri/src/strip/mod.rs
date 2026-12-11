@@ -29,6 +29,7 @@ use crate::text_log::Replace;
 use crate::window_guard;
 use choose::Candidate;
 use cue_domain::blur::Focus;
+use cue_domain::selection::hands_back;
 use state::{Session, State};
 
 /// The settings key holding the id of the last action pasted from the strip; it earns that action a chip next time.
@@ -223,16 +224,16 @@ fn hand_over(app: &AppHandle, (mut retired, window, text): Parcel, asked: Instan
     preview::deliver(app, &row, &program, target, text, Handed { replace, handback, raw, end });
 }
 
-/// A strip that goes while it is in front leaves Windows to pick the next window, and over Edge it picked another of Edge's top-level windows, so the app never came back. While the strip is in front Cue owns the foreground, so handing it to the app first is honoured. The test is on the strip's own handle, never the label again, so an older strip cannot raise its app over a newer strip; the app is raised only while its handle still names the same process and thread (`state::hands_back`). Asked once, then confirmed by the foreground-change event within `HAND_BACK_WAIT` (`platform::raise_and_confirm`). Input: the strip's handle (0 when unknown) and the app window kept at the press. Return: whether the app is in front now.
+/// A strip that goes while it is in front leaves Windows to pick the next window, and over Edge it picked another of Edge's top-level windows, so the app never came back. While the strip is in front Cue owns the foreground, so handing it to the app first is honoured. The test is on the strip's own handle, never the label again, so an older strip cannot raise its app over a newer strip; the app is raised only while its handle still names the same process and thread (`hands_back`). Asked once, then confirmed by the foreground-change event within `HAND_BACK_WAIT` (`platform::raise_and_confirm`). Input: the strip's handle (0 when unknown) and the app window kept at the press. Return: whether the app is in front now.
 fn hand_back(strip: isize, back: &Target) -> bool {
-    state::hands_back(strip, platform::foreground_window(), back, &platform::window_owner(back.window))
+    hands_back(strip, platform::foreground_window(), back, &platform::window_owner(back.window))
         && platform::raise_and_confirm(back.window, HAND_BACK_WAIT)
 }
 
-/// Closes `window` the way the user sees a strip go (Escape, a second press, a click away, the watchdog): gives the app the foreground when that very strip is in front (`state::hands_back`), asking once without waiting (this runs on the window event loop), then destroys it. Input: the strip window to destroy and the app window to return to.
+/// Closes `window` the way the user sees a strip go (Escape, a second press, a click away, the watchdog): gives the app the foreground when that very strip is in front (`hands_back`), asking once without waiting (this runs on the window event loop), then destroys it. Input: the strip window to destroy and the app window to return to.
 fn hand_back_and_destroy(window: tauri::WebviewWindow, back: &Target) {
     let strip = window_guard::handle(&window).unwrap_or(0);
-    if state::hands_back(strip, platform::foreground_window(), back, &platform::window_owner(back.window)) {
+    if hands_back(strip, platform::foreground_window(), back, &platform::window_owner(back.window)) {
         platform::raise_window(back.window);
     }
     let _ = window.destroy();

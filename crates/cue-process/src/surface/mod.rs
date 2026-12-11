@@ -75,6 +75,6 @@ pub enum Told {
     Shown,
     /// The window has the keyboard for the first time (the Search window's), so it reads Escape itself from now on.
     Focused,
-    /// The window and all it held are gone, or there was none to show; the process lives. It answers every `Ask::Prepare` once, unless the process dies: then `Update::Ended` comes.
+    /// The window is closing and takes no more input (its picture may fade out before it is destroyed), or there was none to show; the process lives. It answers every `Ask::Prepare` once, unless the process dies: then `Update::Ended` comes.
     Closed,
 }
