@@ -1,99 +1,12 @@
 //! File: delivery.rs
-//! Purpose: The platform-neutral vocabulary of text delivery, shared by the Windows backend and the stub so both have one surface: where the text is going (Target), how it is delivered, what follows it, and an honest receipt of what happened.
-//! Contents: ReadOutcome / ReadTrace — which branch of the read decided it, how long the copy took and when a late copy came, for the per-press log line (never the text); Read / Refusal — what a `read` found and why it found nothing (with the sentence the user sees, `Refusal::sentence`); Target — an opaque token for the window and field the text is for, with `NONE`, `is_terminal` and `same_as` (window, process and thread equal and, when the token carries a UIA runtime id, the same field: that id, or the same control type and automation id after an app rebuilt the element; a press-time placeholder token of a window with unstable ids, `has_unstable_field_ids`, compares the window level only); InsertOptions — how one delivery goes; Submit — the key pressed after the text; Receipt / Placement / Caret / ClipboardEnd — what happened, one fact each (with the sequence a rescue may overwrite, `Receipt::rescue_baseline`); InsertError — the receipt as the pill and status line need it.
+//! Purpose: The platform-neutral vocabulary of text delivery, shared by the Windows backend and the stub so both have one surface: where the text is going (Target), how it is delivered, what follows it, and an honest receipt of what happened. Where the text is and what a read of it found are `cue_domain::selection`'s, re-exported here.
+//! Contents: ReadOutcome / ReadTrace — which branch of the read decided it, how long the copy took and when a late copy came, for the per-press log line (never the text); the re-export of Target, Read and Refusal; InsertOptions — how one delivery goes; Submit — the key pressed after the text; Receipt / Placement / Caret / ClipboardEnd — what happened, one fact each (with the sequence a rescue may overwrite, `Receipt::rescue_baseline`); InsertError — the receipt as the pill and status line need it.
 //! A sent key is not a placed text: `Placement::Sent` means the input was injected, never that the app accepted it (only a UIA read-back could say so, and none is done), so nothing here is called confirmed.
 
 use std::fmt;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-/// The window and field a text is for, taken before anything slow happens. Without a UIA runtime id only the window level is enforced; that limit is deliberate (many apps expose no runtime id).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Target {
-    /// The top-level window; 0 for any window.
-    pub window: isize,
-    /// The window class name.
-    pub class: String,
-    /// The process id.
-    pub pid: u32,
-    /// The thread id that owns the window.
-    pub thread: u32,
-    /// The program's executable name (lower case, no `.exe`), when the token was taken at a shortcut press (`press_target`); empty otherwise. Not part of `same_as`.
-    pub exe: String,
-    /// The window that had the keyboard focus in the target's thread at the press (`GetGUIThreadInfo`), 0 when unknown. Not part of `same_as`.
-    pub focus: isize,
-    /// UI Automation's runtime id of the focused element, when it could be read.
-    pub runtime_id: Option<Vec<i32>>,
-    /// What stays the same when an app rebuilds the focused element (its control type and automation id); empty when the element has no automation id.
-    pub key: String,
-    /// Whether the focused element was already an item of a menu bar at the press, before the shortcut's keys were released (set by `capture_target`, or by a reading worker through `menu_open`): such a menu was the user's, not the shortcut's Alt's. Not part of `same_as`.
-    pub menu_open: bool,
-    /// When the token was taken at the press (set by `capture_target` and `press_target`); None for a token that records no press. Not part of `same_as`.
-    pub pressed: Option<Instant>,
-}
-
-impl Target {
-    /// No window, process, thread or field, usable in a `const` (`Target::default()` is not).
-    pub const NONE: Target = Target {
-        window: 0,
-        class: String::new(),
-        pid: 0,
-        thread: 0,
-        exe: String::new(),
-        focus: 0,
-        runtime_id: None,
-        key: String::new(),
-        menu_open: false,
-        pressed: None,
-    };
-
-    /// A target that names only a window (the caller has nothing finer): any state of it matches.
-    pub fn window_only(window: isize) -> Target {
-        Target { window, ..Target::default() }
-    }
-
-    /// Whether `now` is still the place this token was taken at: the same window, process and thread, and the same field when this token has a runtime id (see `same_field`). A token with a runtime id never matches a `now` without one. A token for window 0 matches anything. The read and delivery both use this one rule.
-    pub fn same_as(&self, now: &Target) -> bool {
-        if self.window == 0 {
-            return true;
-        }
-        let window_level =
-            self.window == now.window && (self.pid == 0 || self.pid == now.pid) && (self.thread == 0 || self.thread == now.thread);
-        window_level && self.same_field(now)
-    }
-
-    /// Whether the window's UI Automation runtime ids and keys cannot name a field: a Chromium host (`Chrome_WidgetWin_*`: Chrome, Edge, Electron apps) and a Cue webview (`Tauri Window`) hand out placeholder ids until their accessibility tree is built, which the first UI Automation read triggers, so the same field has other ids a moment later. Only the window level (window, process, thread) can be compared there, and the freshly observed selection text is what ties a read to the field. Delivery decides this here, nowhere else. It matters only for a token that names no field yet (empty key: the press-time placeholder); a token bound later, with a key, is checked normally so a changed field or tab is refused. Firefox is not included: it is untested.
-    pub fn has_unstable_field_ids(&self) -> bool {
-        self.class == "Tauri Window" || self.class.starts_with("Chrome_WidgetWin_")
-    }
-
-    /// Whether the window is a terminal, by window class or program (lower case, no `.exe`): it copies with Ctrl+Shift+C, and a replace there is copied, never pasted. Return: the answer.
-    pub fn is_terminal(&self) -> bool {
-        const CLASSES: [&str; 4] = ["CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass", "mintty", "VirtualConsoleClass"];
-        const EXES: [&str; 14] = [
-            "windowsterminal",
-            "windowsterminalpreview",
-            "wt",
-            "cmd",
-            "conhost",
-            "openconsole",
-            "powershell",
-            "pwsh",
-            "wezterm-gui",
-            "alacritty",
-            "mintty",
-            "kitty",
-            "putty",
-            "ghostty",
-        ];
-        CLASSES.contains(&self.class.as_str()) || EXES.contains(&self.exe.as_str())
-    }
-
-    /// Whether the focused element of `now` is this token's field: the same runtime id, or, when an app rebuilt the element, the same non-empty key (control type and automation id). A token without a runtime id names no field, and neither does a placeholder one: an empty key in a window with unstable ids (`has_unstable_field_ids`).
-    fn same_field(&self, now: &Target) -> bool {
-        let Some(id) = self.runtime_id.as_ref().filter(|_| !(self.has_unstable_field_ids() && self.key.is_empty())) else { return true };
-        now.runtime_id.as_ref() == Some(id) || (!self.key.is_empty() && self.key == now.key && now.runtime_id.is_some())
-    }
-}
+pub use cue_domain::selection::{Read, Refusal, Target};
 
 /// The key pressed once, after the text went in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -443,58 +356,5 @@ impl ReadTrace {
     /// A read that ended without a clipboard update. Input: the deciding branch. Return: the trace with no copy time.
     pub fn ended(outcome: ReadOutcome) -> ReadTrace {
         ReadTrace { outcome, copy: None, late: None }
-    }
-}
-
-/// What one `read` of the selection found. `Text` is the raw copied text: the caller sanitizes it.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Read {
-    /// A copy proved to be the target's answer to Cue's copy keys, with its HTML and the window-level target it came from.
-    Text { text: String, html: Option<String>, target: Target },
-    /// The copy keys went out and no clipboard update came by the deadline (or the copy held no text).
-    Nothing,
-    /// Nothing was read, for this reason.
-    Refused(Refusal),
-    /// Escape, a second press or a reset ended the read.
-    Cancelled(crate::input::Stop),
-}
-
-/// Why a `read` read nothing.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Refusal {
-    /// The app runs as administrator; no key was sent.
-    Elevated,
-    /// The focused field is a password field; no key was sent.
-    Password,
-    /// Another Cue clipboard operation held the clipboard.
-    Busy,
-    /// The clipboard could not be borrowed, with the sentence saying why.
-    Borrow(String),
-    /// The clipboard changed before the copy keys; nothing was sent.
-    ForeignBeforeSend,
-    /// The foreground window or its focused control changed before the copy keys; nothing was sent.
-    FocusMoved,
-    /// The copy keys could not be sent.
-    SendFailed,
-    /// An update came, but not provably the target's copy.
-    Unproved,
-    /// The copied text was larger than the room for it.
-    TooLong,
-    /// A clipboard step failed, with the sentence saying why.
-    Failed(String),
-}
-
-impl Refusal {
-    /// The sentence the user is shown, None for a refusal that shows nothing (a password field, a focus that moved). Return: the sentence.
-    pub fn sentence(&self) -> Option<&str> {
-        Some(match self {
-            Refusal::Password | Refusal::FocusMoved => return None,
-            Refusal::Elevated => "This app runs as administrator, so Cue cannot read it",
-            Refusal::Busy => "Cue is busy with another clipboard operation. Try again.",
-            Refusal::Borrow(why) | Refusal::Failed(why) => why,
-            Refusal::ForeignBeforeSend | Refusal::Unproved => "Cue could not tell what was selected, so it used nothing",
-            Refusal::SendFailed => "Cue could not send the copy keys to the app.",
-            Refusal::TooLong => "Selection is too long",
-        })
     }
 }

@@ -4,9 +4,8 @@
 
 use std::time::Instant;
 
-use cue_features::dictionary::{self, Event, Window};
+use cue_features::dictionary::{self, Action, Asked, Event, Shown, Window};
 use cue_lib::host;
-use cue_lib::host::dictionary::{Action, Asked, Shown};
 use cue_process::surface::{Show, Told, Update};
 use cue_runtime::log::note;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -96,9 +95,9 @@ impl Outside for Cue {
         surface::close(id);
     }
 
-    /// As `host::dictionary::notice`.
+    /// As `dictionary::notice`.
     fn notice(&self, text: &str) {
-        host::dictionary::notice(text);
+        dictionary::notice(text);
     }
 
     /// As `dictionary::start`.
@@ -223,7 +222,7 @@ mod tests {
 
     use cue_domain::geometry::Rect;
     use cue_domain::placement::Anchor;
-    use cue_lib::host::dictionary::capture;
+    use cue_features::dictionary::capture;
     use cue_lib::host::Press;
     use cue_runtime::lock::lock;
 

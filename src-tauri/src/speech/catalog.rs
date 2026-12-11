@@ -1,20 +1,16 @@
 //! File: speech/catalog.rs
 //! Purpose: The speech models Cue offers, pinned to exact Hugging Face revisions with sizes and SHA-256, and where they live on disk.
-//! Contents: wanted — the files a download fetches; Model / ModelFile / Archive — one entry (with the short facts the Models page shows and the `EngineSpec` that says how the worker wires its files); MODELS — the curated list (Parakeet v2 and v3, Canary Lite, Whisper Small, all int8); DEFAULT — the pick for new installs;
+//! Contents: wanted — the files a download fetches; Model / Archive, with `cue_data`'s ModelFile — one entry (with the short facts the Models page shows and the `EngineSpec` that says how the worker wires its files); MODELS — the curated list (Parakeet v2 and v3, Canary Lite, Whisper Small, all int8); DEFAULT — the pick for new installs;
 //! VAD — the Silero voice detector every model uses (one shared 1.8 MB file); find / dir / vad_path / installed / installed_in — lookups. Kept to a few proven models instead of a long list: each is tested to run on every laptop Cue supports.
 
 use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager};
 
+pub use cue_data::model_file::ModelFile;
+
 use super::protocol::{Adapter, EngineSpec, Segmented};
 use crate::model_download::{Shared, Wanted};
-
-pub struct ModelFile {
-    pub name: &'static str,
-    pub size: u64,
-    pub sha256: &'static str,
-}
 
 /// A model that ships as one archive (the streaming ones): downloaded whole, unpacked into the model folder, then deleted.
 pub struct Archive {

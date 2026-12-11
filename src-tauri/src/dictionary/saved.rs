@@ -1,12 +1,11 @@
 //! File: dictionary/saved.rs
-//! Purpose: Looked Up and what uses it: the connection, the commands of the Dictionary page's Looked Up list, recording an Entry the user saw (read first, recorded only once the page shows it) (a Card, or one opened in the Search window) and the Recent words the Search window lists.
-//! Contents: words_conn / words_conn_in — open (and create) `words.db` in the app's data folder or a given one; list_words / delete_word — commands for the page; record / record_with — add an Entry to Looked Up; hold / take_seen — entries read but not yet shown; Recent / recent / recent_with — the newest words for the Search window.
+//! Purpose: Looked Up inside Cue, over `cue_data`'s `looked_up`: the connection in the app's data folder, the commands of the Dictionary page's Looked Up list, recording an Entry the user saw (read first, recorded only once the page shows it) (a Card, or one opened in the Search window) and the Recent words the Search window lists.
+//! Contents: words_conn — open (and create) `words.db` in the app's data folder; list_words / delete_word — commands for the page; record — add an Entry to Looked Up and tell the page; hold / take_seen — entries read but not yet shown; recent — the newest words for the Search window.
 
 use crate::lock::lock;
-use std::path::Path;
 use std::sync::Mutex;
 
-use serde::Serialize;
+use cue_data::dictionary::looked_up::{recent_with, record_with, words_conn_in, Recent};
 use tauri::{AppHandle, Manager};
 
 use super::book::Entry;
@@ -15,12 +14,6 @@ use super::words;
 /// Opens the saved-words database, creating the data folder and the file on first use. Input: the app. Return: the connection; Err says what could not be created.
 pub(super) fn words_conn(app: &AppHandle) -> Result<rusqlite::Connection, String> {
     words_conn_in(&app.path().app_data_dir().map_err(|e| format!("No place to keep Looked Up: {e}"))?)
-}
-
-/// Opens the saved-words database in the data folder `dir`, creating the folder and the file on first use. Input: the folder. Return: the connection; Err says what could not be created.
-pub(super) fn words_conn_in(dir: &Path) -> Result<rusqlite::Connection, String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("Could not create the data folder: {e}"))?;
-    words::open(&dir.join("words.db"))
 }
 
 /// The Looked Up list. Input: the app. Return: every saved word, newest first; Err when the database cannot be read.
@@ -35,37 +28,11 @@ pub async fn delete_word(app: AppHandle, id: i64) -> Result<(), String> {
     crate::snippets::blocking(move || words::remove(&words_conn(&app)?, id)).await
 }
 
-/// The Looked Up row of an entry: its first meaning. Input: the entry and the time it was shown (Unix seconds). Return: the row, None when the entry has no meaning.
-fn row_of(entry: &Entry, added: i64) -> Option<words::Saved> {
-    let block = entry.blocks.first()?;
-    let sense = block.senses.first()?;
-    Some(words::Saved {
-        id: 0,
-        word: block.word.clone(),
-        pos: block.pos.clone(),
-        gloss: sense.gloss.clone(),
-        example: sense.example.clone().unwrap_or_default(),
-        language: entry.language.clone(),
-        added,
-    })
-}
-
 /// Writes a lookup to the Looked Up list (first meaning only). A failure is only logged: the window must show whatever happens to the list. The Dictionary page reloads on the `words-changed` event this sends instead of on every window focus. Input: the app and the entry that was shown. Return: none.
 pub(super) fn record(app: &AppHandle, entry: &Entry) {
     if record_with(|| words_conn(app), entry) {
         let _ = tauri::Emitter::emit(app, "words-changed", ());
     }
-}
-
-/// Writes a lookup to the Looked Up list (first meaning only) on the connection `open` gives; a failure is only logged. Input: what opens the connection (called only when the entry has a meaning) and the entry. Return: whether it was written.
-pub(super) fn record_with(open: impl FnOnce() -> Result<rusqlite::Connection, String>, entry: &Entry) -> bool {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-    let Some(row) = row_of(entry, now) else { return false };
-    if let Err(e) = open().and_then(|mut conn| words::record(&mut conn, entry.pack, &entry.key, &row)) {
-        crate::log::note(&format!("dictionary: {e}"));
-        return false;
-    }
-    true
 }
 
 /// The most entries read but not yet shown that are kept (a user opens one word at a time, so a few cover every overlap).
@@ -99,22 +66,9 @@ fn take_from(held: &mut Vec<(String, Entry)>, label: &str, word: &str) -> Option
     found
 }
 
-/// A word looked up before, as the search window lists it.
-#[derive(Serialize, Debug, PartialEq)]
-pub struct Recent {
-    pub word: String,
-    pub pos: String,
-}
-
 /// The newest looked-up words, newest first. Input: the app and how many. Return: the words; empty when the list cannot be read (the window opens without it).
 pub(super) fn recent(app: &AppHandle, limit: usize) -> Vec<Recent> {
     recent_with(words_conn(app), limit)
-}
-
-/// The newest looked-up words on a connection, newest first. Input: the connection (or why it could not be opened) and how many. Return: the words; empty when the list cannot be read.
-pub(super) fn recent_with(conn: Result<rusqlite::Connection, String>, limit: usize) -> Vec<Recent> {
-    let Ok(rows) = conn.and_then(|conn| words::recent(&conn, limit)) else { return Vec::new() };
-    rows.into_iter().map(|(word, pos)| Recent { word, pos }).collect()
 }
 
 #[cfg(test)]
@@ -124,25 +78,6 @@ mod tests {
     /// An entry with only a key.
     fn entry(key: &str) -> Entry {
         Entry { key: key.into(), language: "en".into(), pack: "en", blocks: Vec::new() }
-    }
-
-    /// A row takes the first part of speech and first meaning of an entry and the given time; an entry with no meaning gives none.
-    #[test]
-    fn a_row_is_the_first_meaning_of_an_entry() {
-        use super::super::pack::{Block, Sense};
-        let sense = |gloss: &str, example: Option<&str>| Sense { gloss: gloss.into(), example: example.map(Into::into) };
-        let block = |word: &str, senses| Block { word: word.into(), pos: "noun".into(), senses, synonyms: Vec::new() };
-        let mut full = entry("calm");
-        full.blocks =
-            vec![block("calm", vec![sense("quiet", Some("a calm sea")), sense("still", None)]), block("calm", vec![sense("other", None)])];
-        let row = row_of(&full, 42).expect("row");
-        assert_eq!(
-            (row.word.as_str(), row.gloss.as_str(), row.example.as_str(), row.language.as_str(), row.added),
-            ("calm", "quiet", "a calm sea", "en", 42)
-        );
-        assert!(row_of(&entry("empty"), 1).is_none());
-        full.blocks = vec![block("calm", Vec::new())];
-        assert!(row_of(&full, 1).is_none());
     }
 
     /// An entry read but left (Escape, or a newer word) is never taken, and showing one forgets the window's rest.

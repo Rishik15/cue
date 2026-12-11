@@ -18,6 +18,9 @@ pub const MAX_QUERY: usize = 48;
 /// The most matches one search returns, whatever the caller asks for.
 pub const MAX_HITS: usize = 20;
 
+/// How many matches the Search window lists.
+pub const HITS: usize = 5;
+
 /// One prefix match: the key it is looked up by, the word as written, its first part of speech and first meaning (enough for a result row and a preview).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Hit {

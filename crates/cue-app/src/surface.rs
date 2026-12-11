@@ -61,7 +61,7 @@ fn report(id: u64, update: Update) {
 pub fn run() -> Result<(), String> {
     let asks = child::asks();
     let attached = attach(child::send)?;
-    cue_lib::host::start("cue.log")?;
+    dictionary::set_dirs(cue_lib::host::start("cue.log")?);
     let peer = attached.join()?;
     gpui_kit::application()
         .with_quit_mode(gpui_kit::QuitMode::Explicit)

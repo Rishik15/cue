@@ -9,7 +9,8 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use cue_data::dictionary::book::{Book, Entry};
-use cue_lib::host::dictionary::{self as dict, Recent};
+use cue_data::dictionary::looked_up::Recent;
+use cue_features::dictionary as dict;
 use cue_process::surface::{Ask, Peer, Show, Told, View};
 use cue_runtime::lock::lock;
 use cue_runtime::log::note;

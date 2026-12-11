@@ -1,5 +1,5 @@
 //! File: crates/cue-app/src/search.rs
-//! Purpose: The Search window's GPUI view, after `src/lookup/LookupApp.tsx`: it holds the field (the kit's Input), the scrolls and the window's kept Book (dropped with the window) around the feature's Search state (`SearchState`), and draws with `cue_ui::dictionary::search`. The keys are the state's rules, bound like Zed's picker above the field's own bindings; Escape steps back from an entry, then closes; a click on the margin or anywhere outside the card (cue_lib's click-away watch, started once it has the keyboard), or the window losing the keyboard once it held it (ADR 0023, decided by the WindowHost), closes it. Searches and entries are read off the GPUI thread on the Book.
+//! Purpose: The Search window's GPUI view, after `src/lookup/LookupApp.tsx`: it holds the field (the kit's Input), the scrolls and the window's kept Book (dropped with the window) around the feature's Search state (`SearchState`), and draws with `cue_ui::dictionary::search`. The keys are the state's rules, bound like Zed's picker above the field's own bindings; Escape steps back from an entry, then closes; a click on the margin or anywhere outside the card (cue_platform's click-away watch, started once it has the keyboard), or the window losing the keyboard once it held it (ADR 0023, decided by the WindowHost), closes it. Searches and entries are read off the GPUI thread on the Book.
 //! Contents: actions Up / Down / Confirm / Back and bind — its keys; SearchView — the view; field — its search field; new; follow — the click-away watch; activation / answer — a keyboard change, and the host's answer to it or to the focus request (the watch, or a close); typed / searched / key / reveal / intent / apply / define / opened — the handlers; page — what the view draws under the field; Render.
 
 use std::rc::Rc;
@@ -7,10 +7,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use cue_data::dictionary::book::{Book, Entry};
+use cue_data::dictionary::looked_up::Recent;
 use cue_domain::geometry::Rect;
-use cue_features::dictionary::{clip, Effect, Key, SearchState, Stage};
+use cue_features::dictionary::{self as dict, clip, Effect, Key, SearchState, Stage};
 use cue_lib::host;
-use cue_lib::host::dictionary::{self as dict, Recent};
 use cue_process::surface::Told;
 use cue_runtime::log::note;
 use cue_ui::dictionary::{fade_in, framed, reveal, scroll_by, search, Intent, Page, Search, NOTCH};

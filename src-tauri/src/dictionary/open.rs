@@ -1,6 +1,6 @@
 //! File: dictionary/open.rs
 //! Purpose: Opening the window for a decided lookup: the Card and the search window beside the selected text (or the caret, or the pointer at the press), and handing the session and the open event to the window.
-//! Contents: RECENT / OPEN_EVENT — the words the search lists and the page's event; open_card / open_search — build the session on the anchor asked at the press; no_screen — the notice when no monitor is known; publish — stores the session and sends the event once the page is ready; send — the event itself.
+//! Contents: OPEN_EVENT — the page's event; open_card / open_search — build the session on the anchor asked at the press; no_screen — the notice when no monitor is known; publish — stores the session and sends the event once the page is ready; send — the event itself.
 
 use serde_json::json;
 use tauri::AppHandle;
@@ -11,12 +11,10 @@ use super::state::{Mode, Session, State};
 use super::{installed_book, label, saved, state};
 use crate::anchor::Pending;
 use crate::placement;
+use cue_data::dictionary::looked_up::RECENT;
 
 /// The open event the page receives.
 const OPEN_EVENT: &str = "dict-open";
-/// How many recent words the empty search window lists.
-pub(super) const RECENT: usize = 8;
-
 /// Opens the Card for a selected word below (or above) its first line, its notch pointing at the middle of the word (`anchor`: the selection asked at the press; a caret or the pointer when the app gives no selection, centred when nothing is known): its Entry, one session; the Entry is recorded in Looked Up once the Card is published. Input: the app, the lookup's number, the word's window, the anchor question, the selected text and its Entry.
 pub(super) fn open_card(app: &AppHandle, id: u64, (source, place): (isize, Pending), text: &str, entry: Entry) {
     let Some(anchor) = place.take() else { return no_screen(id) };

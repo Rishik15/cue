@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/main.rs
 //! Purpose: `cue-gpui`, the GPUI experiment: Cue's dictionary Card and Search window drawn with GPUI instead of a webview, as a separate executable on `cue_lib` and Cue's own data. It runs instead of Cue (both would fight over the shortcut), resident in the tray with no window of its own: its windows are shown one after another by one warm process of their own.
-//! Contents: the modules (the composition root: the resident app, the window process, the WindowHost, the dictionary's windows, tray, Win32, the dev Kit window and the views' wiring; the dictionary's behaviour is `cue_features::dictionary`, its drawing `cue_ui::dictionary`); Launch / launch — what the command line asks for; main — harden the process and do it (one instance; `--quit` and `--open-kit` ask the running one; `--window` is the window process, `surface`; `--kit` opens only the dev Kit window); start — set up cue_lib and run GPUI; failed — the start failure; tests.
+//! Contents: the modules (the composition root: the resident app, the window process, the WindowHost, the dictionary's windows, tray, Win32, the dev Kit window and the views' wiring; the dictionary's behaviour is `cue_features::dictionary`, its drawing `cue_ui::dictionary`); Launch / launch — what the command line asks for; main — harden the process and do it (one instance; `--quit` and `--open-kit` ask the running one; `--window` is the window process, `surface`; `--kit` opens only the dev Kit window); start — set up cue_lib and the dictionary's data and run GPUI; failed — the start failure; tests.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod app;
@@ -67,7 +67,7 @@ fn main() -> std::process::ExitCode {
 
 /// Runs the resident app, or the dev Kit window: Cue's data folders, log and settings, then GPUI. The resident app (one process, one keyboard hook: a launch while one runs only asked it to open its window) never has a window and stays headless (no DirectX device, no vsync thread: idle costs nothing), kept alive until Quit. Input: the single-instance events, None for the Kit window. Return: Err when Windows names no data folder.
 fn start(instance: Option<Instance>) -> Result<(), String> {
-    cue_lib::host::start("cue.log")?;
+    cue_features::dictionary::set_dirs(cue_lib::host::start("cue.log")?);
     cue_runtime::log::note("gpui: started");
     let windowing = if instance.is_none() {
         gpui_kit::WindowingRequest::Windowed(gpui_kit::GraphicalEnvironment::detect())

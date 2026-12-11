@@ -3,7 +3,7 @@
 //! Contents: MAX_QUERY / clip — the query cut to its longest; Found / answer — a query's answer, kept only for the query on screen; Listing — what the results stage shows; SearchState — new, typed, searched, querying, matches, rows, words, no_match, listing, preview, item; tests.
 
 use cue_data::dictionary::book::{fold_query, Hit};
-use cue_lib::host::dictionary::Recent;
+use cue_data::dictionary::looked_up::Recent;
 
 use super::nav::Nav;
 

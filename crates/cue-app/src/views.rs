@@ -34,8 +34,8 @@ pub fn results(s: &SearchState) -> Results<'_> {
 mod tests {
     use super::results;
     use cue_data::dictionary::book::Hit;
+    use cue_data::dictionary::looked_up::Recent;
     use cue_features::dictionary::SearchState;
-    use cue_lib::host::dictionary::Recent;
     use cue_ui::dictionary::{Results, Row};
 
     /// Recent words list under the label with nothing bold; typed matches show their matched letters bold and the highlighted match's preview.

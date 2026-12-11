@@ -8,10 +8,11 @@ use crate::anchor::Pending;
 use crate::input::{Press, Stop};
 use crate::platform::{Grace, Target};
 
-use super::decide::{decide, Decision};
-use super::lookup::{notice, pick, Picked};
+use super::lookup::{notice, pick};
 use super::open::{open_card, open_search};
 use super::{catalog, installed_book, state, window};
+use cue_data::dictionary::decide::{decide, Decision};
+use cue_domain::dictionary::picked::Picked;
 
 /// Ends lookup `id` when it shows nothing (nothing to show, a refusal, a panic, a cancel): the phase returns to idle and the window built for it is destroyed. The window is the lookup's own (its label carries the number), so a newer lookup's window is never touched.
 pub(super) struct Settle(pub(super) u64, pub(super) AppHandle);

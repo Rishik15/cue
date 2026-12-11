@@ -4,12 +4,13 @@
 
 use std::time::Instant;
 
-use cue_lib::host::dictionary::{self, Asked, Shown};
 use cue_lib::host::{Hooks, Press, Stop};
 use cue_process::surface::Update;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
+
+use super::flow::{capture, Asked, Shown};
 
 /// What reaches the GPUI thread.
 pub enum Event {
@@ -112,7 +113,7 @@ pub fn cancel() -> bool {
 
 /// A Dictionary shortcut press (the input effects thread): the window in front and where its selection is are taken here, before the press waits in the queue. Input: the press.
 fn on_press(press: Press) {
-    send(Event::Press(dictionary::capture(press)));
+    send(Event::Press(capture(press)));
 }
 
 /// Escape (the input effects thread).

@@ -7,9 +7,9 @@ use std::time::Instant;
 use std::sync::Arc;
 
 use cue_data::dictionary::book::{Book, Entry};
+use cue_data::dictionary::looked_up::Recent;
 use cue_domain::geometry::Rect;
 use cue_domain::placement::{self, Kind, Placed, Request};
-use cue_lib::host::dictionary::Recent;
 use cue_process::surface::Show;
 use cue_runtime::log::note;
 use gpui_kit::AppContext;

@@ -1,6 +1,6 @@
 //! File: status.rs
 //! Purpose: Surface problems to the user without a window: a short message pill on the overlay right away, and the tray tooltip until things work again.
-//! Contents: report / report_as — a shortcut or dictation problem (tooltip and pill on screen); report_in_app — a problem with something started in the settings window (tooltip and a `cue-toast` event, or the pill when that window is closed); clear — back to normal.
+//! Contents: headline — a problem's first sentence; show_pill — a short line on the pill; report / report_as — a shortcut or dictation problem (tooltip and pill on screen); report_in_app — a problem with something started in the settings window (tooltip and a `cue-toast` event, or the pill when that window is closed); clear — back to normal.
 
 use crate::lock::lock;
 use std::sync::Mutex;
@@ -70,8 +70,8 @@ fn set_tooltip(app: &AppHandle, text: &str) {
     }
 }
 
-/// The pill has room for one short line: the problem's first sentence.
-pub(crate) fn headline(problem: &str) -> &str {
+/// The pill has room for one short line: the problem's first sentence. Input: the problem text. Return: that sentence without its full stop.
+pub fn headline(problem: &str) -> &str {
     problem.split(". ").next().unwrap_or(problem).trim_end_matches('.')
 }
 
@@ -88,8 +88,8 @@ fn record(app: &AppHandle, problem: &str) {
     sync_tooltip(app);
 }
 
-/// Shows a notice on the pill. Inputs: app handle and the short line.
-fn show_pill(pill: &str) {
+/// Shows a notice on the pill, where the settings put it and in the saved theme. Input: the short line.
+pub fn show_pill(pill: &str) {
     let (top, theme) = Prefs::notice();
     overlay::notice(pill, top, theme);
 }

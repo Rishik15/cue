@@ -1,6 +1,6 @@
 # File: crates/cue-features/Cargo.toml
-# Purpose: the GPUI port's feature behaviour, free of GPUI: the dictionary's event queue, open ownership, Lookup threads, window process, keyboard rules and Search state on Cue's own `cue_lib` and the shared `cue-data`, `cue-domain`, `cue-process` and `cue-runtime`.
-# Contents: [package], [dependencies], [lints].
+# Purpose: the GPUI port's feature behaviour, free of GPUI: the dictionary's event queue, open ownership, Lookup threads, window process, keyboard rules, stored data and Search state on Cue's own `cue_lib` and the shared `cue-data`, `cue-domain`, `cue-platform`, `cue-process` and `cue-runtime`.
+# Contents: [package], [dependencies], [dev-dependencies], [lints].
 
 [package]
 name = "cue-features"
@@ -13,9 +13,13 @@ edition = "2021"
 cue_lib = { package = "cue", path = "../../src-tauri" }
 cue-data = { path = "../cue-data" }
 cue-domain = { path = "../cue-domain" }
+cue-platform = { path = "../cue-platform" }
 cue-process = { path = "../cue-process" }
 cue-runtime = { path = "../cue-runtime" }
 futures = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
 
 [lints]
 workspace = true

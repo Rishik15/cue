@@ -4,27 +4,27 @@
 
 use std::time::Instant;
 
-use cue_lib::host::dictionary::{self, Shown};
 use cue_runtime::log;
 
 use super::events::{dropped, send, Event};
+use super::flow::{self, Asked, Shown};
 
 /// The thread's stack: COM and UI Automation calls into another process, as Cue's `define` thread.
 const STACK: usize = 512 * 1024;
 
 /// Starts the Lookup of a press under generation `id`: its thread reads the selection of the window captured at the press, decides and queues what to show. Input: what was taken at the press and the generation.
-pub fn start(asked: dictionary::Asked, id: u64) {
+pub fn start(asked: Asked, id: u64) {
     let pressed = asked.press.at;
     spawn(id, move || {
         let cancel = move || dropped(id);
-        dictionary::lookup(asked, &cancel, |shown| send(Event::Shown(shown, id, pressed)));
+        flow::lookup(asked, &cancel, |shown| send(Event::Shown(shown, id, pressed)));
     });
 }
 
 /// Opens the Search window at the pointer with no selection read (the tray's Open Search) under generation `id`. Input: the generation.
 pub fn open_search(id: u64) {
     let clicked = Instant::now();
-    spawn(id, move || send(Event::Shown(dictionary::open_search(), id, clicked)));
+    spawn(id, move || send(Event::Shown(flow::open_search(), id, clicked)));
 }
 
 /// Runs `body` of generation `id` on a named thread; a thread that cannot start is logged and shows nothing, so the open ends with its window. Input: the generation and the body.

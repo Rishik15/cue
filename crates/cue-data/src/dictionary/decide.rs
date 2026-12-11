@@ -8,7 +8,7 @@ use super::pack;
 
 /// What a Lookup shows for a selection `S`.
 #[derive(Debug, PartialEq)]
-pub(super) enum Decision<S> {
+pub enum Decision<S> {
     /// The Card of the selected word: the selection (to anchor the Card on) and its Entry.
     Card(S, Entry),
     /// The Search window, with nothing typed.
@@ -20,10 +20,10 @@ pub(super) enum Decision<S> {
 }
 
 /// Decides what a Lookup shows. Input: the selection, whose text is as the copy gave it (None, or blank once hidden characters and non-breaking spaces are cleaned, when nothing is selected), and the installed Packs. Return: the Decision, which hands a Card its selection back.
-pub(super) fn decide<S: AsRef<str>>(selection: Option<S>, book: &Book) -> Decision<S> {
+pub fn decide<S: AsRef<str>>(selection: Option<S>, book: &Book) -> Decision<S> {
     let Some((selection, text)) = selection
         .map(|s| {
-            let text = crate::sanitize::clean_selection(s.as_ref());
+            let text = cue_domain::sanitize::clean_selection(s.as_ref());
             (s, text)
         })
         .filter(|(_, t)| !t.is_empty())

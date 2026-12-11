@@ -1,5 +1,5 @@
 # File: crates/cue-domain/Cargo.toml
-# Purpose: Cue's pure rules shared by the Tauri app (`cue_lib`) and the GPUI port: the text actions, the rules' shape and evaluation, screen geometry values, window placement and text sanitising. No Tauri, GPUI, OS or file dependency.
+# Purpose: Cue's pure rules shared by the Tauri app (`cue_lib`) and the GPUI port: the text actions, the rules' shape and evaluation, screen geometry values, window placement, the dictionary window's lifecycle, what a selection read found and text sanitising. No Tauri, GPUI, OS or file dependency.
 # Contents: [package], [dependencies], [lints], [dev-dependencies].
 
 [package]

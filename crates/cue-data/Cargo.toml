@@ -1,5 +1,5 @@
 # File: crates/cue-data/Cargo.toml
-# Purpose: Cue's stored data shared by the Tauri app (`cue_lib`) and the GPUI port: the dictionary packs (SQLite, read only), the book over them and the Looked Up words, the notes database, the atomic file writer and the settings file with its store. No Tauri or GPUI dependency.
+# Purpose: Cue's stored data shared by the Tauri app (`cue_lib`) and the GPUI port: the dictionary packs (SQLite, read only) and their list, the book over them, what a Lookup shows and the Looked Up words, the notes database, the atomic file writer and the settings file with its store. No Tauri or GPUI dependency.
 # Contents: [package], [dependencies], [lints], [dev-dependencies].
 
 [package]
@@ -10,6 +10,7 @@ license = "MIT"
 edition = "2021"
 
 [dependencies]
+cue-domain = { path = "../cue-domain" }
 cue-runtime = { path = "../cue-runtime" }
 rusqlite = { version = "0.41", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

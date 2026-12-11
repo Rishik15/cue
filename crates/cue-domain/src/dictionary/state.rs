@@ -1,6 +1,6 @@
 //! File: dictionary/state.rs
 //! Purpose: The dictionary window's lifecycle with no app handle, so its rules are tested without the OS: which lookup owns the window (a number carried by the session, the page's readiness and every close, so a cancelled or replaced lookup can change nothing), the ready/open handshake that sends the open event exactly once whichever side comes first, and the session check that makes a late or foreign command change nothing.
-//! Contents: Phase / Press — what the window is doing and what a shortcut press does about it; Download — what the no-pack button leads to; Mode — card or search window, the one record of it; Session — one open window, with what its open event carries (the Tauri page's JSON; the GPUI app's own for its window's process, through `headless`); State — the lifecycle (`begin`, `publish`, `settle`, `close`, `close_if`), the handshake (`page_ready`, `claim`, `unsent`) `session`, `caller` (which lookup a calling window speaks for), and `download` (what the no-pack button does).
+//! Contents: Phase / Press — what the window is doing and what a shortcut press does about it; Download — what the no-pack button leads to; Mode — card or search window, the one record of it; Session — one open window, with what its open event carries (the Tauri page's JSON; the GPUI app's own for its window's process); State — the lifecycle (`begin`, `publish`, `settle`, `close`, `close_if`), the handshake (`page_ready`, `claim`, `unsent`) `session`, `caller` (which lookup a calling window speaks for), and `download` (what the no-pack button does).
 
 use std::time::{Duration, Instant};
 
@@ -235,9 +235,9 @@ mod tests {
     use serde_json::json;
 
     use super::{Download, Mode, Phase, Press, Session, State};
+    use crate::blur::Focus;
     use crate::dictionary::label::label;
-    use crate::platform::Rect;
-    use cue_domain::blur::Focus;
+    use crate::geometry::Rect;
     use std::time::Duration;
 
     /// A session numbered `id` in `mode` with a payload.

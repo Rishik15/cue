@@ -1818,6 +1818,7 @@ dependencies = [
 name = "cue-data"
 version = "0.0.0"
 dependencies = [
+ "cue-domain",
  "cue-runtime",
  "proptest",
  "rusqlite",
@@ -1843,9 +1844,11 @@ dependencies = [
  "cue",
  "cue-data",
  "cue-domain",
+ "cue-platform",
  "cue-process",
  "cue-runtime",
  "futures",
+ "tempfile",
 ]
 
 [[package]]

@@ -1,10 +1,12 @@
 //! File: input/press.rs
 //! Purpose: A shortcut press as a feature's worker sees it: the reducer numbers each press, marks at the hook edge when the last key of its chord went up (latched per press, so the menu sample can tell whether the shortcut's Alt was already released) and when the key state was reset. A worker reads the board without waiting; a cancel wakes the clipboard waits. Nothing polls and nothing runs at idle.
-//! Contents: Press — one shortcut press (number, moment, reset count); Stop — why a press's work ended early; Board — the marks, written by the reducer and read by workers; Press::now — a press for a click; Press::stopped / release_time — the checks a feature uses (through the installed `Shared`); wake_waiters — a cancel wakes every clipboard wait.
+//! Contents: Press — one shortcut press (number, moment, reset count); the re-export of Stop (`cue_domain::selection`: why a press's work ended early); Board — the marks, written by the reducer and read by workers; Press::now — a press for a click; Press::stopped / release_time — the checks a feature uses (through the installed `Shared`); wake_waiters — a cancel wakes every clipboard wait.
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
+
+pub use cue_domain::selection::Stop;
 
 use super::shared::global;
 use crate::lock::lock;
@@ -18,14 +20,6 @@ pub struct Press {
     pub id: u64,
     pub at: Instant,
     resets: u64,
-}
-
-/// Why a press's work ended early: Escape, the same shortcut pressed again, or the key state was reset (lock, resume, desktop change, a full queue).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stop {
-    Escape,
-    Repress,
-    Reset,
 }
 
 /// What the reducer has marked so far.

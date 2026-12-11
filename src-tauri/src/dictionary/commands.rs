@@ -5,7 +5,7 @@
 use serde::Serialize;
 use tauri::{AppHandle, Window};
 
-use super::book::{Entry, Hit};
+use super::book::{Entry, Hit, HITS};
 use super::label::id_of;
 use super::state::{Download, Mode};
 use super::{catalog, dismiss_if, installed_book, saved, send, state, window};
@@ -13,8 +13,6 @@ use crate::placement::{self, Placed, Request, Side};
 
 /// What a command answers to a page whose window is not the open one.
 const CLOSED: &str = "This window is closed.";
-/// The most hits a search returns to the page.
-const HITS: usize = 5;
 
 /// What the page learns from a placement: which side of the text it is on, where its arrow is along that edge, and the size it was given (smaller than asked when the work area is small: the page scrolls inside).
 #[derive(Serialize)]

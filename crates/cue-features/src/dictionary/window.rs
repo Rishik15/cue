@@ -1,12 +1,12 @@
 //! File: crates/cue-features/src/dictionary/window.rs
-//! Purpose: The dictionary's window as the resident app knows it: Tauri's own lifecycle (`cue_lib`'s `dictionary/state.rs`: one lookup or window up, what it is opened on handed over once, on the later of "ready" and the decision) over a window shown by the window process, which gets ready at the press while the selection is still read. Added here is only what the process brings: every message about the window names its surface's generation, and one of an older surface changes nothing; and the Search window reads Escape itself only from the moment its process says it has the keyboard, so until then Escape still drops the open.
+//! Purpose: The dictionary's window as the resident app knows it: Tauri's own lifecycle (`cue_domain`'s `dictionary/state.rs`: one lookup or window up, what it is opened on handed over once, on the later of "ready" and the decision) over a window shown by the window process, which gets ready at the press while the selection is still read. Added here is only what the process brings: every message about the window names its surface's generation, and one of an older surface changes nothing; and the Search window reads Escape itself only from the moment its process says it has the keyboard, so until then Escape still drops the open.
 //! Contents: Opening — what the session does not hold; Window — press / opened / ready / decided / focused / ended / close, and what the keys need to know (is_up / card / reads_escape); tests.
 
 use std::time::{Instant, SystemTime};
 
 use cue_domain::blur::Focus;
+use cue_domain::dictionary::state::{Mode, Phase, Press as Action, Session, State};
 use cue_domain::placement::Anchor;
-use cue_lib::host::dictionary::{Action, Mode, Phase, Session, State};
 use cue_process::surface::Show;
 
 /// What a window opens on beside its session: the Card's word (None: the Search window) and the moment of the press, on the one clock both processes share.

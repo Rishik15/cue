@@ -5,8 +5,8 @@
 use rusqlite::Connection;
 
 use super::book::Entry;
-use super::pack::{self, Block, Sense};
 use super::words::{self, Saved};
+use cue_data::dictionary::pack::{self, Block, Sense};
 
 /// A selection becomes a lower-case key only when it is a word or a short phrase.
 #[test]
@@ -110,7 +110,7 @@ fn the_lookup_list_keeps_only_the_newest_five_hundred() {
 #[test]
 fn a_lookup_whose_window_left_the_front_opens_nothing() {
     use super::flow::proceed;
-    use super::lookup::Picked;
+    use cue_domain::dictionary::picked::Picked;
     let word = || Picked::Word("serene".into());
     assert!(proceed(Picked::Nothing, true, false).is_none());
     assert!(proceed(word(), true, false).is_none());
