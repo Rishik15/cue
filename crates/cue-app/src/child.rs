@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/child.rs
 //! Purpose: What runs in the window process (`surface::run`): GPUI loaded once and headless while no window is up, then one window after another, each built when Cue asks for it and destroyed on close with everything it held. It reads the packs and Looked Up itself and owns everything a window does. A window's own reasons to close (a click away, Escape, the keyboard lost) and Cue's arrive on one queue, each naming the window it means.
-//! Contents: FONTS / prepare — the kit and the bundled Inter faces; kit — the dev Kit window alone; ASKS / asks / send / close — the queue; Tell / Child / tell — the way back to Cue and the window up; start / run_asks / handle — the process's events; gone / dismiss — the end of a window; Content / load — what the dictionary's window shows; open / open_kit / open_dictionary — open one; WRITES / record / finish_writes — the Looked Up writes the process waits for; tests.
+//! Contents: FONTS / prepare — the kit and the bundled Inter faces; kit — the dev Kit window alone; ASKS / asks / send / close — the queue; Tell / Child / tell — the way back to Cue and the window up; start / run_asks / handle — the process's events; LATE / gone / faded / dismiss — the end of a window; Content / load — what the dictionary's window shows; open / open_kit / open_dictionary — open one; WRITES / record / finish_writes — the Looked Up writes the process waits for; tests.
 //! shortcut: the settings (a window's theme among them) are read once, at the process's start; send the theme in `Show` once Cue can change settings while it runs.
 
 use std::borrow::Cow;
@@ -130,7 +130,10 @@ fn handle(id: u64, ask: Ask, cx: &mut App) {
     }
 }
 
-/// Ends window `id` if it is the one up. Cue is told first, as Tauri's `dismiss` retires its state before it destroys the window, so a press or the tray's Open Search right after opens a new one: an open still reading its words is dropped, so nothing shows after it, and its window is destroyed with all it holds; a window on the screen takes no more input and is destroyed once it has faded out (a window opened meanwhile replaces it at once). Inputs: the app and the generation.
+/// How long a closing window may take to draw its fade before it is destroyed anyway: far more than the fade, for a window Windows draws no frames of (a locked screen).
+const LATE: Duration = Duration::from_millis(5 * SURFACE_OUT.ms);
+
+/// Ends window `id` if it is the one up. Cue is told first, as Tauri's `dismiss` retires its state before it destroys the window, so a press or the tray's Open Search right after opens a new one: an open still reading its words is dropped, so nothing shows after it, and its window is destroyed with all it holds; a window on the screen takes no more input and is destroyed once its last faded frame was drawn (`faded`), or after `LATE` (a window opened meanwhile replaces it at once). Inputs: the app and the generation.
 pub fn gone(cx: &mut App, id: u64) {
     if cx.global_mut::<Child>().up.take_if(|(up, _)| *up == id).is_none() {
         return;
@@ -140,15 +143,20 @@ pub fn gone(cx: &mut App, id: u64) {
         return window_host::close(cx);
     }
     cx.spawn(async move |cx| {
-        cx.background_executor().timer(Duration::from_millis(SURFACE_OUT.ms)).await;
-        cx.update(|cx| {
-            window_host::close_if(cx, id);
-            if cx.global::<Child>().up.is_none() {
-                window_host::headless_when_empty(cx);
-            }
-        });
+        cx.background_executor().timer(LATE).await;
+        cx.update(|cx| faded(cx, id));
     })
     .detach();
+}
+
+/// Destroys window `id`, whose fade is over, once the current update ends (it may be one of its own), and lets GPUI go headless when no window is coming; nothing when it is already gone. Inputs: the app and the generation.
+pub fn faded(cx: &mut App, id: u64) {
+    cx.defer(move |cx| {
+        window_host::close_if(cx, id);
+        if cx.global::<Child>().up.is_none() {
+            window_host::headless_when_empty(cx);
+        }
+    });
 }
 
 /// Ends window `id` from one of its own handlers, as soon as GPUI has finished with the event, so no later key or answer still finds it open. Inputs: the app and the generation.
@@ -236,7 +244,7 @@ pub mod tests {
 
     use gpui_kit::{AnyWindowHandle, Empty, TestAppContext};
 
-    use super::{gone, handle, window_host, Ask, Child, SURFACE_OUT};
+    use super::{faded, gone, handle, window_host, Ask, Child, LATE};
 
     /// What became of the windows, in order.
     pub type Log = Rc<RefCell<Vec<String>>>;
@@ -276,7 +284,7 @@ pub mod tests {
         cx.run_until_parked();
     }
 
-    /// Cue is told of a close at once, and once however often it is closed; the window stays for its fade and is destroyed when that ends.
+    /// Cue is told of a close at once, and once however often it is closed; the window stays until its fade was drawn, and one that draws none is destroyed in the end.
     #[gpui_kit::test]
     fn a_closed_window_is_told_then_fades_then_is_destroyed(cx: &mut TestAppContext) {
         let log = process(cx);
@@ -284,7 +292,7 @@ pub mod tests {
         cx.update(|cx| gone(cx, 3));
         assert_eq!(*log.borrow(), ["3 Closed"]);
         cx.update(|cx| gone(cx, 3));
-        pass(cx, SURFACE_OUT.ms - 1);
+        pass(cx, LATE.as_millis() as u64 - 1);
         assert_eq!((cx.windows().len(), log.borrow().len()), (1, 1));
         assert!(cx.update(|cx| window_host::leaving(cx, 3)));
         pass(cx, 1);
@@ -299,7 +307,7 @@ pub mod tests {
         let log = process(cx);
         open(cx, 3);
         cx.update(|cx| gone(cx, 3));
-        pass(cx, SURFACE_OUT.ms / 2);
+        pass(cx, 40);
         cx.update(|cx| handle(4, Ask::Prepare, cx));
         assert_eq!((cx.windows().len(), log.borrow().join(",")), (1, "3 Closed,4 Ready".into()));
         open(cx, 4);
@@ -308,7 +316,7 @@ pub mod tests {
         assert_eq!((cx.windows().len(), log.borrow().join(",")), (1, "3 Closed,4 Ready,destroyed".into()));
         assert!(!cx.update(|cx| window_host::leaving(cx, 4)));
         cx.update(|cx| gone(cx, 4));
-        pass(cx, 1000);
+        cx.update(|cx| faded(cx, 4));
         assert_eq!((cx.windows().len(), log.borrow().join(",")), (0, "3 Closed,4 Ready,destroyed,4 Closed,destroyed".into()));
     }
 

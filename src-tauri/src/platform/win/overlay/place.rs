@@ -5,9 +5,7 @@
 //! - anchor — top or bottom centre of that monitor's work area
 //! - blit — hand a canvas to the compositor
 //! - drew — report a drawing failure once
-//! - animations_on — the system animation setting
 
-use windows::core::BOOL;
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, SIZE};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -38,16 +36,6 @@ pub(super) fn anchor(h: i32, scale: f32, top: bool) -> (i32, i32) {
     let work = here().work;
     let y = if top { work.top + (TOP_GAP * scale) as i32 } else { work.bottom - h - (BOTTOM_GAP * scale) as i32 };
     ((work.left + work.right) / 2, y)
-}
-
-/// Whether the system lets windows animate (Settings, Accessibility, Visual effects, Animation effects). Read afresh each time the pill opens. Return: true when it cannot be read.
-///
-/// Safety: `on` is a valid BOOL out-parameter of the size the query writes.
-pub(super) fn animations_on() -> bool {
-    let mut on = BOOL(1);
-    let read =
-        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
-    read.is_err() || on.as_bool()
 }
 
 /// Whether the last drawing attempt failed; the user is told once per run of failures, because telling them goes through this same pill.

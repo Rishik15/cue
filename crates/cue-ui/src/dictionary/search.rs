@@ -1,20 +1,20 @@
 //! File: crates/cue-ui/src/dictionary/search.rs
 //! Purpose: How the Search window draws, after `LookupField.tsx`, `LookupRows.tsx`, `DictPreview.tsx`, `LookupNote.tsx` and `LookupFooter.tsx`, from typed view data (`Search`), in the approved design's sizes (dip); a row's pointer and click come back as an `Intent`. The field is a recessed well inset 8 from the top and sides, its corners concentric with the window's. Under it everything keeps a 12 gutter: row fills and hairlines run x = 12..398, every text starts at x = 20 and the part of speech and the footer's last key end at x = 390, and the list's 4 wide thumb is centred in the right gutter. The "Recent" label and 36 high rows scroll 100 a wheel notch, with 28 fades of the card colour at an edge with more rows beyond it; the highlighted match's preview stands under the list; then the 40 high footer with its first action in ink.
-//! Contents: Intent / OnIntent — what a row reports; Row / Preview / Results / Page / Search — the view data; WELL / GUTTER / PAD / TEXT — the insets; THUMB / THUMB_IN — the list's thumb; search — the surface content; field; body; list_fade; scrollbar — the results' scrollbar; reveal / revealed — a highlighted row kept whole and clear of the fades; RESULTS_NOTCH / results; rows; row; pos; preview; note; hairline; footer; cap; tests.
+//! Contents: Intent / OnIntent — what a row reports; Row / Preview / Results / Page / Search — the view data; WELL / GUTTER / PAD / TEXT — the insets; THUMB / THUMB_IN — the list's thumb; search — the surface content; field; body; reveal / revealed — a highlighted row kept whole and clear of the fades; RESULTS_NOTCH / results; rows; row; pos; preview; note; hairline; footer; cap; tests.
 
 use std::rc::Rc;
 
 use gpui_kit::base::input::{Input, InputState};
-use gpui_kit::base::{h_flex, v_flex, Scrollbar, ScrollbarMode};
+use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    canvas, div, point, px, AnyElement, App, Div, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    ScrollHandle, StatefulInteractiveElement, Styled, Window,
+    div, point, px, AnyElement, App, Div, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, ScrollHandle,
+    StatefulInteractiveElement, Styled, Window,
 };
 
-use super::entry::{band, beyond, entry, level, wheel, Entry, FADE};
+use super::entry::{entry, fades, level, scrollbar, wheel, Entry, FADE};
 use super::surface::{MARGIN, RADIUS, SEARCH};
-use crate::glyphs::{icon, magnifier, Icon};
+use crate::glyphs::{icon, Icon};
 use crate::kit::shadow;
 use crate::motion::{animate, ROW};
 use crate::theme::Palette;
@@ -99,7 +99,7 @@ pub fn search(s: Search, on: OnIntent, window: &mut Window, cx: &mut App) -> Div
         .child(footer(p, entry_page))
 }
 
-/// The field: a 36 high recessed well with the magnifier on the text column and the kit's Input in 16/24. GPUI's blur is the shadow's sigma, so the design's 2 is 1. Input: the palette and the field's state. Return: the element.
+/// The field: a 36 high recessed well with the magnifier on the text column and the kit's Input in 16/24. GPUI's blur is the shadow's sigma, so the design's 2 is 1, and it paints the first shadow lowest (CSS the last). Input: the palette and the field's state. Return: the element.
 fn field(p: &Palette, input: &Entity<InputState>) -> Div {
     h_flex()
         .h(px(36.0))
@@ -109,10 +109,10 @@ fn field(p: &Palette, input: &Entity<InputState>) -> Div {
         .gap(px(12.0))
         .rounded(px(RADIUS - WELL))
         .bg(p.well)
-        .shadow(vec![shadow(p.line, 0.0, 0.0, 1.0, true), shadow(p.well_shadow, 1.0, 1.0, 0.0, true)])
+        .shadow(vec![shadow(p.well_shadow, 1.0, 1.0, 0.0, true), shadow(p.line, 0.0, 0.0, 1.0, true)])
         .text_size(px(16.0))
         .line_height(px(24.0))
-        .child(magnifier(p.muted))
+        .child(icon(Icon::Magnifier, p.muted))
         .child(div().debug_selector(|| "field-text".into()).flex_1().min_w_0().child(Input::new(input)))
 }
 
@@ -143,38 +143,10 @@ fn body(
         .flex_1()
         .min_h_0()
         .child(column)
-        .child(list_fade(p.card, list))
+        .child(fades(p.card, list, 0.0, 0.0))
         .child(wheel(list, RESULTS_NOTCH))
-        .child(scrollbar(p, list));
+        .child(scrollbar("results-scrollbar", p, list, (THUMB, THUMB_IN)));
     stage.child(listed).children(under).into_any_element()
-}
-
-/// The 28 dip fades of the card colour over the results' edges with more rows beyond them (none when they fit), across the whole width and under the scrollbar; square, since the footer is below. Decided when painted, from this frame's layout. Input: the card colour and the results' scroll handle. Return: the overlay.
-pub(crate) fn list_fade(card: Hsla, list: &ScrollHandle) -> impl IntoElement {
-    let list = list.clone();
-    canvas(
-        |_, _, _| {},
-        move |bounds, (), window, _| {
-            let (above, below) = beyond(-f32::from(list.offset().y), f32::from(list.max_offset().y));
-            for (at_top, shown) in [(true, above), (false, below)] {
-                if shown {
-                    window.paint_quad(band(bounds, bounds.size.width, at_top, card, (0.0, 0.0)));
-                }
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
-}
-
-/// The results' scrollbar: a round thumb `THUMB` wide, `THUMB_IN` from the right edge and from each end, shown only while the results are taller than their area (the kit hides it when they fit, as `overflow-y: auto`). Input: the palette and the results' scroll handle. Return: the overlay.
-fn scrollbar(p: &Palette, list: &ScrollHandle) -> Div {
-    let thumb = p.thumb;
-    div().absolute().inset_0().child(
-        Scrollbar::vertical(list).id("results-scrollbar").mode(ScrollbarMode::Always).viewport_from_layout().styles(move |s| {
-            s.track(|t| t.width(px(GUTTER))).thumb(move |t| t.bg(thumb).width(px(THUMB)).inset(px(THUMB_IN)).radius(px(THUMB / 2.0)))
-        }),
-    )
 }
 
 /// Scrolls the results the least that shows one of their items whole and clear of both fades (at least `FADE` from the area's top and bottom), from the last frame's layout; nothing before the first layout. Input: the results' scroll handle and the item's index among the column's children. Return: none.
@@ -332,7 +304,7 @@ fn footer(p: &Palette, entry: bool) -> Div {
         }))
 }
 
-/// One key cap: 20 dip high, at least 20 wide, 4 dip sides, radius 6, a 1 dip border, its text in 11/18. Input: the palette and the key, None for the Enter glyph. Return: the element.
+/// One key cap: 20 dip high, at least 20 wide, 4 dip sides, radius 6, a 1 dip border, its text in 11/18 italic. Input: the palette and the key, None for the Enter glyph. Return: the element.
 fn cap(p: &Palette, key: Option<&str>) -> Div {
     let cap = h_flex()
         .h(px(20.0))
@@ -343,6 +315,7 @@ fn cap(p: &Palette, key: Option<&str>) -> Div {
         .border_1()
         .border_color(p.cap_line)
         .text_size(px(11.0))
+        .italic()
         .line_height(px(18.0));
     match key {
         Some(key) => cap.child(key.to_owned()),
@@ -373,13 +346,13 @@ mod tests {
     }
 
     impl Render for Probe {
-        /// The production content in its production frame, fully shown.
+        /// The production content in its production frame, in its place.
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let rows = (0..20).map(|i| Row { word: format!("word {i}"), pos: "noun".into(), bold: 0 }).collect();
             let page = Page::Results(Results::Rows { recent: true, rows, sel: 1, preview: None });
             let view = Search { palette: &self.p, input: &self.input, page, scroll: &self.scroll, list: &self.list };
             let content = search(view, Rc::new(|_, _, _| {}), window, cx);
-            framed(&self.p, None, content, (1.0, 0.0))
+            framed(&self.p, None, content, 0.0)
         }
     }
 

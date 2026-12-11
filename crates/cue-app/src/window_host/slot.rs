@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/window_host/slot.rs
 //! Purpose: The WindowHost's decisions, free of GPUI and Win32 so they are tested on their own: what a window is (`WindowSpec`: its physical bounds from cue_domain's placement, its monitor, the window that must stay in front, how it activates and what closes it), the one window up under its generation (`Slot`), which callbacks may act on it (a stale generation never touches a replacement), whether its no-activate set-up held, whether it may be revealed, when its close may fade it out first and who gets the keyboard then, what a keyboard change or Tauri's focus request does under its close policy, and which display is the anchor's physical monitor.
-//! Contents: Activation, ClosePolicy, WindowSpec (card / search / ordinary / set_up); Stage / Up — the window up and how far along it is; Focus — what a keyboard change asks; Slot (with `cue_domain::blur::Focus` as `Held`) — put / take / take_if / take_where / keep_watch / revealable / revealed / leave / leaving / focus / took; hand_back — a closing window lets go of the keyboard; on_monitor; tests.
+//! Contents: Activation, ClosePolicy, WindowSpec (card / search / ordinary / set_up); Stage / Up — the window up and how far along it is; Focus — what a keyboard change asks; Slot (with `cue_domain::blur::Focus` as `Held`) — put / take / take_if / take_where / keep_watch / revealable / revealed / leave / leaving / drawn / opacity / focus / took; hand_back — a closing window lets go of the keyboard; on_monitor; tests.
 
 use cue_domain::blur::Focus as Held;
 use cue_domain::geometry::Rect;
@@ -65,7 +65,7 @@ pub enum Stage {
     Leaving,
 }
 
-/// The window up: its handle, its generation (the number of the open that built it), its spec, its click-away watch (dropping it removes the hooks), its stage and the window it was revealed over, with its process and thread then.
+/// The window up: its handle, its generation (the number of the open that built it), its spec, its click-away watch (dropping it removes the hooks), its stage, the window it was revealed over, with its process and thread then, and the opacity its picture was last drawn at (until it is drawn, that of the fading window it replaced).
 pub struct Up<W> {
     pub window: W,
     pub id: u64,
@@ -73,12 +73,13 @@ pub struct Up<W> {
     pub watch: Option<FrontWatch>,
     pub stage: Stage,
     pub back: Target,
+    pub opacity: f32,
 }
 
 impl<W> Up<W> {
     /// A window just built: hidden, no watch. Input: its handle, generation and spec. Return: the entry.
     pub fn new(window: W, id: u64, spec: WindowSpec) -> Self {
-        Up { window, id, spec, watch: None, stage: Stage::Hidden, back: Target::NONE }
+        Up { window, id, spec, watch: None, stage: Stage::Hidden, back: Target::NONE, opacity: 0.0 }
     }
 }
 
@@ -104,8 +105,11 @@ impl<W> Default for Slot<W> {
 }
 
 impl<W> Slot<W> {
-    /// Makes `up` the window up. Input: the entry. Return: the window it replaced, for the caller to destroy.
-    pub fn put(&mut self, up: Up<W>) -> Option<Up<W>> {
+    /// Makes `up` the window up; one that replaces a window on its way out fades in from where that one's picture was. Input: the entry. Return: the window it replaced, for the caller to destroy.
+    pub fn put(&mut self, mut up: Up<W>) -> Option<Up<W>> {
+        if let Some(old) = self.up.as_ref().filter(|old| old.stage == Stage::Leaving) {
+            up.opacity = old.opacity;
+        }
         self.up.replace(up)
     }
 
@@ -160,6 +164,18 @@ impl<W> Slot<W> {
     /// Whether window `id` is on its way out. Input: the generation. Return: the answer.
     pub fn leaving(&self, id: u64) -> bool {
         self.up.as_ref().is_some_and(|u| u.id == id && u.stage == Stage::Leaving)
+    }
+
+    /// Notes the opacity window `id`'s picture is drawn at. Input: the generation and the opacity.
+    pub fn drawn(&mut self, id: u64, opacity: f32) {
+        if let Some(up) = self.up.as_mut().filter(|u| u.id == id) {
+            up.opacity = opacity;
+        }
+    }
+
+    /// The opacity window `id` was last drawn at, or fades in from. Input: the generation. Return: it, 0 for a window no longer up.
+    pub fn opacity(&self, id: u64) -> f32 {
+        self.up.as_ref().filter(|u| u.id == id).map_or(0.0, |u| u.opacity)
     }
 
     /// Window `id` took or lost the keyboard: the first take while it is in front is its first real one (Cue is told, the click-away watch starts); active but not in front is a raise Windows refused, so it changes nothing and a later real take is still the first; a loss closes a focus-leaves window under Tauri's blur rule (`Focus::lost`: only after it held the keyboard and once it is no longer in front, so a passing loss while Windows settles the raise keeps it). A stale generation and a window on its way out are ignored. Input: the generation, whether it is active now and whether it is in front. Return: what to do.
@@ -277,6 +293,23 @@ mod tests {
         assert_eq!(slot.focus(3, false, false), Focus::Keep);
         assert_eq!(slot.put(Up::new(4, 4, WindowSpec::search(R, (R, 1.0), 7))).map(|u| u.id), Some(3));
         assert!(!slot.leaving(4));
+    }
+
+    /// Opened again while it fades out, the window's replacement starts from the opacity the old picture had; one that replaces a window that was not closing, or opens on an empty desktop, starts from nothing.
+    #[test]
+    fn a_reopen_starts_from_the_fading_opacity() {
+        let up = |id| Up::new(id, id, WindowSpec::search(R, (R, 1.0), 7));
+        let mut slot = search_up(3);
+        slot.revealed(3, Target::NONE);
+        slot.drawn(3, 1.0);
+        slot.leave(3);
+        slot.drawn(3, 0.4);
+        slot.drawn(2, 0.9);
+        assert_eq!(slot.opacity(3), 0.4);
+        slot.put(up(4));
+        assert_eq!((slot.opacity(3), slot.opacity(4)), (0.0, 0.4));
+        slot.put(up(5));
+        assert_eq!(slot.opacity(5), 0.0);
     }
 
     /// A closing window in front raises the app it was shown over and may fade; with no app, one whose handle another process took, or a raise Windows refuses, it still is in front and may not; one that lost the front raises nothing. Its input ends every time.

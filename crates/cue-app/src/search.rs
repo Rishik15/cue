@@ -284,7 +284,7 @@ impl Render for SearchView {
     /// The margin (a click there closes the window), holding the keys, then the surface fading in with the field, the page and the footer.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let id = self.id;
-        let shown = crate::popup::appear(id, self.shown, window, cx);
+        let below = crate::popup::appear(id, self.shown, window, cx);
         let listener = cx.listener(|this, intent: &Intent, window, cx| this.intent(*intent, window, cx));
         let content = search(
             Search { palette: &self.p, input: &self.input, page: self.page(), scroll: &self.scroll, list: &self.list },
@@ -292,7 +292,7 @@ impl Render for SearchView {
             window,
             cx,
         );
-        framed(&self.p, None, content, shown)
+        framed(&self.p, None, content, below)
             .key_context(CONTEXT)
             .track_focus(&self.page)
             .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, window, cx| this.activation(window, cx)))
@@ -309,7 +309,7 @@ impl Render for SearchView {
 mod tests {
     use std::path::Path;
     use std::sync::Arc;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use cue_data::dictionary::book::Book;
     use cue_data::dictionary::looked_up::{words_conn_in, Recent};
@@ -400,6 +400,46 @@ mod tests {
     #[gpui_kit::test]
     fn a_lost_keyboard_tells_cue_at_once(cx: &mut TestAppContext) {
         tells_cue_at_once(cx, |view, cx| view.update(cx, |v, cx| v.answer(Focus::Close, cx)));
+    }
+
+    /// Draws the next frame 16 ms on. Inputs: the window's context. Return: the opacity window 3 is drawn at.
+    fn frame(cx: &mut VisualTestContext) -> f32 {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        cx.update(|_, cx| window_host::opacity(cx, 3))
+    }
+
+    /// The window fades in from nothing and only ever up; closed half way it fades from where it is and only ever down, and is destroyed only after a frame was drawn at nothing.
+    #[gpui_kit::test]
+    fn the_fade_is_drawn_to_its_end_before_the_window_goes(cx: &mut TestAppContext) {
+        let (_, mut cx, log) = open(cx, no_pack());
+        let mut seen = vec![cx.update(|_, cx| window_host::opacity(cx, 3))];
+        seen.extend((0..3).map(|_| frame(&mut cx)));
+        assert!(seen[0] == 0.0 && seen[3] > 0.0 && seen[3] < 1.0 && seen.is_sorted(), "{seen:?}");
+        cx.update(|_, cx| child::dismiss(cx, 3));
+        cx.run_until_parked();
+        let mut last = seen[3];
+        while last > 0.0 {
+            let now = frame(&mut cx);
+            assert!(now <= last && cx.windows().len() == 1, "{now} after {last}");
+            last = now;
+        }
+        assert_eq!(*log.borrow(), ["3 Closed"]);
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        assert_eq!(*log.borrow(), ["3 Closed", "destroyed"]);
+    }
+
+    /// With Windows' animations off the window is there at once and gone at once.
+    #[gpui_kit::test]
+    fn reduced_motion_shows_and_closes_at_once(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let (_, mut cx, _) = open(cx, no_pack());
+        assert_eq!(frame(&mut cx), 1.0);
+        cx.update(|_, cx| child::dismiss(cx, 3));
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| window_host::opacity(cx, 3)), 0.0);
     }
 
     /// After Escape the window is still there to fade, but text, arrows, Enter and a click on a row do nothing.

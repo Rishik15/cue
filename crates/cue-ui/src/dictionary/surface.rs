@@ -1,6 +1,6 @@
 //! File: crates/cue-ui/src/dictionary/surface.rs
 //! Purpose: The dictionary window's surface as `src/ui/LookupSurface.tsx` draws it, in the approved design's sizes and shadow: the card colour, one radius for a Card and the Search window, a 1 dip ring and two soft drop shadows in the window's 16 dip transparent margin, and for a Card the soft notch (the macOS Look Up popover's wide shallow pointer) whose tip is at the word, 36 dip from the card's start edge.
-//! Contents: MARGIN / CARD_W / CARD_MAX_H / SEARCH / RADIUS — the transparent border, the two surfaces' sizes and their corner radius; Edge — which card edge carries the notch; NOTCH / notch_point — the notch outline in its 36 by 9 box and its place on an edge; paint_notch — draws it; framed — the window's content: the margin round the surface as far in as it is shown; surface — the card with its ring, shadows and notch; tests.
+//! Contents: MARGIN / CARD_W / CARD_MAX_H / SEARCH / RADIUS — the transparent border, the two surfaces' sizes and their corner radius; Edge — which card edge carries the notch; NOTCH / notch_point — the notch outline in its 36 by 9 box and its place on an edge; paint_notch — draws it; framed — the window's content: the margin round the surface; surface — the card with its ring, shadows and notch; tests.
 
 use gpui_kit::{canvas, div, point, px, Div, Hsla, ParentElement, PathBuilder, Pixels, Point, Styled, Window};
 
@@ -76,9 +76,9 @@ fn paint_notch((edge, arrow): (Edge, f32), origin: Point<Pixels>, size: (f32, f3
     }
 }
 
-/// The window's content: the transparent margin in Inter round the surface, as far in as it is shown. Input: the palette, the notch (a Card's), the card element holding the content, and the surface's opacity with how far it stands below its place (dip). Return: the element, for the view to add its keys and margin clicks to.
-pub fn framed(p: &Palette, notch: Option<(Edge, f32)>, content: Div, (shown, below): (f32, f32)) -> Div {
-    div().size_full().p(px(MARGIN)).font_family("Inter").child(surface(p, notch, content).opacity(shown).mt(px(below)))
+/// The window's content: the transparent margin in Inter round the surface. Input: the palette, the notch (a Card's), the card element holding the content, and how far the surface stands below its place while it comes or goes (dip). Return: the element, for the view to add its keys and margin clicks to.
+pub fn framed(p: &Palette, notch: Option<(Edge, f32)>, content: Div, below: f32) -> Div {
+    div().size_full().p(px(MARGIN)).font_family("Inter").child(surface(p, notch, content).mt(px(below)))
 }
 
 /// The surface: the card (its radius, colour and two drop shadows, children clipped to its corners' bounding rectangle), the 1 dip ring round it (a border of its own, since GPUI keeps a spread shadow's corners at the card's radius) and, for a Card, the notch over its edge. GPUI's blur is the shadow's sigma, half of the CSS blur, so the design's 2 and 12 are 1 and 6 here. Input: the palette, the notch (edge and offset in dip) and the card element holding the content. Return: the element, the card's size set by the caller.

@@ -5,7 +5,7 @@
 use gpui_kit::{div, px, Div, ParentElement, SharedString, Styled};
 
 use super::style::shadow;
-use crate::glyphs::magnifier;
+use crate::glyphs::{icon, Icon};
 use crate::tokens::Tokens;
 
 /// A search well showing `placeholder`. Input: the tokens and the placeholder. Return: the well.
@@ -24,6 +24,6 @@ pub fn search_well(t: &Tokens, placeholder: impl Into<SharedString>) -> Div {
         .border_color(t.line)
         .shadow(vec![shadow(t.drop, 1.0, 2.0, 0.0, true)])
         .text_color(t.muted)
-        .child(magnifier(t.muted))
+        .child(icon(Icon::Magnifier, t.muted))
         .child(div().flex_1().min_w_0().child(placeholder.into()))
 }

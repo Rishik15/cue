@@ -1,5 +1,5 @@
 //! File: crates/cue-ui/src/kit/scroll.rs
-//! Purpose: The plain scroll area: a fixed-height column that scrolls its rows, with a 4 dip scrollbar thumb 4 dip in from the right that exists only while the content overflows, and the dictionary's 28 dip fades (`dictionary::list_fade`) at the top and the bottom while more rows are beyond them.
+//! Purpose: The plain scroll area: a fixed-height column that scrolls its rows, with a 4 dip scrollbar thumb 4 dip in from the right that exists only while the content overflows, and the dictionary's 28 dip fades (`dictionary::fades`) at the top and the bottom while more rows are beyond them.
 //! Contents: ScrollArea — the component and its builder; ScrollArea::render; the laid-out fade test.
 
 use gpui_kit::base::{Scrollbar, ScrollbarMode};
@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 
 use super::style::{LIST_INSET, TEXT_COLUMN};
-use crate::dictionary::list_fade;
+use crate::dictionary::fades;
 use crate::tokens::Tokens;
 
 /// A plain scroll area: its id, its scroll handle, its height, its rows and the tokens.
@@ -59,7 +59,7 @@ impl RenderOnce for ScrollArea {
             .relative()
             .h(px(self.height))
             .child(column)
-            .child(list_fade(self.tokens.card, &self.handle))
+            .child(fades(self.tokens.card, &self.handle, 0.0, 0.0))
             .child(div().absolute().inset_0().child(bar))
     }
 }

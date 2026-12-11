@@ -26,9 +26,9 @@ use super::host::register_class;
 use super::palette::{resolve, Palette};
 use canvas::{Canvas, Frame, BASE_WIDTH, HEIGHT};
 use caption::Caption;
-use cue_platform::system_uses_dark_theme;
+use cue_platform::{animations_on, system_uses_dark_theme};
 use mailbox::{notice_text, owner, take_captions, theme, CAPTION, DISMISS, HIDE, HOST, NOTICE, SHOW};
-use place::{anchor, animations_on, blit, drew, scale_here};
+use place::{anchor, blit, drew, scale_here};
 
 /// The widest the pill grows for a caption; longer speech scrolls under the left fade.
 const MAX_WIDTH: f32 = 680.0;

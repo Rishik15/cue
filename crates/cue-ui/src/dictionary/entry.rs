@@ -1,15 +1,15 @@
 //! File: crates/cue-ui/src/dictionary/entry.rs
-//! Purpose: A word's entry as `src/ui/DictCard.tsx` lays it out, in the approved sizes (dip), shared by the Card and the Search window's entry page: a title pinned at the top ("Dictionary", or "<Language> - English"; 16/24, ink softened toward muted) with a 1.5 hairline through the middle of its capitals, then the scrolling entry (`LookupScroll.tsx`): each word 16/24 semibold with its part of speech beside it (12 muted italic), meanings 14/20 behind a 20 indent with their number (12 muted, only when there are several), examples 12/16 italic muted. Gaps: title 16 top and 12 under, its hairline 8 after it, 4 after a head, 4 before an example, 12 after each meaning, 8 more before a further part of speech; paddings 20 sides and bottom. A 2 dip thumb 7 in from the right edge, drawn only while the entry overflows, 40 a wheel notch, and 28 fades of the card colour at an edge with more text beyond it, whose corners follow the surface's rounded corner where the entry meets it (GPUI clips children to a rectangle only).
-//! Contents: Entry / Block / Sense — the entry as the view takes it; title — the title for a pack's language; entry — the title and the scrolling entry; INTER_DROP / level — two sizes of text on one baseline; head — a section's head; sense — one numbered meaning; NOTCH / scroll_by — the fixed scroll step; FADE / GUTTER / beyond / band_corners / band — a band's visibility, corners and quad; fades — the 28 dip bands, painted from this frame's layout; wheel — the fixed step a wheel notch; TRACK_CUT / Track — the scroll as the shorter track sees it; INSET / scrollbar — the kit's thumb in the native card's look; tests.
+//! Purpose: A word's entry as `src/ui/DictCard.tsx` lays it out, in the approved sizes (dip), shared by the Card and the Search window's entry page: a title pinned at the top ("Dictionary", or "<Language> - English"; 16/24, ink softened toward muted) with a 1.5 hairline through the middle of its capitals, then the scrolling entry (`LookupScroll.tsx`): each word 16/24 semibold with its part of speech beside it (12 muted italic), meanings 14/20 behind a 20 indent with their number (12 muted, only when there are several), examples 12/16 italic muted. Gaps: title 16 top and 12 under, its hairline 8 after it, 4 after a head, 4 before an example, 12 after each meaning and so before a further part of speech; paddings 20 sides and bottom. A 2 dip round thumb 7 in from the right edge and 4 from each end, drawn only while the entry overflows, 40 a wheel notch, and 28 fades of the card colour at an edge with more text beyond it, whose corners follow the surface's rounded corner where the entry meets it (GPUI clips children to a rectangle only).
+//! Contents: Entry / Block / Sense — the entry as the view takes it; title — the title for a pack's language; entry — the title and the scrolling entry; INTER_DROP / level — two sizes of text on one baseline; head — a section's head; sense — one numbered meaning; NOTCH / scroll_by — the fixed scroll step; FADE / GUTTER / beyond / band_corners / band — a band's visibility, corners and quad; fades — the 28 dip bands, decided from this frame's layout, the list's too; wheel — the fixed step a wheel notch; THUMB_RIGHT / THUMB_END / scrollbar — the kit's thumb in the design's measures, the list's too; tests.
 
-use gpui_kit::base::{h_flex, v_flex, Scrollbar, ScrollbarHandle, ScrollbarMode};
-use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::base::{h_flex, v_flex, Scrollbar, ScrollbarMode};
 use gpui_kit::{
     canvas, div, fill, linear_color_stop, linear_gradient, point, px, size, AnyElement, Bounds, Corners, DispatchPhase, Div, FontWeight,
-    Hsla, InteractiveElement, IntoElement, PaintQuad, ParentElement, Pixels, Point, ScrollDelta, ScrollEvent, ScrollHandle, Size,
+    Hsla, InteractiveElement, IntoElement, PaintQuad, ParentElement, Pixels, ScrollDelta, ScrollEvent, ScrollHandle,
     StatefulInteractiveElement, Styled,
 };
 
+use crate::motion::{animate, FADE as FADING};
 use crate::theme::Palette;
 
 /// A word's entry as the view draws it: the language of the pack that has it and its blocks, one per part of speech.
@@ -56,10 +56,7 @@ pub fn entry(p: &Palette, e: &Entry, scroll: &ScrollHandle, corner: f32) -> Div 
     let blocks = e.blocks.iter().enumerate().map(|(i, block)| {
         let word = (i == 0 || e.blocks[i - 1].word != block.word).then_some(block.word.as_str());
         let many = block.senses.len() > 1;
-        v_flex()
-            .when(i > 0, |d| d.mt(px(8.0)))
-            .child(head(p, word, block))
-            .children(block.senses.iter().enumerate().map(|(n, s)| sense(p, many.then_some(n + 1), s)))
+        v_flex().child(head(p, word, block)).children(block.senses.iter().enumerate().map(|(n, s)| sense(p, many.then_some(n + 1), s)))
     });
     let area = div()
         .id("entry-scroll")
@@ -73,9 +70,9 @@ pub fn entry(p: &Palette, e: &Entry, scroll: &ScrollHandle, corner: f32) -> Div 
         .flex_auto()
         .min_h_0()
         .child(area)
-        .child(fades(p.card, scroll, corner))
+        .child(fades(p.card, scroll, GUTTER, corner))
         .child(wheel(scroll, NOTCH))
-        .child(scrollbar(p, scroll));
+        .child(scrollbar("entry-scrollbar", p, scroll, (2.0, THUMB_RIGHT)));
     v_flex().flex_auto().min_h_0().child(heading).child(frame)
 }
 
@@ -114,7 +111,7 @@ fn head(p: &Palette, word: Option<&str>, block: &Block) -> AnyElement {
         .into_any_element()
 }
 
-/// One meaning: its number centred in the 20 dip indent on the gloss's first baseline (none when it is the only one), the gloss in 14/20 and the example under it in 12/16 italic muted. Input: the palette, the number and the sense. Return: the element.
+/// One meaning: its number centred in the 20 dip indent, 12/20 (none when it is the only one), the gloss in 14/20 and the example under it in 12/16 italic muted. Input: the palette, the number and the sense. Return: the element.
 fn sense(p: &Palette, number: Option<usize>, s: &Sense) -> Div {
     let number = div()
         .w(px(20.0))
@@ -122,7 +119,7 @@ fn sense(p: &Palette, number: Option<usize>, s: &Sense) -> Div {
         .flex_none()
         .text_center()
         .text_size(px(12.0))
-        .line_height(px(level(12.0, (14.0, 20.0))))
+        .line_height(px(20.0))
         .text_color(p.muted)
         .child(number.map(|n| n.to_string()).unwrap_or_default());
     let example = s
@@ -175,19 +172,21 @@ pub(crate) fn band(bounds: Bounds<Pixels>, width: Pixels, top: bool, colour: Hsl
     .corner_radii(corners)
 }
 
-/// The frame's overlay: the 28 dip bands of the card colour over the text at an edge with more text beyond it, left clear of the 12 dip right edge where the thumb runs (`.lookup-frame`). The bottom band's corners follow the surface corner under it (`corner`); the top band always sits under the title row, so its corners stay square. The bands are decided when they are painted, from the scroll area laid out in this same frame (it is laid out before this overlay), so they are right on the very first frame and as it scrolls. Input: the card colour, the scroll handle and the bottom-left surface radius. Return: the overlay.
-fn fades(card: Hsla, scroll: &ScrollHandle, corner: f32) -> impl IntoElement {
+/// The overlay of a scroll area's two fades: 28 dip bands of the card colour over the content at an edge with more of it beyond, coming and going over 120 ms. Which edges have more is read once the area is laid out (before this overlay, in the same frame), so they are right on the very first frame and as it scrolls. The bands stop `gutter` short of the right edge; the bottom one's corners follow the surface corner under it, the top one always sits under another row, so its corners stay square. Input: the card colour, the area's scroll handle, the gutter and the bottom-left surface radius. Return: the overlay.
+pub(crate) fn fades(card: Hsla, scroll: &ScrollHandle, gutter: f32, corner: f32) -> impl IntoElement {
     let scroll = scroll.clone();
     canvas(
-        |_, _, _| {},
-        move |bounds, (), window, _| {
+        move |_, window, cx| {
             let (above, below) = beyond(-f32::from(scroll.offset().y), f32::from(scroll.max_offset().y));
-            let width = bounds.size.width - px(GUTTER);
-            if above {
-                window.paint_quad(band(bounds, width, true, card, (0.0, 0.0)));
-            }
-            if below {
-                window.paint_quad(band(bounds, width, false, card, band_corners(corner, GUTTER)));
+            let mut shown = |name: &'static str, on: bool| animate(name, f32::from(u8::from(on)), FADING, window, cx);
+            (shown("fade-top", above), shown("fade-bottom", below))
+        },
+        move |bounds, (above, below), window, _| {
+            let width = bounds.size.width - px(gutter);
+            for (top, shown, corners) in [(true, above, (0.0, 0.0)), (false, below, band_corners(corner, gutter))] {
+                if shown > 0.0 {
+                    window.paint_quad(band(bounds, width, top, card.opacity(shown), corners));
+                }
             }
         },
     )
@@ -214,51 +213,19 @@ pub(crate) fn wheel(scroll: &ScrollHandle, notch: f32) -> impl IntoElement {
     .inset_0()
 }
 
-/// How far the scrollbar's track stops above the scroll area's bottom, in dip (its thumb then runs to 15 above it).
-const TRACK_CUT: f32 = 8.0;
+/// How far the thumb is in from the right edge, and from each end of the scroll area, in dip.
+const THUMB_RIGHT: f32 = 7.0;
+pub(crate) const THUMB_END: f32 = 4.0;
 
-/// How far the thumb is in from the right edge and from its track's ends, in dip.
-const INSET: f32 = 7.0;
-
-/// The entry's scroll as its scrollbar sees it: the track is `TRACK_CUT` shorter than the scroll area, so the content and the viewport are both counted that much shorter. The kit hides the bar when the content is no taller than its track; counted whole, content that fits (as tall as the area) would still be taller than the shorter track and the bar would show.
-#[derive(Clone)]
-struct Track(ScrollHandle);
-
-impl ScrollbarHandle for Track {
-    /// The scroll area's bounds less the cut at the bottom. Return: the bounds.
-    fn viewport_bounds(&self) -> Bounds<Pixels> {
-        let mut bounds = self.0.bounds();
-        bounds.size.height -= px(TRACK_CUT);
-        bounds
-    }
-
-    /// The scroll offset. Return: the offset.
-    fn offset(&self) -> Point<Pixels> {
-        self.0.offset()
-    }
-
-    /// Scrolls to an offset. Input: the offset.
-    fn set_offset(&self, offset: Point<Pixels>) {
-        self.0.set_offset(offset);
-    }
-
-    /// The content's size less the cut, read live from this frame's layout. Return: the size.
-    fn content_size(&self) -> Size<Pixels> {
-        let (view, max) = (self.0.bounds().size, self.0.max_offset());
-        size(view.width + max.x, view.height + max.y - px(TRACK_CUT))
-    }
-}
-
-/// The kit's vertical scrollbar in the native card's look: a 2 dip thumb of the muted colour over the card, `INSET` in from the right edge, at least 24 tall, running 7 dip under the title to 15 dip above the bottom (`.lookup-scroll` track margin), shown only while the entry is taller than its area (as the webview's `overflow-y: auto`; no track or thumb when it fits). The kit takes the inset off both ends of the thumb after its minimum, so the minimum is 24 plus both insets and the track reaches 7 dip past each painted end. Input: the palette and the scroll handle. Return: the overlay.
-fn scrollbar(p: &Palette, scroll: &ScrollHandle) -> Div {
+/// A scrollbar with a thumb of the palette's colour in the design's measures, shown only while the content is taller than its area (the kit hides it when it fits, as `overflow-y: auto`). The kit keeps one inset for the side and both ends and takes it off both ends of the thumb after its minimum, so the side's difference moves the whole overlay and the minimum is the design's 24 plus both ends; the thumb is 8 dip shorter than the design's between the same ends. Input: the element's name, the palette, the scroll handle, and the thumb's width with how far it is in from the right edge. Return: the overlay.
+pub(crate) fn scrollbar(id: &'static str, p: &Palette, scroll: &ScrollHandle, (width, right): (f32, f32)) -> Div {
     let thumb = p.thumb;
-    div().absolute().top_0().bottom(px(TRACK_CUT)).left_0().right_0().child(
-        Scrollbar::vertical(&Track(scroll.clone())).id("entry-scrollbar").mode(ScrollbarMode::Always).viewport_from_layout().styles(
-            move |s| {
-                s.track(|t| t.width(px(16.0)))
-                    .thumb(move |t| t.bg(thumb).width(px(2.0)).inset(px(INSET)).radius(px(0.0)).min_length(px(24.0 + 2.0 * INSET)))
-            },
-        ),
+    div().absolute().top_0().bottom_0().left_0().right(px(right - THUMB_END)).child(
+        Scrollbar::vertical(scroll).id(id).mode(ScrollbarMode::Always).viewport_from_layout().styles(move |s| {
+            s.track(|t| t.width(px(2.0 * THUMB_END + width))).thumb(move |t| {
+                t.bg(thumb).width(px(width)).inset(px(THUMB_END)).radius(px(width / 2.0)).min_length(px(24.0 + 2.0 * THUMB_END))
+            })
+        }),
     )
 }
 

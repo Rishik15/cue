@@ -77,16 +77,16 @@ impl CardView {
 }
 
 impl Render for CardView {
-    /// The margin, then the surface fading in once placed; until then it is laid out invisibly and measured.
+    /// The margin, then the surface fading in once placed; until then its window is hidden, and it is laid out and measured.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = appear(self.id, self.shown, window, cx);
+        let below = appear(self.id, self.shown, window, cx);
         let view = cx.entity().downgrade();
         let content = card(&self.p, &self.view, &self.scroll, move |bounds, window, cx| {
             window.defer(cx, move |window, cx| {
                 let _ = view.update(cx, |card, cx| card.settle(bounds.size.height, window, cx));
             });
         });
-        framed(&self.p, self.notch, content, shown)
+        framed(&self.p, self.notch, content, below)
     }
 }
 

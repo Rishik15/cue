@@ -1,6 +1,6 @@
 //! File: crates/cue-ui/src/glyphs.rs
-//! Purpose: The line icons, drawn as stroked paths at 1:1 so their strokes keep the design's weight: the Search window's 16 dip magnifier (1.6 stroke, `LookupField.tsx`, its lens on the box's left edge); and the round-capped icons of the kit (Artifact v19) and the Search window's footer: chevron, reset, search, microphone, warning and the 12 dip Enter (lucide `corner-down-left`).
-//! Contents: Seg / K — an outline's pieces; magnifier; Icon / icon — the kit's icons; outline — an icon's pieces; stroke — paints one stroked outline in a box.
+//! Purpose: The round-capped line icons, drawn as stroked paths at 1:1 so their strokes keep the design's weight: the kit's (Artifact v19) chevron, reset, search, microphone and warning; and the Search window's 16 dip magnifier and 12 dip Enter (lucide `corner-down-left`), as its own Artifact draws them.
+//! Contents: Seg — an outline's pieces; Icon / icon — the kit's icons; outline — an icon's pieces; stroke — paints one stroked outline in a box.
 
 use gpui_kit::{
     canvas, point, px, Bounds, Hsla, IntoElement, LineCap, LineJoin, PathBuilder, PathStyle, Pixels, Point, StrokeOptions, Styled, Window,
@@ -16,34 +16,6 @@ enum Seg {
     Z,
 }
 
-/// A circle's control distance for a quarter arc as a cubic curve, per unit of radius.
-const K: f32 = 0.552_284_8;
-
-/// The 16 dip magnifier: a 4.5 radius lens and its handle from 3.5 to 7 past the lens centre on the diagonal, drawn so the lens stroke's outer edge sits on the box's left side (the field's text column) rather than 1.7 dip inside it. Input: the colour. Return: the element.
-pub fn magnifier(color: Hsla) -> impl IntoElement {
-    let (r, width) = (4.5, 1.6);
-    let c = r + width / 2.0;
-    let (x, y) = (c, 7.0);
-    let k = K * r;
-    let lens = [
-        Seg::M(x + r, y),
-        Seg::C([x + r, y + k, x + k, y + r, x, y + r]),
-        Seg::C([x - k, y + r, x - r, y + k, x - r, y]),
-        Seg::C([x - r, y - k, x - k, y - r, x, y - r]),
-        Seg::C([x + k, y - r, x + r, y - k, x + r, y]),
-    ];
-    let handle = [Seg::M(x + 3.5, y + 3.5), Seg::L(x + 7.0, y + 7.0)];
-    canvas(
-        |_, _, _| {},
-        move |b, (), w, _| {
-            stroke(&lens, b, (1.0, width, false), color, (0.0, w));
-            stroke(&handle, b, (1.0, width, false), color, (0.0, w));
-        },
-    )
-    .size(px(16.0))
-    .flex_none()
-}
-
 /// The kit's icons, each in its own square box (dip) with its own stroke, as the Artifact's SVGs draw them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
@@ -53,6 +25,7 @@ pub enum Icon {
     SearchBold,
     Mic,
     Warning,
+    Magnifier,
     Enter,
 }
 
@@ -62,7 +35,7 @@ fn metrics(icon: Icon) -> (f32, f32, f32) {
         Icon::Chevron | Icon::Reset | Icon::Search => (14.0, 1.5, 14.0),
         Icon::SearchBold => (14.0, 1.75, 14.0),
         Icon::Mic => (12.0, 1.25, 12.0),
-        Icon::Warning => (16.0, 1.5, 16.0),
+        Icon::Warning | Icon::Magnifier => (16.0, 1.5, 16.0),
         Icon::Enter => (12.0, 1.0, 24.0),
     }
 }
@@ -91,6 +64,11 @@ fn outline(icon: Icon) -> Vec<Seg> {
             L(6.0, 11.0),
         ],
         Icon::Warning => vec![M(8.0, 2.5), L(14.0, 13.0), L(2.0, 13.0), Z, M(8.0, 6.5), L(8.0, 9.5), M(8.0, 11.25), L(8.0, 11.26)],
+        Icon::Magnifier => {
+            let mut lens = circle(7.0, 7.0, 4.5);
+            lens.extend([M(10.5, 10.5), L(13.75, 13.75)]);
+            lens
+        }
         Icon::Enter => vec![
             M(9.0, 10.0),
             L(4.0, 15.0),
@@ -112,23 +90,18 @@ pub fn icon(which: Icon, color: Hsla) -> impl IntoElement {
 pub fn turned(which: Icon, color: Hsla, degrees: f32) -> impl IntoElement {
     let (side, width, units) = metrics(which);
     let segs = outline(which);
-    canvas(|_, _, _| {}, move |b, (), w, _| stroke(&segs, b, (side / units, width, true), color, (degrees, w))).size(px(side)).flex_none()
+    canvas(|_, _, _| {}, move |b, (), w, _| stroke(&segs, b, (side / units, width), color, (degrees, w))).size(px(side)).flex_none()
 }
 
-/// Paints one stroked outline in `bounds`. Input: the outline, the bounds, the scale of its units, the stroke width in dip and whether caps and joins are round, the colour, the turn about the box's centre in degrees and the window.
-fn stroke(segs: &[Seg], bounds: Bounds<Pixels>, (scale, width, round): (f32, f32, bool), color: Hsla, (turn, window): (f32, &mut Window)) {
+/// Paints one outline in a round-capped stroke in `bounds`. Input: the outline, the bounds, the scale of its units and the stroke width in dip, the colour, the turn about the box's centre in degrees and the window.
+fn stroke(segs: &[Seg], bounds: Bounds<Pixels>, (scale, width): (f32, f32), color: Hsla, (turn, window): (f32, &mut Window)) {
     let (sin, cos) = turn.to_radians().sin_cos();
     let half = f32::from(bounds.size.width) / 2.0;
     let at = |x: f32, y: f32| -> Point<Pixels> {
         let (dx, dy) = (x * scale - half, y * scale - half);
         point(bounds.origin.x + px(half + dx * cos - dy * sin), bounds.origin.y + px(half + dx * sin + dy * cos))
     };
-    let options = StrokeOptions {
-        line_width: width,
-        line_cap: if round { LineCap::Round } else { LineCap::Butt },
-        line_join: if round { LineJoin::Round } else { LineJoin::Miter },
-        ..StrokeOptions::default()
-    };
+    let options = StrokeOptions { line_width: width, line_cap: LineCap::Round, line_join: LineJoin::Round, ..StrokeOptions::default() };
     let mut path = PathBuilder::default().with_style(PathStyle::Stroke(options));
     for seg in segs {
         match *seg {

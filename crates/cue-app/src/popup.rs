@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/popup.rs
 //! Purpose: The dictionary's windows, a Card or the Search window, opened through the WindowHost beside their anchor and destroyed on close, so idle keeps no window, view or pack connection. Placement is cue_domain's (`placement`): sizes in dip become physical pixels at the anchor monitor's scale, and the window is the placed card grown by the transparent margin.
-//! Contents: phase — a timing line of a press; px_of / placed — the placement of a card of a size on an anchor; window_rect — the window round a placed card (a Card's click-away bounds); appear — how far in a window's surface is; open_card / open_search — build each through the host.
+//! Contents: phase — a timing line of a press; px_of / placed — the placement of a card of a size on an anchor; window_rect — the window round a placed card (a Card's click-away bounds); RISE / SINK / appear — how a window's surface comes and goes; open_card / open_search — build each through the host.
 
 use std::time::Instant;
 
@@ -18,8 +18,13 @@ use cue_ui::dictionary::{CARD_MAX_H, CARD_W, MARGIN, SEARCH};
 use cue_ui::motion::{animate, SURFACE_IN, SURFACE_OUT};
 
 use crate::card::CardView;
+use crate::child;
 use crate::search::SearchView;
 use crate::window_host::{self, WindowSpec};
+
+/// How far a window rises as it opens, and sinks as it closes (dip).
+const RISE: f32 = 4.0;
+const SINK: f32 = 2.0;
 
 /// A dip length as physical pixels at a scale. Input: the length and the scale. Return: the pixels, at least 1.
 pub fn px_of(dip: f32, scale: f32) -> i32 {
@@ -41,12 +46,25 @@ pub fn window_rect(p: &Placed, scale: f32) -> Rect {
     placement::grown(p.rect, px_of(MARGIN, scale))
 }
 
-/// How far in window `id`'s surface is: it fades in while it rises 4 dip to its place once shown, and fades out while it sinks 2 once the window is closing. GPUI scales no element, so the design's scale is left out. Input: the generation, whether it is shown, the window and the app. Return: the opacity and how far below its place it stands in dip, for `framed`.
-pub fn appear(id: u64, shown: bool, window: &mut Window, cx: &mut App) -> (f32, f32) {
-    let leaving = window_host::leaving(cx, id);
-    let (spec, travel) = if leaving { (SURFACE_OUT, 2.0) } else { (SURFACE_IN, 4.0) };
-    let at = animate("appear", f32::from(u8::from(shown && !leaving)), spec, window, cx);
-    (at, (1.0 - at) * travel)
+/// Fades window `id` and moves its surface as far as it has come: once shown it fades in (from the opacity of the fading window it replaced, if any) while its surface rises `RISE` to its place, and once closing it fades out while that sinks `SINK`, each from where it is on screen; a window faded out is ended after that last frame was drawn (`child::faded`). The compositor fades the window as one picture (`platform::fade`); the distance is whole device pixels, so everything in the surface moves as one. GPUI scales no element, so the design's scale is left out. Input: the generation, whether it is shown, the window and the app. Return: how far below its place the surface stands in dip, for `framed`.
+pub fn appear(id: u64, shown: bool, window: &mut Window, cx: &mut App) -> f32 {
+    let (leaving, start) = (window_host::leaving(cx, id), window_host::opacity(cx, id));
+    let (spec, opacity, below) = match (leaving, shown) {
+        (true, _) => (SURFACE_OUT, 0.0, SINK),
+        (false, true) => (SURFACE_IN, 1.0, 0.0),
+        (false, false) => (SURFACE_IN, start, RISE * (1.0 - start)),
+    };
+    let at = animate("appear", opacity, spec, window, cx);
+    let below = animate("rise", below, spec, window, cx);
+    if shown {
+        crate::platform::fade(window, at);
+        window_host::drawn(cx, id, at);
+    }
+    if leaving && at == 0.0 {
+        window.on_next_frame(move |_, cx| child::faded(cx, id));
+    }
+    let scale = window.scale_factor();
+    (below * scale).round() / scale
 }
 
 /// Logs how long after the press a step of an open was reached (`gpui: <step> at N ms`), so each phase of a press can be timed from the log. Input: the step and the moment of the press.
