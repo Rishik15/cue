@@ -4,7 +4,7 @@
 
 use gpui_kit::{Hsla, Rgba};
 
-use crate::theme::{hex, mix, over, resolve, themes, Rgb};
+use crate::theme::{hex, mix, over, resolve, themes, well, Rgb};
 
 /// The 3D key cap: the face, the lit top edge, the 1 dip ring, the darker solid side and the soft shadow under it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,7 +104,7 @@ const WHITE: Rgb = [1.0; 3];
 /// The Tokens of one variant. Input: whether it is dark, its roles and the derive percentage of a name. Return: the tokens.
 fn of(dark: bool, r: &Roles, derive: &dyn Fn(&str) -> f32) -> Tokens {
     let ink = r.ink;
-    let well = if dark { r.bg } else { mix(BLACK, r.bg, 0.04) };
+    let well = well(dark, r.bg);
     let tray = if dark { mix(ink, r.card, 0.12) } else { well };
     let (add, shadow) = if dark { ([0.37, 0.84, 0.54], 0.35) } else { ([0.06, 0.48, 0.23], 0.18) };
     Tokens {

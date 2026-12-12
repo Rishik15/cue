@@ -1,7 +1,7 @@
 /**
  * File: scripts/check/check-themes.mjs
  * Purpose: contrast gate for src/themes.json, run by `pnpm check`: every family in both modes, the GPUI search well's placeholder with them, and the note window's default light muted text, must keep text readable (WCAG 2.x ratios).
- * Contents: channel, luminance, ratio (WCAG contrast of two hex colours), hex, mix (accent tint), WELL (the GPUI search well's share of the card colour), RULES (what must reach which ratio), colour, label, the check loop that prints a table and exits 1 on any failure.
+ * Contents: channel, luminance, ratio (WCAG contrast of two hex colours), hex, mix (accent tint), WELL (how much black the GPUI search well adds to the window colour in a light theme), RULES (what must reach which ratio), colour, label, the check loop that prints a table and exits 1 on any failure.
  */
 import { readFileSync } from "node:fs";
 
@@ -25,8 +25,8 @@ const hex = (n) => Math.round(n).toString(16).padStart(2, "0");
 /** Mixes `top` over `base` at weight `t`, as the CSS color-mix does for the accent tints. @param {string} base #rrggbb @param {string} top #rrggbb @param {number} t weight 0-1 @returns {string} #rrggbb */
 const mix = (base, top, t) => "#" + [1, 3, 5].map((i) => hex(parseInt(base.slice(i, i + 2), 16) * (1 - t) + parseInt(top.slice(i, i + 2), 16) * t)).join("");
 
-/** How much of the card colour the GPUI search well keeps over black, as [dark, light], read from the one line that sets it (a missing line stops the check). */
-const WELL = readFileSync(new URL("../../crates/cue-ui/src/theme.rs", import.meta.url), "utf8").match(/^const WELL: \(f32, f32\) = \((0\.\d+), (0\.\d+)\);$/m).slice(1).map(Number);
+/** How much black the GPUI search well adds to the window colour in a light theme (a dark well is the window colour), read from the one line that sets it (a missing line stops the check). */
+const WELL = Number(readFileSync(new URL("../../crates/cue-ui/src/theme.rs", import.meta.url), "utf8").match(/^const WELL: f32 = (0\.\d+);$/m)[1]);
 
 /** Contrast rules as [foreground, background, minimum]: body text 7, secondary text 4.5, controls 3. A role is a colour name, or a tint ["accent", base role, weight from `derive`]. */
 const RULES = [
@@ -45,7 +45,7 @@ const label = (role) => (Array.isArray(role) ? `${role[0]}+${role[1]}` : role);
 let failed = 0;
 for (const family of themes.families) {
   for (const mode of ["dark", "light"]) {
-    const colors = { ...family[mode], well: mix("#000000", family[mode].card, WELL[mode === "dark" ? 0 : 1]) };
+    const colors = { ...family[mode], well: mode === "dark" ? family[mode].bg : mix(family[mode].bg, "#000000", WELL) };
     const bad = RULES.map(([fg, bg, min]) => ({ fg, bg: label(bg), min, got: ratio(colors[fg], colour(colors, bg)) })).filter((r) => r.got < r.min);
     failed += bad.length;
     console.log(`${bad.length ? "FAIL" : "ok  "} ${family.id} ${mode}${bad.map((r) => `  ${r.fg}/${r.bg} ${r.got.toFixed(2)} < ${r.min}`).join("")}`);

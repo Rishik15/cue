@@ -1,6 +1,6 @@
 //! File: crates/cue-ui/src/theme.rs
 //! Purpose: Cue's theme as the dictionary windows paint it: the saved Appearance mode and family resolved against `src/themes.json` (the same file the webview pages paint from) to one variant, and the lookup surface's derived colours worked out as `src/styles.css` mixes them (`color-mix` in sRGB).
-//! Contents: WELL — how dark the search well is; themes — `themes.json` parsed once; Palette — the colours the Card and Search window use; resolve — the variant a mode and family give; palette — the Palette of the saved theme; hex / mix / over — colour arithmetic; tests.
+//! Contents: WELL / well — the search well, the kit's; themes — `themes.json` parsed once; Palette — the colours the Card and Search window use; resolve — the variant a mode and family give; palette — the Palette of the saved theme; hex / mix / over — colour arithmetic; tests.
 
 use std::sync::OnceLock;
 
@@ -10,8 +10,17 @@ use serde_json::Value;
 /// Cue's themes, the one source of every colour.
 const THEMES: &str = include_str!("../../../src/themes.json");
 
-/// How much of the card colour the search well keeps over black, in a dark and in a light theme: the light one is as dark as the muted placeholder stays readable on (4.5:1) in every family, which `scripts/check/check-themes.mjs` checks from this line.
-const WELL: (f32, f32) = (0.78, 0.94);
+/// How much black the light search well adds to the window colour (a dark well is the window colour itself): the kit's well, which the dictionary's search well and the Settings window share; the muted placeholder stays readable on it (4.5:1) in every family, which `scripts/check/check-themes.mjs` checks from this line.
+const WELL: f32 = 0.04;
+
+/// The search well, the kit's (`Tokens::well`): the window colour, a touch darker in a light theme. Input: whether the theme is dark and its window colour. Return: the well.
+pub(crate) fn well(dark: bool, bg: Rgb) -> Rgb {
+    if dark {
+        bg
+    } else {
+        mix([0.0; 3], bg, WELL)
+    }
+}
 
 /// `themes.json` parsed once for the whole process (an unreadable file is an empty value, which resolves to the fallback colours). Return: the parsed file.
 pub(crate) fn themes() -> &'static Value {
@@ -60,7 +69,7 @@ pub fn palette(mode: &str, family: &str, system_dark: bool) -> Palette {
     let (card, ink, muted) = (role("card", [0.17, 0.17, 0.18]), role("ink", [0.96, 0.96, 0.97]), role("muted", [0.64, 0.64, 0.66]));
     let accent = role("accent", [0.04, 0.52, 1.0]);
     let (line, sel) = if dark { (0.10, 0.10) } else { (0.08, 0.07) };
-    let (well, near, far) = if dark { (0.40, 0.30, 0.38) } else { (0.10, 0.10, 0.08) };
+    let (inset, near, far) = if dark { (0.40, 0.30, 0.38) } else { (0.10, 0.10, 0.08) };
     let black = [0.0; 3];
     Palette {
         dark,
@@ -76,8 +85,8 @@ pub fn palette(mode: &str, family: &str, system_dark: bool) -> Palette {
         gloss: over(mix(ink, muted, 0.85), 1.0),
         thumb: over(mix(muted, card, 0.70), 1.0),
         mark: over(accent, 0.32),
-        well: over(mix(card, black, if dark { WELL.0 } else { WELL.1 }), 1.0),
-        well_shadow: over(black, well),
+        well: over(well(dark, role("bg", card)), 1.0),
+        well_shadow: over(black, inset),
         ring: over(ink, 0.07),
         near: over(black, near),
         far: over(black, far),
