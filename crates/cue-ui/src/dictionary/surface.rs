@@ -22,9 +22,9 @@ pub(crate) const GUTTER: f32 = 12.0;
 pub(crate) const WELL: f32 = 8.0;
 /// A row's padding inside its fill on each side, and the fill's radius.
 pub(crate) const PAD: f32 = 8.0;
-/// The side line (`GUTTER + PAD`): the magnifier's left, the text column of the Search rows, the Entry and the Card, and the trailing edge `W - SIDE` every right-aligned text ends on.
+/// The side line (`GUTTER + PAD`): the text column of the typed query and the Search rows, the Entry and the Card, and the trailing edge `W - SIDE` every right-aligned text ends on.
 pub(crate) const SIDE: f32 = GUTTER + PAD;
-/// The field's magnifier width (16 square) and the gap from it to the typed query.
+/// The field's magnifier width (16 square), at the trailing edge, and the gap from the typed query to it.
 pub(crate) const ICON_W: f32 = 16.0;
 pub(crate) const ICON_GAP: f32 = 12.0;
 /// The Entry's sense number column, `SIDE..SIDE + NUMBER_W`; the gloss starts after it (40).

@@ -1,5 +1,5 @@
 //! File: crates/cue-ui/src/dictionary/search.rs
-//! Purpose: How the Search window draws, after `LookupField.tsx`, `LookupRows.tsx`, `DictPreview.tsx`, `LookupNote.tsx` and `LookupFooter.tsx`, from typed view data (`Search`), in the approved design's sizes (dip); a row's pointer and click come back as an `Intent`. Every edge stands on the grid of `surface.rs` (W = 360): the field is a recessed well `WELL` in from the top and sides, its corners concentric with the window's; row fills and hairlines run `GUTTER..W - GUTTER` (12..348); the magnifier sits on `SIDE` (20..36) and the typed query `ICON_GAP` after it (48); "Recent", every row word, the preview and the notes start on `SIDE` (20); the part of speech and the footer's last item end on `W - SIDE` (340); the list carries the kit's one scrollbar. The "Recent" label and 36 high rows scroll 100 a wheel notch, with 28 fades of the card colour at an edge with more rows beyond it; the highlighted match's preview stands under the list; then the 40 high footer with its first action in ink.
+//! Purpose: How the Search window draws, after `LookupField.tsx`, `LookupRows.tsx`, `DictPreview.tsx`, `LookupNote.tsx` and `LookupFooter.tsx`, from typed view data (`Search`), in the approved design's sizes (dip); a row's pointer and click come back as an `Intent`. Every edge stands on the grid of `surface.rs` (W = 360): the field is a recessed well `WELL` in from the top and sides, its corners concentric with the window's; row fills and hairlines run `GUTTER..W - GUTTER` (12..348); the typed query starts on `SIDE` (20), the column every row word, "Recent", the preview and the notes share, and the magnifier ends on `W - SIDE` (324..340), the edge the part of speech and the footer's last item end on; the part of speech and the footer's last item end on `W - SIDE` (340); the list carries the kit's one scrollbar. The "Recent" label and 36 high rows scroll 100 a wheel notch, with 28 fades of the card colour at an edge with more rows beyond it; the highlighted match's preview stands under the list; then the 40 high footer with its first action in ink.
 //! Contents: Intent / OnIntent — what a row reports; Row / Preview / Results / Page / Search — the view data; search — the surface content; field; body; reveal / revealed — a highlighted row kept whole and clear of the fades; RESULTS_NOTCH / results; rows; row; pos; preview; note; hairline; footer; cap; tests.
 
 use std::rc::Rc;
@@ -87,7 +87,7 @@ pub fn search(s: Search, on: OnIntent, window: &mut Window, cx: &mut App) -> Div
         .child(footer(p, entry_page))
 }
 
-/// The field: a 36 high recessed well with the magnifier in its `ICON_W` box on `SIDE` (the well's `WELL` plus its padding) and the kit's Input in 16/24 from `SIDE + ICON_W + ICON_GAP` (48) to `W - SIDE`. GPUI's blur is the shadow's sigma, so the design's 2 is 1, and it paints the first shadow lowest (CSS the last). shortcut: the query stays on 48, off the rows' `SIDE`, until the owner picks the field layout from mockups. Input: the palette and the field's state. Return: the element.
+/// The field: a 36 high recessed well with the kit's Input in 16/24 from `SIDE` (the well's `WELL` plus its padding) and the magnifier in its `ICON_W` box ending on `W - SIDE`, `ICON_GAP` after the query. GPUI's blur is the shadow's sigma, so the design's 2 is 1, and it paints the first shadow lowest (CSS the last). Input: the palette and the field's state. Return: the element.
 fn field(p: &Palette, input: &Entity<InputState>) -> Div {
     h_flex()
         .h(px(36.0))
@@ -100,8 +100,8 @@ fn field(p: &Palette, input: &Entity<InputState>) -> Div {
         .shadow(vec![shadow(p.well_shadow, 1.0, 1.0, 0.0, true), shadow(p.line, 0.0, 0.0, 1.0, true)])
         .text_size(px(16.0))
         .line_height(px(24.0))
-        .child(div().flex_none().w(px(ICON_W)).child(icon(Icon::Magnifier, p.muted)))
         .child(div().debug_selector(|| "field-text".into()).flex_1().min_w_0().child(Input::new(input)))
+        .child(div().flex_none().w(px(ICON_W)).child(icon(Icon::Magnifier, p.muted)))
 }
 
 /// The stage under the field: the entry page (its bottom sits on the footer, so its fade keeps square corners), or the results in a column that scrolls on `list` with its fades, the wheel overlay and its scrollbar, over the highlighted match's preview. Input: the palette, the page, the entry page's and the results' scroll handles, the intent handler, the window and the app. Return: the element.
