@@ -14,7 +14,7 @@ use crate::tokens::Tokens;
 
 /// The scrollbar thumb's width, and how far its right side is in from the scroll area's right edge (dip).
 pub const SCROLLBAR_W: f32 = 2.0;
-pub const SCROLLBAR_INSET: f32 = 7.0;
+pub const SCROLLBAR_INSET: f32 = 4.0;
 /// How far the thumb stays in from each end of the scroll area, and its least length (dip).
 const THUMB_END: f32 = 4.0;
 const THUMB_MIN: f32 = 24.0;

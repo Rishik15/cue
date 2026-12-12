@@ -1,6 +1,6 @@
 //! File: crates/cue-ui/src/dictionary/search.rs
-//! Purpose: How the Search window draws, after `LookupField.tsx`, `LookupRows.tsx`, `DictPreview.tsx`, `LookupNote.tsx` and `LookupFooter.tsx`, from typed view data (`Search`), in the approved design's sizes (dip); a row's pointer and click come back as an `Intent`. Every edge stands on the grid of `surface.rs` (W = 360): the field is a recessed well `WELL` in from the top and sides, its corners concentric with the window's; row fills and hairlines run `GUTTER..W - GUTTER` (12..348); the typed query starts on `SIDE` (20), the column every row word, "Recent", the preview and the notes share, and the magnifier ends on `W - SIDE` (324..340), the edge the part of speech and the footer's last item end on; the part of speech and the footer's last item end on `W - SIDE` (340); the list carries the kit's one scrollbar. The "Recent" label and 36 high rows scroll 100 a wheel notch, with 28 fades of the card colour at an edge with more rows beyond it; the highlighted match's preview stands under the list; then the 40 high footer with its first action in ink.
-//! Contents: Intent / OnIntent — what a row reports; Row / Preview / Results / Page / Search — the view data; search — the surface content; field; body; reveal / revealed — a highlighted row kept whole and clear of the fades; RESULTS_NOTCH / results; rows; row; pos; preview; note; hairline; footer; cap; tests.
+//! Purpose: How the Search window draws, after `LookupField.tsx`, `LookupRows.tsx`, `DictPreview.tsx`, `LookupNote.tsx` and `LookupFooter.tsx`, from typed view data (`Search`), in the approved design's sizes (dip); a row's pointer and click come back as an `Intent`. Every edge stands on the grid of `surface.rs` (W = 360): the field is a recessed well `WELL` in from the top and sides, its corners concentric with the window's; row fills and hairlines run `GUTTER..W - GUTTER` (12..348); the typed query starts on `SIDE` (20), the column every row word, "Recent", the preview and the notes share, and the magnifier ends on `W - SIDE` (324..340), the edge the part of speech and the footer's last item end on; the list carries the kit's one scrollbar. The "Recent" label and 36 high rows scroll 100 a wheel notch, with 28 fades of the card colour at an edge with more rows beyond it (the eight recent words fit without either); the highlighted match's preview stands under the list; then the `FOOTER_H` footer with its primary action in ink.
+//! Contents: Intent / OnIntent — what a row reports; Row / Preview / Results / Page / Search — the view data; search — the surface content; field; body; reveal / revealed — a highlighted row kept whole and clear of the fades; RESULTS_NOTCH / results; rows; row; pos; preview; note; hairline; FOOTER_H / KEY_H / KEY_PAD / KEY_R — the footer's sizes; footer; action; cap; tests.
 
 use std::rc::Rc;
 
@@ -170,14 +170,14 @@ fn results(p: &Palette, results: Results, on: OnIntent, window: &mut Window, cx:
     vec![note(p, None, text).into_any_element()]
 }
 
-/// The "Recent" label (for recent words: 12/16 on `SIDE`, 12 dip above and 4 below, so it reads with its rows), the rows (4 dip above the first when there is no label), their highlight moving over 80 ms, and an 8 dip spacer (a child, since GPUI measures the scroll extent from its children's border boxes and a last margin would add none). Input: the palette, whether the words are recent with the rows and the highlighted index, the intent handler, the window and the app. Return: the elements.
+/// The "Recent" label (for recent words: 12/16 medium muted on `SIDE`, `WELL` above it, 16 under the well with the field's margin, and 4 below, so it reads with its rows and the eight recent words fit the list unscrolled), the rows (4 dip above the first when there is no label), their highlight moving over 80 ms, and an 8 dip spacer (a child, since GPUI measures the scroll extent from its children's border boxes and a last margin would add none). Input: the palette, whether the words are recent with the rows and the highlighted index, the intent handler, the window and the app. Return: the elements.
 fn rows(p: &Palette, (recent, rows, sel): (bool, &[Row], usize), on: OnIntent, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let label = recent.then(|| {
         div()
             .flex_none()
             .debug_selector(|| "recent".into())
             .ml(px(SIDE))
-            .pt(px(12.0))
+            .pt(px(WELL))
             .pb(px(4.0))
             .text_size(px(12.0))
             .line_height(px(16.0))
@@ -232,13 +232,13 @@ fn pos(p: &Palette, pos: &str, word: (f32, f32)) -> Div {
     div().flex_none().text_size(px(12.0)).line_height(px(level(12.0, word))).italic().text_color(p.muted).child(pos.to_owned())
 }
 
-/// The highlighted match under the list on `SIDE` to `W - SIDE`, 16 dip below a hairline of 1: the 20/28 headword with its part of speech on its baseline, and its first meaning in 14/20, cut after two lines. Input: the palette and the preview. Return: the element.
+/// The highlighted match under the list on `SIDE` to `W - SIDE`, 16 dip below a hairline of 1: the headword in the Entry's head style (16/24 semibold) with its part of speech on its baseline, and its first meaning in 14/20, cut after two lines. Input: the palette and the preview. Return: the element.
 fn preview(p: &Palette, v: Preview) -> Div {
     let word = div()
         .debug_selector(|| "preview-word".into())
         .truncate()
-        .text_size(px(20.0))
-        .line_height(px(28.0))
+        .text_size(px(16.0))
+        .line_height(px(24.0))
         .font_weight(FontWeight::SEMIBOLD)
         .child(v.word.to_owned());
     v_flex()
@@ -248,7 +248,7 @@ fn preview(p: &Palette, v: Preview) -> Div {
         .pt(px(17.0))
         .pb(px(16.0))
         .child(hairline(p))
-        .child(h_flex().h(px(28.0)).items_start().gap(px(8.0)).child(word).child(pos(p, v.pos, (20.0, 28.0))))
+        .child(h_flex().h(px(24.0)).items_start().gap(px(8.0)).child(word).child(pos(p, v.pos, (16.0, 24.0))))
         .child(
             div()
                 .debug_selector(|| "preview-gloss".into())
@@ -281,38 +281,51 @@ fn hairline(p: &Palette) -> Div {
     div().absolute().top_0().left(px(GUTTER)).right(px(GUTTER)).h(px(1.0)).bg(p.line)
 }
 
-/// The 40 dip footer, a band one step off the card under a full-width hairline, laid out like HeroUI Pro's command palette: the action on the left starting on `SIDE` (Enter opens on the results) and Esc on the right ending on `W - SIDE` (Close, or Back on an entry); the band takes the window's bottom corners. Input: the palette and whether an entry is open. Return: the element.
+/// The footer's height, a key's height and side padding, and a key's radius (the radius scale's key caps), in dip.
+const FOOTER_H: f32 = 32.0;
+const KEY_H: f32 = 20.0;
+const KEY_PAD: f32 = 6.0;
+const KEY_R: f32 = 6.0;
+
+/// The `FOOTER_H` footer, a band one step off the card under a full-width hairline laid over it (so the keys centre on whole dip, 6 from its top and bottom), laid out like HeroUI Pro's command palette: the action on the left starting on `SIDE` (Enter opens on the results) and Esc on the right ending on `W - SIDE` (Close, or Back on an entry); all text 12, the primary action (Open, or Back on an entry) medium ink and Close regular muted; the band takes the window's bottom corners. Input: the palette and whether an entry is open. Return: the element.
 fn footer(p: &Palette, entry: bool) -> Div {
-    let key = |key: Option<&str>, action: &str| h_flex().gap(px(8.0)).child(cap(p, key)).child(action.to_owned());
-    let open = (!entry).then(|| key(None, "Open"));
+    let open = (!entry).then(|| action(p, None, "Open", true));
     h_flex()
-        .h(px(40.0))
+        .debug_selector(|| "footer".into())
+        .h(px(FOOTER_H))
         .flex_none()
         .items_center()
         .justify_between()
         .px(px(SIDE))
+        .relative()
         .bg(p.band)
-        .border_t_1()
-        .border_color(p.line)
         .rounded_bl(px(RADIUS))
         .rounded_br(px(RADIUS))
         .text_size(px(12.0))
+        .line_height(px(16.0))
         .text_color(p.muted)
+        .child(div().absolute().top_0().left_0().right_0().h(px(1.0)).bg(p.line))
         .child(div().children(open))
-        .child(key(Some("Esc"), if entry { "Back" } else { "Close" }))
+        .child(action(p, Some("Esc"), if entry { "Back" } else { "Close" }, entry))
 }
 
-/// One key as HeroUI's `Kbd` draws it (packages/styles/components/kbd.css): 24 dip high, 8 dip sides, radius 8, the theme's neutral fill and no border, its content in 14 medium muted, upright. The Enter key is HeroUI's `Kbd.Abbr` glyph, drawn as a path because the bundled Inter subset has no "↵"; other keys are `Kbd.Content` text. Input: the palette and the key, None for the Enter glyph. Return: the element.
+/// One footer action: its key, then 8 dip on its label, medium ink when it is the primary one. Input: the palette, the key (None for Enter), the label and whether it is primary. Return: the element.
+fn action(p: &Palette, key: Option<&str>, label: &str, primary: bool) -> Div {
+    let label = div().when(primary, |d| d.font_weight(FontWeight::MEDIUM).text_color(p.ink)).child(label.to_owned());
+    h_flex().gap(px(8.0)).child(cap(p, key)).child(label)
+}
+
+/// One key as HeroUI's `Kbd` draws it (packages/styles/components/kbd.css), scaled to the footer: `KEY_H` high, `KEY_PAD` sides, radius `KEY_R`, the theme's neutral fill and no border, its content in 12 medium muted, upright. The Enter key is HeroUI's `Kbd.Abbr` glyph (the shared 12 dip Enter icon, its arrow 8 dip across), drawn as a path because the bundled Inter subset has no "↵"; other keys are `Kbd.Content` text. Input: the palette and the key, None for the Enter glyph. Return: the element.
 fn cap(p: &Palette, key: Option<&str>) -> Div {
     let cap = h_flex()
-        .h(px(24.0))
+        .debug_selector(|| format!("key-{}", key.unwrap_or("enter")))
+        .h(px(KEY_H))
         .justify_center()
-        .px(px(8.0))
-        .rounded(px(8.0))
+        .px(px(KEY_PAD))
+        .rounded(px(KEY_R))
         .bg(p.sel)
-        .text_size(px(14.0))
         .font_weight(FontWeight::MEDIUM)
-        .line_height(px(24.0));
+        .line_height(px(KEY_H));
     match key {
         Some(key) => cap.child(key.to_owned()),
         None => cap.child(icon(Icon::Enter, p.muted)),
@@ -323,7 +336,7 @@ fn cap(p: &Palette, key: Option<&str>) -> Div {
 mod tests {
     use super::revealed;
 
-    /// In a 318 dip area that scrolls to 10 (eight 36 dip rows under the label, the user's Recent list): a row already clear stays put; a row under the bottom fade scrolls up exactly to clear it, the last one clamped to the end, where the fade is gone; a row above the top scrolls down to clear the top fade; the first row clamps at 0.
+    /// In a 318 dip area that scrolls to 10 (a list 10 dip taller than its area): a row already clear stays put; a row under the bottom fade scrolls up exactly to clear it, the last one clamped to the end, where the fade is gone; a row above the top scrolls down to clear the top fade; the first row clamps at 0.
     #[test]
     fn reveal_scrolls_least_to_clear_the_fades() {
         let (height, max) = (318.0, 10.0);

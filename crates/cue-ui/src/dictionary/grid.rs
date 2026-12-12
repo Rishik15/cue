@@ -15,10 +15,11 @@ use super::{card, search, Block, Entry, Page, Preview, Results, Row, Search, Sen
 use crate::kit::{SCROLLBAR_INSET, SCROLLBAR_W};
 use crate::theme::{palette, Palette};
 
-/// Which surface the probe draws: the Search window over twenty recent words, the Search window's entry page, or a Card.
+/// Which surface the probe draws: the Search window over twenty recent words, over the eight the app keeps, the Search window's entry page, or a Card.
 #[derive(Clone, Copy)]
 enum Show {
     Recent,
+    Eight,
     EntryPage,
     Card,
 }
@@ -34,16 +35,18 @@ struct Probe {
 }
 
 impl Render for Probe {
-    /// The production content in its production frame: twenty recent words with the second highlighted and previewed, the long entry on the entry page, or the long entry in a Card.
+    /// The production content in its production frame: twenty recent words with the second highlighted and previewed, eight with the fifth highlighted, the long entry on the entry page, or the long entry in a Card.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = &self.p;
         let page = match self.show {
             Show::Card => return framed(p, None, card(p, &self.entry, &self.scroll, |_, _, _| {}), 0.0),
             Show::EntryPage => Page::Entry(&self.entry),
-            Show::Recent => {
-                let rows = (0..20).map(|i| Row { word: format!("word {i}"), pos: "noun".into(), bold: 0 }).collect();
-                let preview = Some(Preview { word: "word 1", pos: "noun", gloss: "A unit of language." });
-                Page::Results(Results::Rows { recent: true, rows, sel: 1, preview })
+            Show::Recent | Show::Eight => {
+                let twenty = matches!(self.show, Show::Recent);
+                let rows =
+                    (0..if twenty { 20 } else { 8 }).map(|i| Row { word: format!("word {i}"), pos: "noun".into(), bold: 0 }).collect();
+                let preview = twenty.then_some(Preview { word: "word 1", pos: "noun", gloss: "A unit of language." });
+                Page::Results(Results::Rows { recent: true, rows, sel: if twenty { 1 } else { 4 }, preview })
             }
         };
         let view = Search { palette: p, input: &self.input, page, scroll: &self.scroll, list: &self.list };
@@ -101,12 +104,12 @@ fn across(cx: &mut VisualTestContext, name: &'static str) -> (f32, f32) {
     (f32::from(b.left()) - MARGIN, f32::from(b.right()) - MARGIN)
 }
 
-/// The one thumb's left and right edge on a surface `width` wide: `SCROLLBAR_W` wide, `SCROLLBAR_INSET` in from the right (W - 9..W - 7). Input: the width. Return: the two.
+/// The one thumb's left and right edge on a surface `width` wide: `SCROLLBAR_W` wide, `SCROLLBAR_INSET` in from the right (W - 6..W - 4). Input: the width. Return: the two.
 fn thumb_on(width: f32) -> (f32, f32) {
     (width - SCROLLBAR_INSET - SCROLLBAR_W, width - SCROLLBAR_INSET)
 }
 
-/// As painted on the 360 by 410 Search surface: the well is `WELL` in with corners concentric with the surface's; the highlight runs `GUTTER..W - GUTTER` with corners of 8; the typed query, "Recent", the row word and the preview's headword and gloss all start on `SIDE` (20); the part of speech and the magnifier end on 340, the query before it; the thumb is the one scrollbar.
+/// As painted on the 360 by 410 Search surface: the well is `WELL` in with corners concentric with the surface's; the highlight runs `GUTTER..W - GUTTER` with corners of 8; the typed query, "Recent", the row word and the preview's headword and gloss all start on `SIDE` (20); the part of speech and the magnifier end on 340, the query before it; the thumb is the one scrollbar, W - 6..W - 4, clear of the highlight; the footer is 32 high with 20 high keys of radius 6, Enter's starting on `SIDE` and Esc's label ending on `W - SIDE`.
 #[gpui_kit::test]
 fn the_search_window_stands_on_the_grid(cx: &mut TestAppContext) {
     let (mut cx, p) = laid_out(cx, Show::Recent, (392.0, 442.0));
@@ -124,19 +127,41 @@ fn the_search_window_stands_on_the_grid(cx: &mut TestAppContext) {
     assert_eq!(across(&mut cx, "pos-1").1, trailing);
     let thumb = painted(&mut cx, p.thumb)[0];
     assert_eq!((thumb[0], thumb[2], thumb[4]), (thumb_on(w).0, thumb_on(w).1, SCROLLBAR_W / 2.0));
+    assert_eq!((thumb[0], thumb[2]), (w - 6.0, w - 4.0));
+    assert!(thumb[0] > w - GUTTER, "the thumb sits right of the highlight");
+    let footer = cx.debug_bounds("footer").expect("footer");
+    assert_eq!(f32::from(footer.size.height), 32.0);
+    for (name, left) in [("key-enter", Some(SIDE)), ("key-Esc", None)] {
+        let key = cx.debug_bounds(name).expect(name);
+        assert_eq!(f32::from(key.size.height), 20.0, "{name}");
+        assert_eq!(f32::from(key.top()) - f32::from(footer.top()), 6.0, "{name} centred");
+        if let Some(left) = left {
+            assert_eq!(f32::from(key.left()) - MARGIN, left);
+        }
+    }
+    let keys: Vec<f32> = painted(&mut cx, p.sel)[1..].iter().map(|k| k[4]).collect();
+    assert_eq!(keys, [6.0, 6.0]);
 }
 
-/// Where the screen leaves the surface 384 dip high (1920 by 800 at 200%), it is 360 by 384 with its footer band, 40 high and full width, inside it, and the columns keep their distance from its right edge.
+/// The eight recent words the app keeps fit the list unscrolled: no thumb and no fade over "Recent", which stays on `SIDE`.
+#[gpui_kit::test]
+fn eight_recent_words_fit_unscrolled(cx: &mut TestAppContext) {
+    let (mut cx, p) = laid_out(cx, Show::Eight, (392.0, 442.0));
+    assert!(painted(&mut cx, p.thumb).is_empty(), "the eight rows overflow");
+    assert_eq!(across(&mut cx, "recent").0, SIDE);
+}
+
+/// Where the screen leaves the surface 384 dip high (1920 by 800 at 200%), it is 360 by 384 with its footer band, 32 high and full width, inside it, and the columns keep their distance from its right edge.
 #[gpui_kit::test]
 fn a_small_screen_shrinks_the_surface_and_keeps_the_footer(cx: &mut TestAppContext) {
     let (mut cx, p) = laid_out(cx, Show::Recent, (392.0, 416.0));
     assert_eq!(painted(&mut cx, p.card)[0], [0.0, 0.0, SEARCH_W, 384.0, RADIUS]);
     let [left, top, right, bottom, _] = painted(&mut cx, p.band)[0];
-    assert_eq!((left, top, right, bottom), (0.0, 344.0, SEARCH_W, 384.0));
+    assert_eq!((left, top, right, bottom), (0.0, 352.0, SEARCH_W, 384.0));
     assert_eq!(across(&mut cx, "pos-1").1, SEARCH_W - SIDE);
 }
 
-/// The entry on a surface `w` wide puts the headword on `SIDE` (20), the gloss after the number column (40) up to `W - SIDE`, and carries the one thumb, W - 9..W - 7. Inputs: the context, what to show, the surface width and the window size.
+/// The entry on a surface `w` wide puts the headword on `SIDE` (20), the gloss after the number column (40) up to `W - SIDE`, and carries the one thumb, W - 6..W - 4. Inputs: the context, what to show, the surface width and the window size.
 fn entry_stands_on_the_grid(cx: &mut TestAppContext, show: Show, w: f32, window: (f32, f32)) {
     let (mut cx, p) = laid_out(cx, show, window);
     assert_eq!(across(&mut cx, "entry-word").0, SIDE);
