@@ -1,6 +1,6 @@
 //! File: crates/cue-ui/src/dictionary/surface.rs
 //! Purpose: The dictionary window's surface and the one grid its content stands on, as `src/ui/LookupSurface.tsx` draws it, in the approved design's sizes and shadow: the card colour, one radius for a Card and the Search window, a 1 dip ring and two soft drop shadows in the window's 16 dip transparent margin, and for a Card the soft notch (the macOS Look Up popover's wide shallow pointer) whose tip is at the word, 36 dip from the card's start edge.
-//! Contents: MARGIN / CARD_W / CARD_MAX_H / SEARCH_W / SEARCH_H / RADIUS — the transparent border, the two surfaces' sizes and their corner radius; GUTTER / WELL / PAD / SIDE / ICON_W / ICON_GAP / TEXT / NUMBER_W — the one grid every edge stands on; Edge — which card edge carries the notch; NOTCH / notch_point — the notch outline in its 36 by 9 box and its place on an edge; paint_notch — draws it; framed — the window's content: the margin round the surface; surface — the card with its ring, shadows and notch; tests.
+//! Contents: MARGIN / CARD_W / CARD_MAX_H / SEARCH_W / SEARCH_H / RADIUS — the transparent border, the two surfaces' sizes and their corner radius; GUTTER / WELL / PAD / SIDE / ICON_W / ICON_GAP / NUMBER_W — the one grid every edge stands on; Edge — which card edge carries the notch; NOTCH / notch_point — the notch outline in its 36 by 9 box and its place on an edge; paint_notch — draws it; framed — the window's content: the margin round the surface; surface — the card with its ring, shadows and notch; tests.
 
 use gpui_kit::{canvas, div, point, px, Div, Hsla, ParentElement, PathBuilder, Pixels, Point, Styled, Window};
 
@@ -22,13 +22,11 @@ pub(crate) const GUTTER: f32 = 12.0;
 pub(crate) const WELL: f32 = 8.0;
 /// A row's padding inside its fill on each side, and the fill's radius.
 pub(crate) const PAD: f32 = 8.0;
-/// The side line: the icon column's left (`GUTTER + PAD`), the Entry's and the Card's text column, and the trailing edge `W - SIDE` every right-aligned text ends on.
+/// The side line (`GUTTER + PAD`): the magnifier's left, the text column of the Search rows, the Entry and the Card, and the trailing edge `W - SIDE` every right-aligned text ends on.
 pub(crate) const SIDE: f32 = GUTTER + PAD;
-/// The icon column's width (every icon there is 16 square) and the gap from it to the text column.
+/// The field's magnifier width (16 square) and the gap from it to the typed query.
 pub(crate) const ICON_W: f32 = 16.0;
 pub(crate) const ICON_GAP: f32 = 12.0;
-/// The Search window's text column: the typed query, "Recent", every row word, the preview and the notes start here (48).
-pub(crate) const TEXT: f32 = SIDE + ICON_W + ICON_GAP;
 /// The Entry's sense number column, `SIDE..SIDE + NUMBER_W`; the gloss starts after it (40).
 pub(crate) const NUMBER_W: f32 = 20.0;
 

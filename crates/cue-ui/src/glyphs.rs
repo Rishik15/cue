@@ -1,5 +1,5 @@
 //! File: crates/cue-ui/src/glyphs.rs
-//! Purpose: The round-capped line icons, drawn as stroked paths at 1:1 so their strokes keep the design's weight: the kit's (Artifact v19) chevron, reset, search, microphone and warning; and the Search window's 16 dip magnifier, its rows' 16 dip clock and book (lucide `clock` and `book-open`, in the magnifier's 1.5 stroke) and 12 dip Enter (lucide `corner-down-left`), as its own Artifact draws them.
+//! Purpose: The round-capped line icons, drawn as stroked paths at 1:1 so their strokes keep the design's weight: the kit's (Artifact v19) chevron, reset, search, microphone and warning; and the Search window's 16 dip magnifier and 12 dip Enter (lucide `corner-down-left`), as its own Artifact draws them.
 //! Contents: Seg — an outline's pieces; Icon / icon — the kit's icons; outline — an icon's pieces; stroke — paints one stroked outline in a box.
 
 use gpui_kit::{
@@ -26,8 +26,6 @@ pub enum Icon {
     Mic,
     Warning,
     Magnifier,
-    Clock,
-    Book,
     Enter,
 }
 
@@ -38,7 +36,6 @@ fn metrics(icon: Icon) -> (f32, f32, f32) {
         Icon::SearchBold => (14.0, 1.75, 14.0),
         Icon::Mic => (12.0, 1.25, 12.0),
         Icon::Warning | Icon::Magnifier => (16.0, 1.5, 16.0),
-        Icon::Clock | Icon::Book => (16.0, 1.5, 24.0),
         Icon::Enter => (12.0, 1.0, 24.0),
     }
 }
@@ -72,30 +69,6 @@ fn outline(icon: Icon) -> Vec<Seg> {
             lens.extend([M(10.5, 10.5), L(13.75, 13.75)]);
             lens
         }
-        Icon::Clock => {
-            let mut face = circle(12.0, 12.0, 10.0);
-            face.extend([M(12.0, 6.0), L(12.0, 12.0), L(16.0, 14.0)]);
-            face
-        }
-        Icon::Book => vec![
-            M(12.0, 7.0),
-            L(12.0, 21.0),
-            M(3.0, 18.0),
-            A(1.0, false, true, 2.0, 17.0),
-            L(2.0, 4.0),
-            A(1.0, false, true, 3.0, 3.0),
-            L(8.0, 3.0),
-            A(4.0, false, true, 12.0, 7.0),
-            A(4.0, false, true, 16.0, 3.0),
-            L(21.0, 3.0),
-            A(1.0, false, true, 22.0, 4.0),
-            L(22.0, 17.0),
-            A(1.0, false, true, 21.0, 18.0),
-            L(15.0, 18.0),
-            A(3.0, false, false, 12.0, 21.0),
-            A(3.0, false, false, 9.0, 18.0),
-            Z,
-        ],
         Icon::Enter => vec![
             M(9.0, 10.0),
             L(4.0, 15.0),

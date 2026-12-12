@@ -1,5 +1,5 @@
 //! File: crates/cue-ui/src/dictionary/search.rs
-//! Purpose: How the Search window draws, after `LookupField.tsx`, `LookupRows.tsx`, `DictPreview.tsx`, `LookupNote.tsx` and `LookupFooter.tsx`, from typed view data (`Search`), in the approved design's sizes (dip); a row's pointer and click come back as an `Intent`. Every edge stands on the grid of `surface.rs` (W = 360): the field is a recessed well `WELL` in from the top and sides, its corners concentric with the window's; row fills and hairlines run `GUTTER..W - GUTTER` (12..348); the magnifier and every row's quiet glyph (a clock on Recent rows, a book on results) sit in the icon column `SIDE..SIDE + ICON_W` (20..36); the typed query, "Recent", every row word, the preview and the notes start on `TEXT` (48); the part of speech and the footer's last item end on `W - SIDE` (340); the list carries the kit's one scrollbar. The "Recent" label and 36 high rows scroll 100 a wheel notch, with 28 fades of the card colour at an edge with more rows beyond it; the highlighted match's preview stands under the list; then the 40 high footer with its first action in ink.
+//! Purpose: How the Search window draws, after `LookupField.tsx`, `LookupRows.tsx`, `DictPreview.tsx`, `LookupNote.tsx` and `LookupFooter.tsx`, from typed view data (`Search`), in the approved design's sizes (dip); a row's pointer and click come back as an `Intent`. Every edge stands on the grid of `surface.rs` (W = 360): the field is a recessed well `WELL` in from the top and sides, its corners concentric with the window's; row fills and hairlines run `GUTTER..W - GUTTER` (12..348); the magnifier sits on `SIDE` (20..36) and the typed query `ICON_GAP` after it (48); "Recent", every row word, the preview and the notes start on `SIDE` (20); the part of speech and the footer's last item end on `W - SIDE` (340); the list carries the kit's one scrollbar. The "Recent" label and 36 high rows scroll 100 a wheel notch, with 28 fades of the card colour at an edge with more rows beyond it; the highlighted match's preview stands under the list; then the 40 high footer with its first action in ink.
 //! Contents: Intent / OnIntent — what a row reports; Row / Preview / Results / Page / Search — the view data; search — the surface content; field; body; reveal / revealed — a highlighted row kept whole and clear of the fades; RESULTS_NOTCH / results; rows; row; pos; preview; note; hairline; footer; cap; tests.
 
 use std::rc::Rc;
@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 
 use super::entry::{entry, fades, level, wheel, Entry, FADE};
-use super::surface::{GUTTER, ICON_GAP, ICON_W, MARGIN, PAD, RADIUS, SEARCH_H, SEARCH_W, SIDE, TEXT, WELL};
+use super::surface::{GUTTER, ICON_GAP, ICON_W, MARGIN, PAD, RADIUS, SEARCH_H, SEARCH_W, SIDE, WELL};
 use crate::glyphs::{icon, Icon};
 use crate::kit::{scrollbar, shadow};
 use crate::motion::{animate, ROW};
@@ -87,7 +87,7 @@ pub fn search(s: Search, on: OnIntent, window: &mut Window, cx: &mut App) -> Div
         .child(footer(p, entry_page))
 }
 
-/// The field: a 36 high recessed well with the magnifier in the icon column (`SIDE`, the well's `WELL` plus its padding) and the kit's Input in 16/24 from `TEXT` to `W - SIDE`. GPUI's blur is the shadow's sigma, so the design's 2 is 1, and it paints the first shadow lowest (CSS the last). Input: the palette and the field's state. Return: the element.
+/// The field: a 36 high recessed well with the magnifier in its `ICON_W` box on `SIDE` (the well's `WELL` plus its padding) and the kit's Input in 16/24 from `SIDE + ICON_W + ICON_GAP` (48) to `W - SIDE`. GPUI's blur is the shadow's sigma, so the design's 2 is 1, and it paints the first shadow lowest (CSS the last). shortcut: the query stays on 48, off the rows' `SIDE`, until the owner picks the field layout from mockups. Input: the palette and the field's state. Return: the element.
 fn field(p: &Palette, input: &Entity<InputState>) -> Div {
     h_flex()
         .h(px(36.0))
@@ -100,7 +100,7 @@ fn field(p: &Palette, input: &Entity<InputState>) -> Div {
         .shadow(vec![shadow(p.well_shadow, 1.0, 1.0, 0.0, true), shadow(p.line, 0.0, 0.0, 1.0, true)])
         .text_size(px(16.0))
         .line_height(px(24.0))
-        .child(icon(Icon::Magnifier, p.muted))
+        .child(div().flex_none().w(px(ICON_W)).child(icon(Icon::Magnifier, p.muted)))
         .child(div().debug_selector(|| "field-text".into()).flex_1().min_w_0().child(Input::new(input)))
 }
 
@@ -117,7 +117,7 @@ fn body(
     let results = match page {
         Page::Results(results) => results,
         Page::Entry(e) => return stage.child(entry(p, e, scroll, 0.0)).into_any_element(),
-        Page::Failed(why) => return stage.child(note(p, SIDE, Some("Could not open the entry"), why)).into_any_element(),
+        Page::Failed(why) => return stage.child(note(p, Some("Could not open the entry"), why)).into_any_element(),
         Page::Opening => return stage.into_any_element(),
     };
     let under = match &results {
@@ -164,19 +164,19 @@ fn results(p: &Palette, results: Results, on: OnIntent, window: &mut Window, cx:
         Results::Problem(why) => why,
         Results::NoMatch(query) => {
             let title = format!("No entry for \u{201c}{query}\u{201d}");
-            return vec![note(p, TEXT, Some(&title), "Check the spelling, or try fewer letters.").into_any_element()];
+            return vec![note(p, Some(&title), "Check the spelling, or try fewer letters.").into_any_element()];
         }
     };
-    vec![note(p, TEXT, None, text).into_any_element()]
+    vec![note(p, None, text).into_any_element()]
 }
 
-/// The "Recent" label (for recent words: 12/16 on `TEXT`, 12 dip above and 4 below, so it reads with its rows), the rows (a clock leads each recent word, a book each result) (4 dip above the first when there is no label), their highlight moving over 80 ms, and an 8 dip spacer (a child, since GPUI measures the scroll extent from its children's border boxes and a last margin would add none). Input: the palette, whether the words are recent with the rows and the highlighted index, the intent handler, the window and the app. Return: the elements.
+/// The "Recent" label (for recent words: 12/16 on `SIDE`, 12 dip above and 4 below, so it reads with its rows), the rows (4 dip above the first when there is no label), their highlight moving over 80 ms, and an 8 dip spacer (a child, since GPUI measures the scroll extent from its children's border boxes and a last margin would add none). Input: the palette, whether the words are recent with the rows and the highlighted index, the intent handler, the window and the app. Return: the elements.
 fn rows(p: &Palette, (recent, rows, sel): (bool, &[Row], usize), on: OnIntent, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let label = recent.then(|| {
         div()
             .flex_none()
             .debug_selector(|| "recent".into())
-            .ml(px(TEXT))
+            .ml(px(SIDE))
             .pt(px(12.0))
             .pb(px(4.0))
             .text_size(px(12.0))
@@ -186,17 +186,16 @@ fn rows(p: &Palette, (recent, rows, sel): (bool, &[Row], usize), on: OnIntent, w
             .child("Recent")
             .into_any_element()
     });
-    let glyph = if recent { Icon::Clock } else { Icon::Book };
     let rows = rows.iter().enumerate().map(|(i, r)| {
         let lit = animate(("row-lit", i), f32::from(u8::from(i == sel)), ROW, window, cx);
-        row(p, (i, glyph), r, (lit, i == 0 && !recent), on.clone()).into_any_element()
+        row(p, i, r, (lit, i == 0 && !recent), on.clone()).into_any_element()
     });
     let tail = div().flex_none().h(px(8.0)).into_any_element();
     label.into_iter().chain(rows).chain([tail]).collect()
 }
 
-/// One row: 36 dip, `GUTTER` in from each side (4 above it when it opens the list), padded `PAD` inside so its muted glyph stands in the icon column (centred on the 20 dip text line) and, `ICON_GAP` after it, the word in 14/20 on `TEXT` with the matched letters bold; its part of speech ends on `W - SIDE` in 12 dip muted italic on the same baseline; filled as far as it is highlighted; the pointer reports it as hovered and a click as picked. Input: the palette, its index and glyph, the row, how far it is highlighted (0 to 1) and whether it opens the list, and the intent handler. Return: the element.
-fn row(p: &Palette, (i, glyph): (usize, Icon), r: &Row, (lit, first): (f32, bool), on: OnIntent) -> impl IntoElement {
+/// One row: 36 dip, `GUTTER` in from each side (4 above it when it opens the list), padded `PAD` inside so the word in 14/20 stands on `SIDE` with the matched letters bold; its part of speech ends on `W - SIDE` in 12 dip muted italic on the same baseline; filled as far as it is highlighted; the pointer reports it as hovered and a click as picked. Input: the palette, its index, the row, how far it is highlighted (0 to 1) and whether it opens the list, and the intent handler. Return: the element.
+fn row(p: &Palette, i: usize, r: &Row, (lit, first): (f32, bool), on: OnIntent) -> impl IntoElement {
     let split = r.word.char_indices().nth(r.bold).map_or(r.word.len(), |(at, _)| at);
     let (head, tail) = r.word.split_at(split);
     let hover = on.clone();
@@ -215,11 +214,9 @@ fn row(p: &Palette, (i, glyph): (usize, Icon), r: &Row, (lit, first): (f32, bool
         .bg(p.sel.opacity(lit))
         .on_mouse_move(move |_, window, cx| hover(Intent::Hover(i), window, cx))
         .on_click(move |_, window, cx| on(Intent::Pick(i), window, cx))
-        .child(h_flex().flex_none().w(px(ICON_W)).h(px(20.0)).debug_selector(|| format!("glyph-{i}")).child(icon(glyph, p.muted)))
         .child(
             h_flex()
                 .debug_selector(|| format!("word-{i}"))
-                .ml(px(ICON_GAP))
                 .mr(px(8.0))
                 .flex_1()
                 .min_w_0()
@@ -235,7 +232,7 @@ fn pos(p: &Palette, pos: &str, word: (f32, f32)) -> Div {
     div().flex_none().text_size(px(12.0)).line_height(px(level(12.0, word))).italic().text_color(p.muted).child(pos.to_owned())
 }
 
-/// The highlighted match under the list on `TEXT` to `W - SIDE`, 16 dip below a hairline of 1: the 20/28 headword with its part of speech on its baseline, and its first meaning in 14/20, cut after two lines. Input: the palette and the preview. Return: the element.
+/// The highlighted match under the list on `SIDE` to `W - SIDE`, 16 dip below a hairline of 1: the 20/28 headword with its part of speech on its baseline, and its first meaning in 14/20, cut after two lines. Input: the palette and the preview. Return: the element.
 fn preview(p: &Palette, v: Preview) -> Div {
     let word = div()
         .debug_selector(|| "preview-word".into())
@@ -247,8 +244,7 @@ fn preview(p: &Palette, v: Preview) -> Div {
     v_flex()
         .relative()
         .flex_none()
-        .pl(px(TEXT))
-        .pr(px(SIDE))
+        .px(px(SIDE))
         .pt(px(17.0))
         .pb(px(16.0))
         .child(hairline(p))
@@ -266,13 +262,12 @@ fn preview(p: &Palette, v: Preview) -> Div {
         )
 }
 
-/// A quiet state in 14/20 from a text column to `W - SIDE`: an optional medium line in ink and a muted text under it. Input: the palette, the column (`TEXT` under the field, `SIDE` on the entry page), the first line and the text. Return: the element.
-fn note(p: &Palette, column: f32, title: Option<&str>, text: &str) -> Div {
+/// A quiet state in 14/20 from `SIDE` to `W - SIDE`: an optional medium line in ink and a muted text under it. Input: the palette, the first line and the text. Return: the element.
+fn note(p: &Palette, title: Option<&str>, text: &str) -> Div {
     let title = title.map(|t| div().mb(px(4.0)).font_weight(FontWeight::MEDIUM).text_color(p.ink).child(t.to_owned()));
     v_flex()
         .flex_1()
-        .pl(px(column))
-        .pr(px(SIDE))
+        .px(px(SIDE))
         .pt(px(16.0))
         .text_size(px(14.0))
         .line_height(px(20.0))

@@ -10,7 +10,7 @@ use gpui_kit::{
     WindowOptions,
 };
 
-use super::surface::{framed, CARD_W, GUTTER, ICON_W, MARGIN, NUMBER_W, RADIUS, SEARCH_W, SIDE, TEXT, WELL};
+use super::surface::{framed, CARD_W, GUTTER, ICON_GAP, ICON_W, MARGIN, NUMBER_W, RADIUS, SEARCH_W, SIDE, WELL};
 use super::{card, search, Block, Entry, Page, Preview, Results, Row, Search, Sense};
 use crate::kit::{SCROLLBAR_INSET, SCROLLBAR_W};
 use crate::theme::{palette, Palette};
@@ -106,20 +106,20 @@ fn thumb_on(width: f32) -> (f32, f32) {
     (width - SCROLLBAR_INSET - SCROLLBAR_W, width - SCROLLBAR_INSET)
 }
 
-/// As painted on the 360 by 410 Search surface: the well is `WELL` in with corners concentric with the surface's; the highlight runs `GUTTER..W - GUTTER` with corners of 8; the glyph sits in the icon column 20..36; the typed query, "Recent", the row word and the preview's headword and gloss all start on 48; the part of speech and the query end on 340; the thumb is the one scrollbar.
+/// As painted on the 360 by 410 Search surface: the well is `WELL` in with corners concentric with the surface's; the highlight runs `GUTTER..W - GUTTER` with corners of 8; the typed query starts on 48, after the magnifier; "Recent", the row word and the preview's headword and gloss all start on `SIDE` (20); the part of speech and the query end on 340; the thumb is the one scrollbar.
 #[gpui_kit::test]
 fn the_search_window_stands_on_the_grid(cx: &mut TestAppContext) {
     let (mut cx, p) = laid_out(cx, Show::Recent, (392.0, 442.0));
     let (w, trailing) = (SEARCH_W, SEARCH_W - SIDE);
-    assert_eq!((TEXT, SIDE, trailing), (48.0, 20.0, 340.0));
+    let query = SIDE + ICON_W + ICON_GAP;
+    assert_eq!((query, SIDE, trailing), (48.0, 20.0, 340.0));
     assert_eq!(painted(&mut cx, p.card)[0], [0.0, 0.0, w, 410.0, RADIUS]);
     assert_eq!(painted(&mut cx, p.well), [[WELL, WELL, w - WELL, WELL + 36.0, RADIUS - WELL]]);
     let [left, top, right, bottom, radius] = painted(&mut cx, p.sel)[0];
     assert_eq!((left, right, bottom - top, radius), (GUTTER, w - GUTTER, 36.0, 8.0));
-    assert_eq!(across(&mut cx, "glyph-1"), (SIDE, SIDE + ICON_W));
-    assert_eq!(across(&mut cx, "field-text"), (TEXT, trailing));
+    assert_eq!(across(&mut cx, "field-text"), (query, trailing));
     for name in ["recent", "word-1", "preview-word", "preview-gloss"] {
-        assert_eq!(across(&mut cx, name).0, TEXT, "{name}");
+        assert_eq!(across(&mut cx, name).0, SIDE, "{name}");
     }
     assert_eq!(across(&mut cx, "pos-1").1, trailing);
     let thumb = painted(&mut cx, p.thumb)[0];
