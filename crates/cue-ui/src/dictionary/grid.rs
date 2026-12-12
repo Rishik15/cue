@@ -79,7 +79,7 @@ fn laid_out(cx: &mut TestAppContext, show: Show, (width, height): (f32, f32)) ->
     (cx, p)
 }
 
-/// The shapes painted in a colour (GPUI paints a rounded one as a square inside and rounded strips round it, all with the whole shape's bounds, so those are one here), in dip from the surface's own top left corner. Inputs: the window's context and the colour. Return: each one's left, top, right, bottom and corner radius, in paint order.
+/// The shapes painted in a colour, filled or outlined (GPUI paints a rounded one as a square inside and rounded strips round it, all with the whole shape's bounds, so those are one here), in dip from the surface's own top left corner. Inputs: the window's context and the colour. Return: each one's left, top, right, bottom and corner radius, in paint order.
 fn painted(cx: &mut VisualTestContext, colour: Hsla) -> Vec<[f32; 5]> {
     cx.update(|window, _| {
         let dip = |v: gpui_kit::ScaledPixels| v.as_f32() / window.scale_factor();
@@ -88,7 +88,8 @@ fn painted(cx: &mut VisualTestContext, colour: Hsla) -> Vec<[f32; 5]> {
             [dip(from.x) - MARGIN, dip(from.y) - MARGIN, dip(to.x) - MARGIN, dip(to.y) - MARGIN, dip(q.corner_radii.top_left)]
         };
         let mut shapes: Vec<[f32; 5]> = Vec::new();
-        for shape in window.painted_quads().iter().filter(|q| q.background == Background::from(colour)).map(of) {
+        for shape in window.painted_quads().iter().filter(|q| q.background == Background::from(colour) || q.border_color == colour).map(of)
+        {
             match shapes.iter_mut().find(|seen| seen[..4] == shape[..4]) {
                 Some(seen) => seen[4] = seen[4].max(shape[4]),
                 None => shapes.push(shape),
@@ -109,7 +110,7 @@ fn thumb_on(width: f32) -> (f32, f32) {
     (width - SCROLLBAR_INSET - SCROLLBAR_W, width - SCROLLBAR_INSET)
 }
 
-/// As painted on the 360 by 410 Search surface: the well is `WELL` in with corners concentric with the surface's; the highlight runs `GUTTER..W - GUTTER` with corners of 8; the typed query, "Recent", the row word and the preview's headword and gloss all start on `SIDE` (20); the part of speech and the magnifier end on 340, the query before it; the thumb is the one scrollbar, W - 6..W - 4, clear of the highlight; the footer is 32 high with 20 high keys of radius 6, Enter's starting on `SIDE` and Esc's label ending on `W - SIDE`.
+/// As painted on the 360 by 410 Search surface: the well is `WELL` in with corners concentric with the surface's; the highlight runs `GUTTER..W - GUTTER` with corners of 8; the typed query, "Recent", the row word and the preview's headword and gloss all start on `SIDE` (20); the part of speech and the magnifier end on 340, the query before it; the thumb is the one scrollbar, W - 6..W - 4, clear of the highlight; the footer is 32 high, each action its label then 8 then its outlined key (20 high, radius 6, no fill), Open starting on `SIDE` and the Esc key ending on `W - SIDE`.
 #[gpui_kit::test]
 fn the_search_window_stands_on_the_grid(cx: &mut TestAppContext) {
     let (mut cx, p) = laid_out(cx, Show::Recent, (392.0, 442.0));
@@ -131,16 +132,19 @@ fn the_search_window_stands_on_the_grid(cx: &mut TestAppContext) {
     assert!(thumb[0] > w - GUTTER, "the thumb sits right of the highlight");
     let footer = cx.debug_bounds("footer").expect("footer");
     assert_eq!(f32::from(footer.size.height), 32.0);
-    for (name, left) in [("key-enter", Some(SIDE)), ("key-Esc", None)] {
+    for name in ["key-enter", "key-Esc"] {
         let key = cx.debug_bounds(name).expect(name);
         assert_eq!(f32::from(key.size.height), 20.0, "{name}");
         assert_eq!(f32::from(key.top()) - f32::from(footer.top()), 6.0, "{name} centred");
-        if let Some(left) = left {
-            assert_eq!(f32::from(key.left()) - MARGIN, left);
-        }
     }
-    let keys: Vec<f32> = painted(&mut cx, p.sel)[1..].iter().map(|k| k[4]).collect();
-    assert_eq!(keys, [6.0, 6.0]);
+    assert_eq!(across(&mut cx, "action-Open").0, SIDE);
+    assert_eq!(across(&mut cx, "action-Open").1 + 8.0, across(&mut cx, "key-enter").0);
+    assert_eq!(across(&mut cx, "action-Close").1 + 8.0, across(&mut cx, "key-Esc").0);
+    assert_eq!(across(&mut cx, "key-Esc").1, trailing);
+    let keys: Vec<[f32; 5]> = painted(&mut cx, p.key);
+    assert_eq!(keys.iter().map(|k| (k[3] - k[1], k[4])).collect::<Vec<_>>(), [(20.0, 6.0), (20.0, 6.0)]);
+    assert!(keys.iter().all(|k| k[2] - k[0] >= 20.0), "a key is at least as wide as high");
+    assert_eq!(painted(&mut cx, p.sel).len(), 1, "only the highlight is filled; the keys are outlined");
 }
 
 /// The eight recent words the app keeps fit the list unscrolled: no thumb and no fade over "Recent", which stays on `SIDE`.
@@ -151,13 +155,14 @@ fn eight_recent_words_fit_unscrolled(cx: &mut TestAppContext) {
     assert_eq!(across(&mut cx, "recent").0, SIDE);
 }
 
-/// Where the screen leaves the surface 384 dip high (1920 by 800 at 200%), it is 360 by 384 with its footer band, 32 high and full width, inside it, and the columns keep their distance from its right edge.
+/// Where the screen leaves the surface 384 dip high (1920 by 800 at 200%), it is 360 by 384 with its footer, 32 high under a full-width hairline, inside it, and the columns keep their distance from its right edge.
 #[gpui_kit::test]
 fn a_small_screen_shrinks_the_surface_and_keeps_the_footer(cx: &mut TestAppContext) {
     let (mut cx, p) = laid_out(cx, Show::Recent, (392.0, 416.0));
     assert_eq!(painted(&mut cx, p.card)[0], [0.0, 0.0, SEARCH_W, 384.0, RADIUS]);
-    let [left, top, right, bottom, _] = painted(&mut cx, p.band)[0];
-    assert_eq!((left, top, right, bottom), (0.0, 352.0, SEARCH_W, 384.0));
+    let footer = cx.debug_bounds("footer").expect("footer");
+    assert_eq!((f32::from(footer.top()) - MARGIN, f32::from(footer.bottom()) - MARGIN), (352.0, 384.0));
+    assert!(painted(&mut cx, p.line).iter().any(|l| l[..4] == [0.0, 352.0, SEARCH_W, 353.0]), "the hairline over the footer");
     assert_eq!(across(&mut cx, "pos-1").1, SEARCH_W - SIDE);
 }
 

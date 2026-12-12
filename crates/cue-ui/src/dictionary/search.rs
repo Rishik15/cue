@@ -1,5 +1,5 @@
 //! File: crates/cue-ui/src/dictionary/search.rs
-//! Purpose: How the Search window draws, after `LookupField.tsx`, `LookupRows.tsx`, `DictPreview.tsx`, `LookupNote.tsx` and `LookupFooter.tsx`, from typed view data (`Search`), in the approved design's sizes (dip); a row's pointer and click come back as an `Intent`. Every edge stands on the grid of `surface.rs` (W = 360): the field is a recessed well `WELL` in from the top and sides, its corners concentric with the window's; row fills and hairlines run `GUTTER..W - GUTTER` (12..348); the typed query starts on `SIDE` (20), the column every row word, "Recent", the preview and the notes share, and the magnifier ends on `W - SIDE` (324..340), the edge the part of speech and the footer's last item end on; the list carries the kit's one scrollbar. The "Recent" label and 36 high rows scroll 100 a wheel notch, with 28 fades of the card colour at an edge with more rows beyond it (the eight recent words fit without either); the highlighted match's preview stands under the list; then the `FOOTER_H` footer with its primary action in ink.
+//! Purpose: How the Search window draws, after `LookupField.tsx`, `LookupRows.tsx`, `DictPreview.tsx`, `LookupNote.tsx` and `LookupFooter.tsx`, from typed view data (`Search`), in the approved design's sizes (dip); a row's pointer and click come back as an `Intent`. Every edge stands on the grid of `surface.rs` (W = 360): the field is a recessed well `WELL` in from the top and sides, its corners concentric with the window's; row fills and hairlines run `GUTTER..W - GUTTER` (12..348); the typed query starts on `SIDE` (20), the column every row word, "Recent", the preview and the notes share, and the magnifier ends on `W - SIDE` (324..340), the edge the part of speech and the footer's last item end on; the list carries the kit's one scrollbar. The "Recent" label and 36 high rows scroll 100 a wheel notch, with 28 fades of the card colour at an edge with more rows beyond it (the eight recent words fit without either); the highlighted match's preview stands under the list; then the `FOOTER_H` footer, Raycast's quiet outlined keys under one hairline, with its primary action in ink.
 //! Contents: Intent / OnIntent — what a row reports; Row / Preview / Results / Page / Search — the view data; search — the surface content; field; body; reveal / revealed — a highlighted row kept whole and clear of the fades; RESULTS_NOTCH / results; rows; row; pos; preview; note; hairline; FOOTER_H / KEY_H / KEY_PAD / KEY_R — the footer's sizes; footer; action; cap; tests.
 
 use std::rc::Rc;
@@ -281,13 +281,13 @@ fn hairline(p: &Palette) -> Div {
     div().absolute().top_0().left(px(GUTTER)).right(px(GUTTER)).h(px(1.0)).bg(p.line)
 }
 
-/// The footer's height, a key's height and side padding, and a key's radius (the radius scale's key caps), in dip.
+/// The footer's height, a key's height, minimum width and side padding, and a key's radius (the radius scale's key caps), in dip.
 const FOOTER_H: f32 = 32.0;
 const KEY_H: f32 = 20.0;
 const KEY_PAD: f32 = 6.0;
 const KEY_R: f32 = 6.0;
 
-/// The `FOOTER_H` footer, a band one step off the card under a full-width hairline laid over it (so the keys centre on whole dip, 6 from its top and bottom), laid out like HeroUI Pro's command palette: the action on the left starting on `SIDE` (Enter opens on the results) and Esc on the right ending on `W - SIDE` (Close, or Back on an entry); all text 12, the primary action (Open, or Back on an entry) medium ink and Close regular muted; the band takes the window's bottom corners. Input: the palette and whether an entry is open. Return: the element.
+/// The `FOOTER_H` footer as Raycast's: the card colour under one full-width hairline laid over it (so the keys centre on whole dip, 6 from its top and bottom); the primary action on the left starting on `SIDE` (Open on the results) and Esc on the right ending on `W - SIDE` (Close, or Back on an entry); each reads label then key, all text 12, the primary action (Open, or Back on an entry) medium ink and Close regular muted. Input: the palette and whether an entry is open. Return: the element.
 fn footer(p: &Palette, entry: bool) -> Div {
     let open = (!entry).then(|| action(p, None, "Open", true));
     h_flex()
@@ -298,9 +298,6 @@ fn footer(p: &Palette, entry: bool) -> Div {
         .justify_between()
         .px(px(SIDE))
         .relative()
-        .bg(p.band)
-        .rounded_bl(px(RADIUS))
-        .rounded_br(px(RADIUS))
         .text_size(px(12.0))
         .line_height(px(16.0))
         .text_color(p.muted)
@@ -309,23 +306,26 @@ fn footer(p: &Palette, entry: bool) -> Div {
         .child(action(p, Some("Esc"), if entry { "Back" } else { "Close" }, entry))
 }
 
-/// One footer action: its key, then 8 dip on its label, medium ink when it is the primary one. Input: the palette, the key (None for Enter), the label and whether it is primary. Return: the element.
+/// One footer action: its label, then 8 dip on its key; the label medium ink when it is the primary one. Input: the palette, the key (None for Enter), the label and whether it is primary. Return: the element.
 fn action(p: &Palette, key: Option<&str>, label: &str, primary: bool) -> Div {
-    let label = div().when(primary, |d| d.font_weight(FontWeight::MEDIUM).text_color(p.ink)).child(label.to_owned());
-    h_flex().gap(px(8.0)).child(cap(p, key)).child(label)
+    let name = format!("action-{label}");
+    let label =
+        div().debug_selector(|| name).when(primary, |d| d.font_weight(FontWeight::MEDIUM).text_color(p.ink)).child(label.to_owned());
+    h_flex().gap(px(8.0)).child(label).child(cap(p, key))
 }
 
-/// One key as HeroUI's `Kbd` draws it (packages/styles/components/kbd.css), scaled to the footer: `KEY_H` high, `KEY_PAD` sides, radius `KEY_R`, the theme's neutral fill and no border, its content in 12 medium muted, upright. The Enter key is HeroUI's `Kbd.Abbr` glyph (the shared 12 dip Enter icon, its arrow 8 dip across), drawn as a path because the bundled Inter subset has no "↵"; other keys are `Kbd.Content` text. Input: the palette and the key, None for the Enter glyph. Return: the element.
+/// One key as Raycast's outlined cap: `KEY_H` high, at least `KEY_H` wide, `KEY_PAD` sides, radius `KEY_R`, no fill and a 1 dip border in `key` (the hairline a step stronger), its content in 12 medium muted, upright. The Enter key is the shared 12 dip Enter icon centred in it, drawn as a path because the bundled Inter subset has no "↵"; other keys are text. Input: the palette and the key, None for the Enter glyph. Return: the element.
 fn cap(p: &Palette, key: Option<&str>) -> Div {
     let cap = h_flex()
         .debug_selector(|| format!("key-{}", key.unwrap_or("enter")))
         .h(px(KEY_H))
+        .min_w(px(KEY_H))
         .justify_center()
         .px(px(KEY_PAD))
         .rounded(px(KEY_R))
-        .bg(p.sel)
-        .font_weight(FontWeight::MEDIUM)
-        .line_height(px(KEY_H));
+        .border_1()
+        .border_color(p.key)
+        .font_weight(FontWeight::MEDIUM);
     match key {
         Some(key) => cap.child(key.to_owned()),
         None => cap.child(icon(Icon::Enter, p.muted)),
