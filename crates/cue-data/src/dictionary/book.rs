@@ -103,9 +103,10 @@ impl Book {
         self.packs.is_empty()
     }
 
-    /// The entry of a word. Input: a selection or typed word; it is normalised first. Return: Ok(None) when it is not a word or no pack has it; the first pack that has it wins, and a pack that cannot be read is skipped unless no other pack has the word.
+    /// The entry of a word. Input: a selection or typed word, normalised first, or a key the Search window listed (a pack key may hold what a selection may not, "a & a"), read as is in lower case. Return: Ok(None) when it is empty, longer than `MAX_QUERY` or no pack has it; the first pack that has it wins, and a pack that cannot be read is skipped unless no other pack has the word.
     pub fn lookup(&self, word: &str) -> Result<Option<Entry>, String> {
-        let Some(key) = pack::normalize(word) else { return Ok(None) };
+        let listed = || (!word.trim().is_empty() && word.chars().count() <= MAX_QUERY).then(|| word.to_lowercase());
+        let Some(key) = pack::normalize(word).or_else(listed) else { return Ok(None) };
         let mut unreadable = None;
         for (id, name, path) in &self.packs {
             match pack::open(path).and_then(|conn| Ok((pack::define(&conn, &key)?, pack::language(&conn)))) {

@@ -95,6 +95,15 @@ fn a_lookup_normalises_and_names_the_language() {
     assert_eq!(book.lookup("x = y").expect("not a word"), None);
 }
 
+/// A key the Search window lists opens even when a selection could not be it: query "a" lists "a & a", and opening that row finds its entry.
+#[test]
+fn a_listed_key_with_a_symbol_opens() {
+    let (book, _dir) = book(&["a & a", "aa"]);
+    let hit = book.search("a", 5).expect("search").into_iter().find(|h| h.word == "a & a").expect("listed");
+    assert_eq!(book.lookup(&hit.key).expect("lookup").map(|e| e.key), Some("a & a".into()));
+    assert_eq!(book.lookup(&"a".repeat(MAX_QUERY + 1)).expect("too long"), None);
+}
+
 /// A query folds to a lower-case prefix with single spaces; blank is none.
 #[test]
 fn a_query_folds_to_a_prefix() {

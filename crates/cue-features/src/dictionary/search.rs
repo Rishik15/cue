@@ -96,9 +96,12 @@ impl SearchState {
         self.recent.iter().map(|r| (r.word.clone(), r.pos.clone())).collect()
     }
 
-    /// The words of the listed rows, for the rules. Return: the words.
+    /// What each listed row opens, for the rules: a match's pack key (as `useLookup.ts` lists `h.key`), a recent word as written. Return: the words.
     pub fn words(&self) -> Vec<String> {
-        self.rows().into_iter().map(|(w, _)| w).collect()
+        if self.querying() {
+            return self.matches().into_iter().map(|h| h.key.clone()).collect();
+        }
+        self.recent.iter().map(|r| r.word.clone()).collect()
     }
 
     /// Whether the answer for the query on screen came back empty. Return: the answer.
@@ -192,5 +195,16 @@ mod tests {
         assert_eq!((s.item(), s.listing(), s.preview().is_none()), (1, Listing::Rows, true));
         s.typed("c".into());
         assert_eq!(s.item(), 0);
+    }
+
+    /// A listed match opens by its pack key, as Tauri's rows do: query "a" lists "A & A" and Enter on it asks for "a & a"; recent words open as written.
+    #[test]
+    fn a_match_opens_by_its_key() {
+        let mut s = SearchState::new(vec![Recent { word: "Calm".into(), pos: "adjective".into() }], true);
+        assert_eq!(s.words(), ["Calm"]);
+        s.typed("a".into());
+        let amp = Hit { key: "a & a".into(), word: "A & A".into(), pos: "noun".into(), gloss: "a meaning".into() };
+        s.searched("a".into(), Ok(vec![hit("a"), amp]));
+        assert_eq!((s.rows()[1].0.as_str(), s.words()), ("A & A", vec!["a".to_string(), "a & a".into()]));
     }
 }
