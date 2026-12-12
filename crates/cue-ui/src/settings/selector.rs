@@ -10,6 +10,7 @@ use gpui_kit::{
 
 use super::grid::{CONTROL_H, CONTROL_R, LABEL, LABEL_LH, SEG_GAP, SEG_INSET, SEG_PAD, SEG_R, TRACK};
 use super::skin::Skin;
+use super::surface::surface;
 use super::text_width;
 use crate::kit::interact::{activate, amount, focus_handle, focused, pointer, track, On};
 use crate::kit::ring;
@@ -63,15 +64,12 @@ impl RenderOnce for Selector {
         let (x, w) = spans.get(self.chosen).copied().unwrap_or_default();
         let x = animate((self.id.clone(), "x"), x, SLIDE, window, cx);
         let w = animate((self.id.clone(), "w"), w, SLIDE, window, cx);
-        let face = div()
-            .absolute()
-            .top(px(SEG_INSET))
-            .bottom(px(SEG_INSET))
-            .left(px(SEG_INSET + x))
-            .w(px(w))
-            .rounded(px(SEG_R))
-            .bg(s.raised)
-            .shadow(s.lift.clone());
+        let face =
+            div().absolute().top(px(SEG_INSET)).bottom(px(SEG_INSET)).left(px(SEG_INSET + x)).w(px(w)).rounded(px(SEG_R)).child(surface(
+                SEG_R,
+                s.raised,
+                s.lift.clone(),
+            ));
         let segments: Vec<AnyElement> = spans.iter().enumerate().map(|(i, (_, w))| segment(&self, (i, *w), window, cx)).collect();
         div()
             .id(self.id.clone())

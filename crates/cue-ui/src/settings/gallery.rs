@@ -4,12 +4,13 @@
 
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    canvas, div, fill, point, px, size, AnyElement, App, Bounds, Corners, ElementId, InteractiveElement, IntoElement, ParentElement,
-    Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window,
+    canvas, div, fill, point, px, size, AnyElement, App, Bounds, BoxShadow, Corners, ElementId, InteractiveElement, IntoElement,
+    ParentElement, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 
 use super::grid::{GALLERY_GAP, HINT, HINT_LH, MINI_ASPECT, MINI_R, NAME_TOP, THEME_PAD, THEME_R, TILES, TILE_GAP};
 use super::skin::Skin;
+use super::surface::surface;
 use crate::kit::interact::{activate, amount, focus_handle, focused, pointer, track, On};
 use crate::kit::ring;
 use crate::motion::{animate, TILE};
@@ -91,14 +92,17 @@ fn tile(g: &Gallery, i: usize, window: &mut Window, cx: &mut App) -> AnyElement 
     let frame = div()
         .p(px(THEME_PAD))
         .rounded(px(THEME_R))
-        .bg(s.card)
-        .shadow(vec![gpui_kit::BoxShadow {
-            color: line,
-            offset: point(px(0.0), px(0.0)),
-            blur_radius: px(0.0),
-            spread_radius: px(1.0 + pick),
-            inset: false,
-        }])
+        .child(surface(
+            THEME_R,
+            s.card,
+            vec![BoxShadow {
+                color: line,
+                offset: point(px(0.0), px(0.0)),
+                blur_radius: px(0.0),
+                spread_radius: px(1.0 + pick),
+                inset: false,
+            }],
+        ))
         .child(miniature(family.roles));
     let on = g.on.clone();
     let body = div()

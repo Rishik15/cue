@@ -10,6 +10,7 @@ use super::grid::{
     SECTION_GAP,
 };
 use super::skin::Skin;
+use super::surface::surface;
 use crate::kit::HINT_WIDTH;
 
 /// The page: its sections in a column `PAGE_X` in from each side, `PAGE_TOP` from the top and `PAGE_BOTTOM` above the end. Input: the sections. Return: the column.
@@ -33,7 +34,7 @@ pub fn card(rows: Vec<AnyElement>, s: &Skin) -> Div {
             .when(i > 0, |d| d.child(div().absolute().top_0().left(px(ROW_PAD)).right(px(ROW_PAD)).h(px(HAIR)).bg(s.line)))
             .child(row)
     });
-    div().flex().flex_col().rounded(px(CARD_R)).bg(s.card).shadow(s.card_shadow.clone()).children(rows)
+    div().flex().flex_col().rounded(px(CARD_R)).child(surface(CARD_R, s.card, s.card_shadow.clone())).children(rows)
 }
 
 /// A row: its label and hint on the text column and its control ending on the trailing edge, centred on each other. Input: the label, the hint, the control and the skin. Return: the row.

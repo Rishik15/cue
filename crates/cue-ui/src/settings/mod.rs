@@ -10,6 +10,7 @@ mod page;
 mod selector;
 mod sidebar;
 mod skin;
+mod surface;
 mod switch;
 
 pub use dropdown::Dropdown;

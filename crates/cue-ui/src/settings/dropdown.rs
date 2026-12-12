@@ -15,6 +15,7 @@ use super::grid::{
     MENU_PAD, MENU_R,
 };
 use super::skin::Skin;
+use super::surface::surface;
 use crate::glyphs::{icon, Icon};
 use crate::kit::interact::{amount, focus_handle, focused, own_activation, pointer, track, On};
 use crate::kit::{event_of, ring, scrim, SelectEvent as Event};
@@ -94,14 +95,13 @@ fn button(d: &Dropdown, placed: &Entity<Placed>, window: &mut Window, cx: &mut A
         .pl(px(DROPDOWN_LEFT))
         .pr(px(DROPDOWN_RIGHT))
         .rounded(px(CONTROL_R))
-        .bg(blend(s.raised, s.button_hover, hover))
-        .shadow(s.button_lift.clone())
         .text_size(px(LABEL))
         .line_height(px(LABEL_LH))
         .font_weight(s.strong)
         .text_color(s.ink)
         .cursor_pointer()
         .track_focus(&handle)
+        .child(surface(CONTROL_R, blend(s.raised, s.button_hover, hover), s.button_lift.clone()))
         .child(measure)
         .when(focused(&handle, window), |e| e.child(ring(s.accent, CONTROL_R)))
         .child(div().min_w_0().truncate().child(value))
@@ -138,14 +138,13 @@ fn menu(d: &Dropdown, placed: &Entity<Placed>, window: &mut Window, cx: &mut App
         .w(px(DROPDOWN_W))
         .p(px(MENU_PAD))
         .rounded(px(MENU_R))
-        .bg(s.menu)
-        .shadow(s.menu_shadow.clone())
         .text_size(px(LABEL))
         .line_height(px(LABEL_LH))
         .font_weight(s.strong)
         .text_color(s.ink)
         .opacity(shown.clamp(0.0, 1.0))
         .when(d.menu.open, |p| p.occlude())
+        .child(surface(MENU_R, s.menu, s.menu_shadow.clone()))
         .child(items);
     Some(deferred(panel).priority(2).into_any_element())
 }

@@ -10,6 +10,7 @@ use gpui_kit::{
 
 use super::grid::{KNOB, SWITCH_H, SWITCH_PAD, SWITCH_W};
 use super::skin::Skin;
+use super::surface::surface;
 use crate::kit::interact::{activate, amount, focus_handle, focused, pointer, track, Click};
 use crate::kit::ring;
 use crate::motion::{animate, TOGGLE};
@@ -44,14 +45,11 @@ impl RenderOnce for Switch {
         let off = blend(s.off, s.off_hover, hover);
         let lit = blend(s.on, s.on_hover, hover);
         let travel = SWITCH_W - 2.0 * SWITCH_PAD - KNOB;
-        let knob = div()
-            .absolute()
-            .top(px(SWITCH_PAD))
-            .left(px(SWITCH_PAD + travel * on))
-            .size(px(KNOB))
-            .rounded_full()
-            .bg(blend(s.knob_off, s.knob_on, on))
-            .shadow(s.knob_shadow.clone());
+        let knob = div().absolute().top(px(SWITCH_PAD)).left(px(SWITCH_PAD + travel * on)).size(px(KNOB)).rounded_full().child(surface(
+            KNOB / 2.0,
+            blend(s.knob_off, s.knob_on, on),
+            s.knob_shadow.clone(),
+        ));
         let body = div()
             .id(id)
             .role(Role::Switch)
