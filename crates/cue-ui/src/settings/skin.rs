@@ -116,10 +116,10 @@ impl Skin {
             well_shadow: vec![ring(line, 1.0, true), drop(0.4, 1.0, 2.0, 0.0, true)],
             raised: over(raised, 1.0),
             lift: lit(0.06, vec![ring(over(WHITE, 0.05), 1.0, false), drop(0.36, 1.0, 3.0, 0.0, false)]),
-            button_lift: Vec::new(),
+            button_lift: lit(0.06, vec![ring(over(WHITE, 0.05), 1.0, false)]),
             button_hover: over(mix(ink, raised, 0.04), 1.0),
             menu: over(card, 1.0),
-            menu_shadow: vec![ring(line, 1.0, false), drop(0.16, 4.0, 8.0, -2.0, false), drop(0.28, 12.0, 32.0, -8.0, false)],
+            menu_shadow: vec![ring(line, 1.0, false)],
             card_shadow: lit(0.04, vec![ring(line, 1.0, false), drop(0.24, 1.0, 2.0, 0.0, false)]),
             off: over(ink, 0.11),
             off_hover: over(ink, 0.16),
@@ -132,7 +132,6 @@ impl Skin {
             text: FontWeight::NORMAL,
             strong: FontWeight::MEDIUM,
         };
-        let base = Skin { button_lift: base.lift.clone(), ..base };
         if dark {
             base
         } else {
@@ -140,7 +139,7 @@ impl Skin {
         }
     }
 
-    /// The light variant's own values over the dark rules: a pale well, soft layered lifts, a lighter menu shadow and a white knob. Input: the skin as the dark rules give it and the roles sidebar, card, ink and muted. Return: the skin.
+    /// The light variant's own values over the dark rules: a pale well, soft layered lifts, a fainter dropdown edge and a white knob. Input: the skin as the dark rules give it and the roles sidebar, card, ink and muted. Return: the skin.
     fn light(base: Skin, (sidebar, card, ink, muted): (Rgb, Rgb, Rgb, Rgb)) -> Skin {
         let tint = over(mix(muted, ink, 0.8), 1.0);
         Skin {
@@ -151,8 +150,8 @@ impl Skin {
             well: over(mix(card, BLACK, 0.93), 1.0),
             well_shadow: vec![ring(base.line, 1.0, true), drop(0.1, 1.0, 2.0, 0.0, true)],
             lift: vec![ring(over(BLACK, 0.06), 1.0, false), drop(0.08, 1.0, 2.0, 0.0, false), drop(0.08, 2.0, 6.0, -2.0, false)],
-            button_lift: vec![ring(over(BLACK, 0.1), 1.0, false), drop(0.06, 1.0, 2.0, 0.0, false)],
-            menu_shadow: vec![ring(over(BLACK, 0.08), 1.0, false), drop(0.08, 4.0, 8.0, -2.0, false), drop(0.18, 12.0, 32.0, -8.0, false)],
+            button_lift: vec![ring(over(BLACK, 0.1), 1.0, false)],
+            menu_shadow: vec![ring(over(BLACK, 0.08), 1.0, false)],
             card_shadow: vec![ring(over(BLACK, 0.06), 1.0, false), drop(0.04, 1.0, 3.0, 0.0, false)],
             off: over(ink, 0.13),
             off_hover: over(ink, 0.18),
