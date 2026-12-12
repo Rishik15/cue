@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/child.rs
 //! Purpose: What runs in the window process (`surface::run`): GPUI loaded once and headless while no window is up, then one window after another, each built when Cue asks for it and destroyed on close with everything it held. It reads the packs and Looked Up itself and owns everything a window does. A window's own reasons to close (a click away, Escape, the keyboard lost) and Cue's arrive on one queue, each naming the window it means.
-//! Contents: FONTS / prepare — the kit and the bundled Inter faces; Look — the theme the windows are painted in; kit — the dev Kit window alone; ASKS / asks / send / close — the queue; Tell / Child / tell — the way back to Cue and the window up; start / run_asks / handle — the process's events; LATE / gone / faded / dismiss — the end of a window; Content / load — what the dictionary's window shows; open / open_kit / open_dictionary — open one; WRITES / record / finish_writes — the Looked Up writes the process waits for; light / darken — the themes of the views' tests; tests.
+//! Contents: FONTS / prepare — the kit and the bundled Inter faces; Look — the theme the windows are painted in (palette, tokens, skin); kit — the dev Kit window alone; ASKS / asks / send / close — the queue; Tell / Child / tell — the way back to Cue and the window up; start / run_asks / handle — the process's events; LATE / gone / faded / dismiss — the end of a window; Content / load — what the dictionary's window shows; open / open_kit / open_dictionary — open one; WRITES / record / finish_writes — the Looked Up writes the process waits for; light / darken — the themes of the views' tests; tests.
 
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -14,6 +14,7 @@ use cue_process::surface::{Ask, Peer, Show, Theme, Told, View};
 use cue_runtime::lock::lock;
 use cue_runtime::log::note;
 use cue_ui::motion::SURFACE_OUT;
+use cue_ui::settings::{skin, Skin};
 use cue_ui::theme::{palette, Palette};
 use cue_ui::tokens::{tokens, Tokens};
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
@@ -63,6 +64,11 @@ impl Look {
     /// The kit's colours. Return: them.
     pub fn tokens(&self) -> Tokens {
         tokens(&self.0.mode, &self.0.family, self.0.dark)
+    }
+
+    /// The Settings window's colours. Return: them.
+    pub fn skin(&self) -> Skin {
+        skin(&self.0.mode, &self.0.family, self.0.dark)
     }
 }
 
@@ -125,7 +131,7 @@ async fn run_asks(mut asks: UnboundedReceiver<(u64, Ask)>, cx: &mut AsyncApp) {
     }
 }
 
-/// One ask: paint in another theme, get ready for a window (GPUI attaches to the display while the selection is still read), open it, close it, or close what is up and end. Inputs: the generation, the ask and the app.
+/// One ask: paint in another theme, get ready for a window (GPUI attaches to the display while the selection is still read), open it, give the Settings window a saved value or bring it forward, close it, or close what is up and end. Inputs: the generation, the ask and the app.
 fn handle(id: u64, ask: Ask, cx: &mut App) {
     match ask {
         Ask::Open => {}
@@ -141,6 +147,8 @@ fn handle(id: u64, ask: Ask, cx: &mut App) {
                 *task = Some(opening);
             }
         }
+        Ask::Setting(key, now) => crate::settings::saved(cx, id, &key, now),
+        Ask::Raise => crate::settings::raise(cx, id),
         Ask::Close => gone(cx, id),
         Ask::Quit => {
             drop(cx.global_mut::<Child>().up.take());
@@ -199,10 +207,11 @@ fn load(word: Option<&str>) -> Result<Content, String> {
     dict::define(&book, word)?.map(Content::Card).ok_or_else(|| "no pack has the word any more".into())
 }
 
-/// Opens window `id`; one with nothing to show is gone at once. Inputs: the generation, what it shows and the async app.
+/// Opens window `id` (the Kit, Settings or a dictionary window); one with nothing to show is gone at once. Inputs: the generation, what it shows and the async app.
 async fn open(id: u64, view: View, cx: &mut AsyncApp) {
     let opened = match view {
         View::Kit => cx.update(|cx| open_kit(cx, id)),
+        View::Settings(values) => cx.update(|cx| crate::settings::open(cx, id, values)),
         View::Dictionary(show) => open_dictionary(id, show, cx).await,
     };
     if !opened {

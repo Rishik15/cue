@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/app.rs
-//! Purpose: The resident host: it starts in the tray and never has a window (QuitMode::Explicit, GPUI headless), listens for later launches (which open Search or quit), starts cue_lib's keyboard input with the Dictionary shortcut, then, with all of that up, the window process (`surface`), and runs every event on the GPUI thread in one task that sleeps until one arrives. A press runs Cue's own Lookup and at the same time has the window process get ready; what the Lookup decided is handed to that process: a Card at the word or the Search window, or the open is dropped for a Notice, which Cue's own message pill shows. Quit closes the window first and waits, bounded, for what its process was writing.
-//! Contents: launch — set everything up; asked — a later launch's ask; run_events — the event task, and Quit; Outside / Cue — the windows, message pill and Lookup threads the events drive (the seam for the tests); handle — one event; on_press — a shortcut press; open / close — the window; decided — what a Lookup decided; hand_over — give it to the window process; tests.
+//! Purpose: The resident host: it starts in the tray and never has a window (QuitMode::Explicit, GPUI headless), listens for later launches (which open Settings or quit), starts cue_lib's keyboard input with the Dictionary shortcut, then, with all of that up, the window process (`surface`), and runs every event on the GPUI thread in one task that sleeps until one arrives. A press runs Cue's own Lookup and at the same time has the window process get ready; what the Lookup decided is handed to that process: a Card at the word or the Search window, or the open is dropped for a Notice, which Cue's own message pill shows. Quit closes the window first and waits, bounded, for what its process was writing.
+//! Contents: launch — set everything up; open_on_launch — Settings at start, as Tauri; asked — a later launch's ask; run_events — the event task, and Quit; Outside / Cue — the windows, message pill and Lookup threads the events drive (the seam for the tests); handle — one event; on_press — a shortcut press; open / close — the window; decided — what a Lookup decided; hand_over — give it to the window process; tests.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -25,13 +25,15 @@ pub fn launch(cx: &mut App, instance: Instance, data: PathBuf) {
         return cx.quit();
     };
     cx.spawn(async move |cx| run_events(queue, cx).await).detach();
-    let started =
-        crate::tray::start(cx).and_then(|()| platform::listen(instance, asked)).and_then(|()| host::start_input(dictionary::hooks()));
+    let started = crate::tray::start(cx)
+        .and_then(|()| platform::listen(instance, asked))
+        .and_then(|()| host::start_input(dictionary::hooks(surface::open_settings)));
     match started {
         Ok(input) => {
             settings::install(data, move || input.refresh_enabled(), surface::theme_changed);
             note("gpui: resident in the tray");
             surface::start();
+            open_on_launch();
         }
         Err(e) => {
             note(&format!("gpui: could not start: {e}"));
@@ -40,10 +42,20 @@ pub fn launch(cx: &mut App, instance: Instance, data: PathBuf) {
     }
 }
 
-/// A later launch asked something of this one (on the instance thread): to open the Search window, as the tray's item, to quit, as the tray's Quit, or to open the Kit window. Input: the ask.
+/// Opens Settings at start as Tauri's `setup` does: on the first run, or when Open Settings on Launch is on and Windows did not start Cue at sign-in (`--background`).
+fn open_on_launch() {
+    let first_run = !settings::get("onboarded").and_then(|v| v.as_bool()).unwrap_or(false);
+    let background = std::env::args().any(|a| a == "--background");
+    let wanted = settings::get(settings::OPEN_ON_LAUNCH).and_then(|v| v.as_bool()).unwrap_or(false);
+    if first_run || (!background && wanted) {
+        surface::open_settings();
+    }
+}
+
+/// A later launch asked something of this one (on the instance thread): to open Settings, as Tauri's second launch does, to quit, as the tray's Quit, or to open the Kit window. Input: the ask.
 fn asked(ask: Ask) {
     match ask {
-        Ask::Activate => dictionary::send(Event::OpenSearch),
+        Ask::Activate => surface::open_settings(),
         Ask::Quit => dictionary::send(Event::Quit),
         Ask::Kit => surface::open_kit(),
     }
@@ -133,6 +145,7 @@ fn handle(event: Event, window: &mut Window, outside: &impl Outside) {
         }
         Event::Surface(_, Update::Told(Told::Shown)) => {}
         Event::Surface(id, Update::Told(Told::Focused)) => window.focused(id),
+        Event::Surface(_, Update::Told(Told::Set(..))) => {}
         Event::Surface(id, Update::Told(Told::Closed) | Update::Ended(_)) => {
             if window.ended(id) {
                 dictionary::cancel();

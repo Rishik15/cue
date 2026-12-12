@@ -126,9 +126,9 @@ fn on_typing() {
     send(Event::Typing);
 }
 
-/// cue_lib's input hooks over these functions. Return: the hooks.
-pub fn hooks() -> Hooks {
-    Hooks { press: on_press, escape: on_escape, typing: on_typing, card_up }
+/// cue_lib's input hooks over these functions, with what the Settings shortcut does. Input: that. Return: the hooks.
+pub fn hooks(settings: fn()) -> Hooks {
+    Hooks { press: on_press, settings, escape: on_escape, typing: on_typing, card_up }
 }
 
 #[cfg(test)]

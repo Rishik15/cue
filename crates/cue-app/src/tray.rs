@@ -1,5 +1,5 @@
 //! File: crates/cue-app/src/tray.rs
-//! Purpose: The experiment's tray icon (Cue's icon) with its two items, Open Search and Quit, through the `tray-icon` crate on the GPUI thread: its hidden window is pumped by GPUI's own message loop, and a chosen item goes on the event queue. The icon is what keeps cue-gpui reachable with no window open.
+//! Purpose: The experiment's tray icon (Cue's icon) with its items, Settings (as Cue's tray), Open Search and Quit, through the `tray-icon` crate on the GPUI thread: its hidden window is pumped by GPUI's own message loop, and a chosen item goes on the event queue. The icon is what keeps cue-gpui reachable with no window open.
 //! Contents: Tray — the icon kept alive as a GPUI global; start — build it; icon — Cue's tray icon decoded from its PNG.
 
 use gpui_kit::{App, Global};
@@ -24,14 +24,17 @@ fn icon() -> Result<Icon, String> {
     Icon::from_rgba(rgba, frame.width, frame.height).map_err(|e| e.to_string())
 }
 
-/// Builds the tray icon with Open Search and Quit; their clicks are queued as events. Input: the app. Return: Err with the reason when the icon could not be made.
+/// Builds the tray icon with Settings, Open Search and Quit; Settings opens at once, the others are queued as events. Input: the app. Return: Err with the reason when the icon could not be made.
 pub fn start(cx: &mut App) -> Result<(), String> {
+    let settings = MenuItem::new("Settings…", true, None);
     let (open, quit) = (MenuItem::new("Open Search", true, None), MenuItem::new("Quit", true, None));
     let menu = Menu::new();
-    menu.append_items(&[&open, &PredefinedMenuItem::separator(), &quit]).map_err(|e| e.to_string())?;
-    let (open_id, quit_id) = (open.id().clone(), quit.id().clone());
+    menu.append_items(&[&settings, &open, &PredefinedMenuItem::separator(), &quit]).map_err(|e| e.to_string())?;
+    let (settings_id, open_id, quit_id) = (settings.id().clone(), open.id().clone(), quit.id().clone());
     MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
-        if e.id == open_id {
+        if e.id == settings_id {
+            crate::surface::open_settings();
+        } else if e.id == open_id {
             send(Event::OpenSearch);
         } else if e.id == quit_id {
             send(Event::Quit);

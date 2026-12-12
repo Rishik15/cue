@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/main.rs
 //! Purpose: `cue-gpui`, the GPUI experiment: Cue's dictionary Card and Search window drawn with GPUI instead of a webview, as a separate executable on `cue_lib` and Cue's own data. It runs instead of Cue (both would fight over the shortcut), resident in the tray with no window of its own: its windows are shown one after another by one warm process of their own.
-//! Contents: the modules (the composition root: the resident app, the window process, the WindowHost, the dictionary's windows, tray, Win32, the dev Kit window and the views' wiring; the dictionary's behaviour is `cue_features::dictionary`, its drawing `cue_ui::dictionary`); Launch / launch — what the command line asks for; main — harden the process and do it (one instance; `--quit` and `--open-kit` ask the running one; `--window` is the window process, `surface`; `--kit` opens only the dev Kit window); start — set up cue_lib and the dictionary's data and run GPUI; failed — the start failure; tests.
+//! Contents: the modules (the composition root: the resident app, the window process, the WindowHost, the dictionary's windows, the Settings window, tray, Win32, the dev Kit window and the views' wiring; the dictionary's behaviour is `cue_features::dictionary`, its drawing `cue_ui::dictionary`); Launch / launch — what the command line asks for; main — harden the process and do it (one instance; `--quit` and `--open-kit` ask the running one; `--window` is the window process, `surface`; `--kit` opens only the dev Kit window); start — set up cue_lib and the dictionary's data and run GPUI; failed — the start failure; tests.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod app;
@@ -10,6 +10,7 @@ mod kit;
 mod platform;
 mod popup;
 mod search;
+mod settings;
 mod surface;
 mod tray;
 mod views;
