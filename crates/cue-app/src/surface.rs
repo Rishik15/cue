@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/surface.rs
 //! Purpose: Cue's windows in their one warm process, both sides of `cue_process::surface`: the resident process starts it and opens, fills and closes windows in it (one dictionary window or the Kit at a time, Settings beside them), and this executable started with `--window` is that process (`run`), which claims no instance, tray or keyboard.
-//! Contents: WINDOWS — the process and its windows; theme — the theme as it is now; start — start it ahead of the first window, and follow Windows' dark mode; theme_changed — have the windows follow the theme; open_kit — the dev Kit window; open_settings — the Settings window, or bring it forward; save — a choice of the Settings window; open_dictionary / show_dictionary — the dictionary's; close; finish — at Cue's quit; report — log what became of a window and queue it for the app; run — the window process's whole life.
+//! Contents: WINDOWS — the process and its windows; theme — the theme as it is now; start — start it ahead of the first window, and follow Windows' dark mode; theme_changed — have the windows follow the theme; open_kit — the dev Kit window; open_settings / show_settings — the Settings window, or bring it forward; save — a choice of the Settings window; open_dictionary / show_dictionary — the dictionary's; close; finish — at Cue's quit; report — log what became of a window and queue it for the app; run — the window process's whole life.
 
 use std::sync::LazyLock;
 
@@ -41,8 +41,13 @@ pub fn open_kit() {
     }
 }
 
-/// Opens the Settings window beside any dictionary window, or brings it forward when it is up (Tauri's `tray::open_settings`). It opens on the settings as they are once every choice asked for before is saved (`settings::in_order`), so a window closed and opened again during a save never shows the old value. It waits for nothing, so any thread may call it.
+/// Opens the Settings window beside any dictionary window, or brings it forward when it is up (Tauri's `tray::open_settings`). It goes through the app's queue, behind every choice a window has already told (`show_settings`). It waits for nothing, so any thread may call it.
 pub fn open_settings() {
+    dictionary::send(Event::OpenSettings);
+}
+
+/// `open_settings` on the app's thread. The window opens on the settings as they are once every choice asked for before is saved (`settings::in_order`), so a window closed and opened again during a save never shows the old value.
+pub fn show_settings() {
     match WINDOWS.raise_or_open(Lane::Settings) {
         Ok(Some(id)) => settings::in_order(move |_| WINDOWS.show(id, View::Settings(settings::values()))),
         Ok(None) => {}

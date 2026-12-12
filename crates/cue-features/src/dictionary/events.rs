@@ -20,6 +20,7 @@ pub enum Event {
     Shown(Shown, u64, Instant),
     Surface(u64, Update),
     OpenSearch,
+    OpenSettings,
     Quit,
 }
 
