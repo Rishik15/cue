@@ -1,6 +1,6 @@
 //! File: crates/cue-features/src/settings/mod.rs
 //! Purpose: The settings as the resident app reads and writes them: every write goes through Cue's own settings door (`cue_lib::host::save_setting`: its allow-list, ranges, snippet clash check, atomic save and effects table), and what a saved key changes in this executable is carried out here. The window process never writes: its Settings window shows a choice at once (`Shown`) and asks the resident, which saves on one thread in the order asked and answers with the value it has now. Launch at Login is the Run entry, as in Tauri. The search over the settings (`index`, `find`), the page history (`nav`) and the General page's choices (`general`) are ported from the Tauri window.
-//! Contents: Owner / OWNER — where the data is and what a saved setting reaches; install — set them, once; get — one saved value; save — write one; Owner::apply — carry out an effect; values — what a Settings window opens on; now — a key's value as Cue has it; store — save a choice and report a failure; SAVES / save_in_order — the one thread that saves.
+//! Contents: Owner / OWNER — where the data is and what a saved setting reaches; install — set them, once; get — one saved value; save — write one; Owner::apply — carry out an effect; values — what a Settings window opens on; now — a key's value as Cue has it; store — save a choice and report a failure; Job / SAVES / save_in_order / in_order / queue / start — the one thread that saves and opens Settings in order; tests.
 
 mod find;
 mod general;
@@ -8,8 +8,9 @@ mod index;
 mod nav;
 mod shown;
 
+use std::io;
 use std::path::PathBuf;
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
 
 use cue_lib::host::{self, save_setting, Effect};
@@ -89,37 +90,91 @@ pub fn store(key: &str, value: &Value) -> Value {
     now(key)
 }
 
-/// A save and what to do with its outcome.
-type Job = Box<dyn FnOnce() + Send>;
+/// A job for the settings thread, told whether it runs there (false: that thread could not start, so it runs on the caller's).
+type Job = Box<dyn FnOnce(bool) + Send>;
 
-/// The way to the one thread that saves, started with the first save; it sleeps on its queue.
+/// The way to the one thread that saves, started with the first job; it sleeps on its queue.
 static SAVES: Mutex<Option<Sender<Job>>> = Mutex::new(None);
 
 /// The stack of the thread that saves.
 const STACK: usize = 512 * 1024;
 
-/// Saves a choice on the one settings thread, after every save asked before it (as the Tauri window queues each key's writes), then hands the value Cue has now to `then`. A thread that cannot start is logged and the choice answered unsaved. Inputs: the key, the value and what takes the answer.
+/// Saves a choice on the one settings thread, after every job queued before it (as the Tauri window queues each key's writes), then hands the value Cue has now to `then`. When that thread cannot start the choice is not saved: the message pill says so and `then` gets the value Cue still has, on the caller's thread with no lock held. Inputs: the key, the value and what takes the answer.
 pub fn save_in_order(key: String, value: Value, then: impl FnOnce(String, Value) + Send + 'static) {
-    let job: Job = Box::new(move || {
-        let now = store(&key, &value);
+    in_order(move |runs| {
+        let now = if runs {
+            store(&key, &value)
+        } else {
+            host::show_pill("Cue could not save the setting. Try again.");
+            now(&key)
+        };
         then(key, now);
     });
+}
+
+/// Runs a job on the one settings thread after every job queued before it, so a Settings window opened after a choice reads what that choice saved. A thread that cannot start is logged and the job runs here, told so, once the queue's lock is released. Input: the job.
+pub fn in_order(job: impl FnOnce(bool) + Send + 'static) {
+    if let Err(job) = queue(Box::new(job), start) {
+        job(false);
+    }
+}
+
+/// Queues a job for the settings thread, starting it when there is none or it is gone. Inputs: the job and what starts the thread on its queue. Return: the job back when the thread could not start.
+fn queue(job: Job, start: impl FnOnce(Receiver<Job>) -> io::Result<()>) -> Result<(), Job> {
     let mut saves = lock(&SAVES);
     let job = match saves.as_ref() {
         Some(tx) => match tx.send(job) {
-            Ok(()) => return,
+            Ok(()) => return Ok(()),
             Err(back) => back.0,
         },
         None => job,
     };
     let (tx, rx) = channel::<Job>();
-    let started =
-        std::thread::Builder::new().name("settings-save".into()).stack_size(STACK).spawn(move || rx.into_iter().for_each(|job| job()));
-    match started {
-        Ok(_) => {
+    match start(rx) {
+        Ok(()) => {
             let _ = tx.send(job);
             *saves = Some(tx);
+            Ok(())
         }
-        Err(e) => note(&format!("settings: the thread that saves could not start: {e}")),
+        Err(e) => {
+            note(&format!("settings: the thread that saves could not start: {e}"));
+            Err(job)
+        }
+    }
+}
+
+/// Starts the settings thread, which runs each job of its queue in turn and sleeps between them. Input: the queue. Return: whether it started.
+fn start(rx: Receiver<Job>) -> io::Result<()> {
+    std::thread::Builder::new()
+        .name("settings-save".into())
+        .stack_size(STACK)
+        .spawn(move || rx.into_iter().for_each(|job| job(true)))
+        .map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    use super::{in_order, queue, SAVES};
+
+    /// A job whose thread cannot start comes back to run on the caller's thread with the queue's lock released; the next job starts the thread, and a job queued behind a save still under way (Settings opened again during a slow save) runs only once that save is done.
+    #[test]
+    fn jobs_run_in_order_or_come_back() {
+        let back = queue(Box::new(|_| {}), |_| Err(std::io::Error::other("no threads"))).expect_err("the job back");
+        assert!(SAVES.try_lock().is_ok_and(|saves| saves.is_none()), "the lock is free and no queue is kept");
+        drop(back);
+        let ((release, paused), (done, log)) = (channel::<()>(), channel());
+        let saved = done.clone();
+        in_order(move |runs| {
+            paused.recv().expect("the save is let go");
+            saved.send(("save", runs)).expect("the test waits");
+        });
+        in_order(move |runs| done.send(("open", runs)).expect("the test waits"));
+        assert!(log.recv_timeout(Duration::from_millis(200)).is_err(), "the open did not wait for the save");
+        release.send(()).expect("the save waits");
+        let order = [log.recv().expect("the save"), log.recv().expect("the open")];
+        assert_eq!(order, [("save", true), ("open", true)]);
     }
 }
