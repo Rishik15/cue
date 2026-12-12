@@ -1,7 +1,7 @@
 //! File: crates/cue-ui/src/settings/grid.rs
 //! Purpose: The Settings window's one grid, as the approved Artifact "Cue Settings shell" (step 7) lays it out, measured from its render in Chrome (dip): every left and right edge, height and gap of the shell and the General page is one of these constants or a sum of them, so the code names the line each element sits on.
 //! Lines across (x): the sidebar `0..SIDEBAR` (its last dip the hairline); its field `FIELD_M..SIDEBAR-HAIR-FIELD_M` with the magnifier at `FIELD_M+HAIR+FIELD_PAD` and the typed text `FIELD_GAP` after it; the result rows `RESULTS_X..SIDEBAR-HAIR-RESULTS_X`. The page's cards `SIDEBAR+PAGE_X..W-PAGE_X` (`PAGE_X` is Tauri's 14 dip scrollbar gutter, kept on both sides, plus the 16 dip page padding); the page's text column `ROW_PAD` inside a card and its trailing edge `ROW_PAD` inside the card's right edge; hairlines from the text column to the trailing edge. The header: "Cue" at `BAND_PAD`, the arrows from `SIDEBAR+BAND_PAD`, the page name `NAME_GAP` after them, the caption buttons `CAPTION_W` each at the right edge.
-//! Lines down (y): the header `0..HEADER` (its last dip the hairline); the field `FIELD_M` under it; results `RESULTS_TOP` under the field; the page `PAGE_TOP` under the header, sections `SECTION_GAP` apart, a heading `HEADING_GAP` above its card, the page's end `PAGE_BOTTOM` under the last card.
+//! Lines down (y): the header `0..HEADER` (its last dip the hairline), its text `TITLE_DROP` under the band's centre; the field `FIELD_M` under it; results `RESULTS_TOP` under the field; the page `PAGE_TOP` under the header, sections `SECTION_GAP` apart, a heading `HEADING_GAP` above its card, the page's end `PAGE_BOTTOM` under the last card.
 //! Contents: the window; the header; the sidebar's field and results; the page; the rows; the controls; the theme gallery; the menu.
 
 /// The window (dip).
@@ -17,6 +17,8 @@ pub const ARROW_W: f32 = 20.0;
 pub const ARROW_H: f32 = 28.0;
 pub const NAME_GAP: f32 = 12.0;
 pub const CAPTION_W: f32 = 45.0;
+/// How far under the band's centre the header's text ("Cue" and the page name) sits: the mockup's Chrome puts the 10.5 dip line box on the device pixel below, measured 1 dip under GPUI's centred text (glyph rows of the 2x renders).
+pub const TITLE_DROP: f32 = 1.0;
 
 /// The sidebar's width (its hairline included); the search field's margin, height, side padding (inside its 1 dip border), magnifier-to-text gap and corner radius.
 pub const SIDEBAR: f32 = 230.0;

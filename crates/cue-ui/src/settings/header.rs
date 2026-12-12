@@ -1,5 +1,5 @@
 //! File: crates/cue-ui/src/settings/header.rs
-//! Purpose: The Settings window's header band (Tauri's TitleBar, refined by Artifact "Cue Settings shell"): `HEADER` high over a hairline, split like the body: "Cue" in muted over the sidebar (`BAND_PAD` in, a hairline at the sidebar's edge); over the page the back and forward arrows from `SIDEBAR + BAND_PAD` (ink, a wash under the pointer; muted at 40 percent when there is nowhere to go) and the page name in semibold `NAME_GAP` after them; minimize and close at the right edge, `CAPTION_W` each over the whole band, close turning Windows red under the pointer. Colours ease in 120 ms (`EASE`). Everything but the buttons drags the window.
+//! Purpose: The Settings window's header band (Tauri's TitleBar, refined by Artifact "Cue Settings shell"): `HEADER` high over a hairline, its text `TITLE_DROP` under the centre, split like the body: "Cue" in muted over the sidebar (`BAND_PAD` in, a hairline at the sidebar's edge); over the page the back and forward arrows from `SIDEBAR + BAND_PAD` (ink, a wash under the pointer; muted at 40 percent when there is nowhere to go) and the page name in semibold `NAME_GAP` after them; minimize and close at the right edge, `CAPTION_W` each over the whole band, close turning Windows red under the pointer. Colours ease in 120 ms (`EASE`). Everything but the buttons drags the window.
 //! Contents: Event — what the header reports; Header — the component and its builder; Header::render; arrow — one history arrow; caption — one window button.
 
 use gpui_kit::prelude::FluentBuilder;
@@ -8,7 +8,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, Window, WindowControlArea,
 };
 
-use super::grid::{ARROW_H, ARROW_W, BAND_PAD, CAPTION_W, CONTROL_R, HEADER, LABEL, LABEL_LH, NAME_GAP, SIDEBAR};
+use super::grid::{ARROW_H, ARROW_W, BAND_PAD, CAPTION_W, CONTROL_R, HEADER, LABEL, LABEL_LH, NAME_GAP, SIDEBAR, TITLE_DROP};
 use super::skin::Skin;
 use crate::glyphs::{icon, Icon};
 use crate::kit::interact::{amount, pointer, track, On};
@@ -57,7 +57,7 @@ impl RenderOnce for Header {
             .border_r_1()
             .border_color(s.line)
             .text_color(s.muted)
-            .child("Cue");
+            .child(div().relative().top(px(TITLE_DROP)).child("Cue"));
         let middle = div()
             .id("page-name")
             .window_control_area(WindowControlArea::Drag)
@@ -68,7 +68,15 @@ impl RenderOnce for Header {
             .pl(px(BAND_PAD))
             .child(arrow(&self, Event::Back, window, cx))
             .child(arrow(&self, Event::Forward, window, cx))
-            .child(div().pl(px(NAME_GAP)).font_weight(FontWeight::SEMIBOLD).text_color(s.ink).child(self.page.clone()));
+            .child(
+                div()
+                    .relative()
+                    .top(px(TITLE_DROP))
+                    .pl(px(NAME_GAP))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(s.ink)
+                    .child(self.page.clone()),
+            );
         div()
             .flex()
             .flex_none()
