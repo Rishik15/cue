@@ -288,8 +288,9 @@ fn footer(p: &Palette, entry: bool) -> Div {
         .relative()
         .h(px(40.0))
         .flex_none()
+        .items_center()
         .justify_end()
-        .gap(px(12.0))
+        .gap(px(16.0))
         .pr(px(SIDE))
         .text_size(px(12.0))
         .text_color(p.muted)
@@ -300,19 +301,17 @@ fn footer(p: &Palette, entry: bool) -> Div {
         }))
 }
 
-/// One key cap: 20 dip high, at least 20 wide, 4 dip sides, radius 6, a 1 dip border, its text in 11/18 italic. Input: the palette and the key, None for the Enter glyph. Return: the element.
+/// One key as HeroUI's `Kbd` draws it (packages/styles/components/kbd.css): 24 dip high, 8 dip sides, radius 8, the theme's neutral fill and no border, its content in 14 medium muted, upright. The Enter key is HeroUI's `Kbd.Abbr` glyph, drawn as a path because the bundled Inter subset has no "↵"; other keys are `Kbd.Content` text. Input: the palette and the key, None for the Enter glyph. Return: the element.
 fn cap(p: &Palette, key: Option<&str>) -> Div {
     let cap = h_flex()
-        .h(px(20.0))
-        .min_w(px(20.0))
+        .h(px(24.0))
         .justify_center()
-        .px(px(4.0))
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(p.cap_line)
-        .text_size(px(11.0))
-        .italic()
-        .line_height(px(18.0));
+        .px(px(8.0))
+        .rounded(px(8.0))
+        .bg(p.sel)
+        .text_size(px(14.0))
+        .font_weight(FontWeight::MEDIUM)
+        .line_height(px(24.0));
     match key {
         Some(key) => cap.child(key.to_owned()),
         None => cap.child(icon(Icon::Enter, p.muted)),
