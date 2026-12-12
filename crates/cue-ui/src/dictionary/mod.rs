@@ -4,6 +4,8 @@
 
 mod card;
 mod entry;
+#[cfg(test)]
+mod grid;
 mod search;
 mod surface;
 

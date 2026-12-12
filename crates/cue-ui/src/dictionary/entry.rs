@@ -1,14 +1,16 @@
 //! File: crates/cue-ui/src/dictionary/entry.rs
-//! Purpose: A word's entry as `src/ui/DictCard.tsx` lays it out, in the approved sizes (dip), shared by the Card and the Search window's entry page: a title pinned at the top ("Dictionary", or "<Language> - English"; 16/24, ink softened toward muted) with a 1.5 hairline through the middle of its capitals, then the scrolling entry (`LookupScroll.tsx`): each word 16/24 semibold with its part of speech beside it (12 muted italic), meanings 14/20 behind a 20 indent with their number (12 muted, only when there are several), examples 12/16 italic muted. Gaps: title 16 top and 12 under, its hairline 8 after it, 4 after a head, 4 before an example, 12 after each meaning and so before a further part of speech; paddings 20 sides and bottom. A 2 dip round thumb 7 in from the right edge and 4 from each end, drawn only while the entry overflows, 40 a wheel notch, and 28 fades of the card colour at an edge with more text beyond it, whose corners follow the surface's rounded corner where the entry meets it (GPUI clips children to a rectangle only).
-//! Contents: Entry / Block / Sense — the entry as the view takes it; title — the title for a pack's language; entry — the title and the scrolling entry; INTER_DROP / level — two sizes of text on one baseline; head — a section's head; sense — one numbered meaning; NOTCH / scroll_by — the fixed scroll step; FADE / GUTTER / beyond / band_corners / band — a band's visibility, corners and quad; fades — the 28 dip bands, decided from this frame's layout, the list's too; wheel — the fixed step a wheel notch; THUMB_RIGHT / THUMB_END / scrollbar — the kit's thumb in the design's measures, the list's too; tests.
+//! Purpose: A word's entry as `src/ui/DictCard.tsx` lays it out, in the approved sizes (dip), shared by the Card and the Search window's entry page: a title pinned at the top ("Dictionary", or "<Language> - English"; 16/24, ink softened toward muted) with a 1.5 hairline through the middle of its capitals, then the scrolling entry (`LookupScroll.tsx`): each word 16/24 semibold with its part of speech beside it (12 muted italic), meanings 14/20 behind the `NUMBER_W` indent with their number (12 muted, only when there are several), examples 12/16 italic muted. Gaps: title 16 top and 12 under, its hairline 8 after it, 4 after a head, 4 before an example, 12 after each meaning and so before a further part of speech; paddings `SIDE` (20) at the sides and bottom, the gloss on `SIDE + NUMBER_W` (40). The kit's one scrollbar, 40 a wheel notch, and 28 fades of the card colour at an edge with more text beyond it, whose corners follow the surface's rounded corner where the entry meets it (GPUI clips children to a rectangle only).
+//! Contents: Entry / Block / Sense — the entry as the view takes it; title — the title for a pack's language; entry — the title and the scrolling entry; INTER_DROP / level — two sizes of text on one baseline; head — a section's head; sense — one numbered meaning; NOTCH / scroll_by — the fixed scroll step; FADE / beyond / band — a band's visibility and quad; fades — the 28 dip bands, decided from this frame's layout, the list's too; wheel — the fixed step a wheel notch; tests.
 
-use gpui_kit::base::{h_flex, v_flex, Scrollbar, ScrollbarMode};
+use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     canvas, div, fill, linear_color_stop, linear_gradient, point, px, size, AnyElement, Bounds, Corners, DispatchPhase, Div, FontWeight,
     Hsla, InteractiveElement, IntoElement, PaintQuad, ParentElement, Pixels, ScrollDelta, ScrollEvent, ScrollHandle,
     StatefulInteractiveElement, Styled,
 };
 
+use super::surface::{NUMBER_W, SIDE};
+use crate::kit::scrollbar;
 use crate::motion::{animate, FADE as FADING};
 use crate::theme::Palette;
 
@@ -48,7 +50,7 @@ pub fn entry(p: &Palette, e: &Entry, scroll: &ScrollHandle, corner: f32) -> Div 
     let heading = h_flex()
         .flex_none()
         .items_center()
-        .px(px(20.0))
+        .px(px(SIDE))
         .pt(px(16.0))
         .pb(px(12.0))
         .child(div().text_size(px(16.0)).line_height(px(24.0)).text_color(p.title).child(title(&e.language)))
@@ -64,15 +66,15 @@ pub fn entry(p: &Palette, e: &Entry, scroll: &ScrollHandle, corner: f32) -> Div 
         .min_h_0()
         .overflow_y_scroll()
         .track_scroll(scroll)
-        .child(v_flex().pl(px(20.0)).pr(px(20.0)).pb(px(20.0)).children(blocks));
+        .child(v_flex().px(px(SIDE)).pb(px(SIDE)).children(blocks));
     let frame = v_flex()
         .relative()
         .flex_auto()
         .min_h_0()
         .child(area)
-        .child(fades(p.card, scroll, GUTTER, corner))
+        .child(fades(p.card, scroll, corner))
         .child(wheel(scroll, NOTCH))
-        .child(scrollbar("entry-scrollbar", p, scroll, (2.0, THUMB_RIGHT)));
+        .child(scrollbar("entry-scrollbar", scroll, p.thumb));
     v_flex().flex_auto().min_h_0().child(heading).child(frame)
 }
 
@@ -99,6 +101,7 @@ fn head(p: &Palette, word: Option<&str>, block: &Block) -> AnyElement {
         .overflow_hidden()
         .child(
             div()
+                .debug_selector(|| "entry-word".into())
                 .max_w_full()
                 .truncate()
                 .text_size(px(16.0))
@@ -111,10 +114,10 @@ fn head(p: &Palette, word: Option<&str>, block: &Block) -> AnyElement {
         .into_any_element()
 }
 
-/// One meaning: its number centred in the 20 dip indent, 12/20 (none when it is the only one), the gloss in 14/20 and the example under it in 12/16 italic muted. Input: the palette, the number and the sense. Return: the element.
+/// One meaning: its number centred in the `NUMBER_W` indent, 12/20 (none when it is the only one), the gloss in 14/20 and the example under it in 12/16 italic muted. Input: the palette, the number and the sense. Return: the element.
 fn sense(p: &Palette, number: Option<usize>, s: &Sense) -> Div {
     let number = div()
-        .w(px(20.0))
+        .w(px(NUMBER_W))
         .h(px(20.0))
         .flex_none()
         .text_center()
@@ -126,8 +129,15 @@ fn sense(p: &Palette, number: Option<usize>, s: &Sense) -> Div {
         .example
         .as_ref()
         .map(|x| div().mt(px(4.0)).text_size(px(12.0)).line_height(px(16.0)).italic().text_color(p.muted).child(x.clone()));
-    let gloss =
-        v_flex().flex_1().min_w_0().text_size(px(14.0)).line_height(px(20.0)).text_color(p.gloss).child(s.gloss.clone()).children(example);
+    let gloss = v_flex()
+        .debug_selector(|| "gloss".into())
+        .flex_1()
+        .min_w_0()
+        .text_size(px(14.0))
+        .line_height(px(20.0))
+        .text_color(p.gloss)
+        .child(s.gloss.clone())
+        .children(example);
     h_flex().mb(px(12.0)).items_start().child(number).child(gloss)
 }
 
@@ -142,38 +152,31 @@ pub fn scroll_by(scroll: &ScrollHandle, dy: f32) {
 
 /// How tall a fade band is, in dip (`.lookup-frame`).
 pub(crate) const FADE: f32 = 28.0;
-/// How far the entry's bands stop short of the right edge, where the thumb runs, in dip.
-const GUTTER: f32 = 12.0;
 
 /// Whether there is more content beyond each edge of a scroll area, past half a dip of rounding. Input: how far it is scrolled down and how far it can be (both dip, at least 0). Return: (more above, more below).
 pub(crate) fn beyond(offset: f32, max: f32) -> (bool, bool) {
     (offset > 0.5, offset < max - 0.5)
 }
 
-/// The radii of a band's two corners on a surface edge: the left one takes the surface's own radius (the band starts at the surface's side), the right one, `gutter` dip in from the other side, the rest of that radius, so its end stays inside the same rounded corner. Input: the surface corner's radius and the gap to the right side. Return: (left, right) in dip.
-pub(crate) fn band_corners(radius: f32, gutter: f32) -> (f32, f32) {
-    (radius, (radius - gutter).max(0.0))
-}
-
-/// A band of `colour` fading in toward one edge of `bounds`, `width` wide from its left, its corners on that edge rounded to `corner` (left, right). Input: the bounds, the width, whether it is the top band, the colour and the corners. Return: the quad.
-pub(crate) fn band(bounds: Bounds<Pixels>, width: Pixels, top: bool, colour: Hsla, (left, right): (f32, f32)) -> PaintQuad {
+/// A band of `colour` as wide as `bounds`, fading in toward one edge of them, its two corners on that edge rounded to `corner`. Input: the bounds, whether it is the top band, the colour and the corner radius. Return: the quad.
+fn band(bounds: Bounds<Pixels>, top: bool, colour: Hsla, corner: f32) -> PaintQuad {
     let (a, b) = if top { (colour, colour.opacity(0.0)) } else { (colour.opacity(0.0), colour) };
     let y = if top { bounds.top() } else { bounds.bottom() - px(FADE) };
-    let (left, right) = (px(left), px(right));
+    let r = px(corner);
     let corners = if top {
-        Corners { top_left: left, top_right: right, ..Corners::default() }
+        Corners { top_left: r, top_right: r, ..Corners::default() }
     } else {
-        Corners { bottom_left: left, bottom_right: right, ..Corners::default() }
+        Corners { bottom_left: r, bottom_right: r, ..Corners::default() }
     };
     fill(
-        Bounds::new(point(bounds.left(), y), size(width, px(FADE))),
+        Bounds::new(point(bounds.left(), y), size(bounds.size.width, px(FADE))),
         linear_gradient(180.0, linear_color_stop(a, 0.0), linear_color_stop(b, 1.0)),
     )
     .corner_radii(corners)
 }
 
-/// The overlay of a scroll area's two fades: 28 dip bands of the card colour over the content at an edge with more of it beyond, coming and going over 120 ms. Which edges have more is read once the area is laid out (before this overlay, in the same frame), so they are right on the very first frame and as it scrolls. The bands stop `gutter` short of the right edge; the bottom one's corners follow the surface corner under it, the top one always sits under another row, so its corners stay square. Input: the card colour, the area's scroll handle, the gutter and the bottom-left surface radius. Return: the overlay.
-pub(crate) fn fades(card: Hsla, scroll: &ScrollHandle, gutter: f32, corner: f32) -> impl IntoElement {
+/// The overlay of a scroll area's two fades: 28 dip bands of the card colour over the content at an edge with more of it beyond, coming and going over 120 ms. Which edges have more is read once the area is laid out (before this overlay, in the same frame), so they are right on the very first frame and as it scrolls. The bands run the area's full width (the thumb is drawn over them); the bottom one's corners follow the surface corners under it, the top one always sits under another row, so its corners stay square. Input: the card colour, the area's scroll handle and the radius of the surface corners under the bottom. Return: the overlay.
+pub(crate) fn fades(card: Hsla, scroll: &ScrollHandle, corner: f32) -> impl IntoElement {
     let scroll = scroll.clone();
     canvas(
         move |_, window, cx| {
@@ -182,10 +185,9 @@ pub(crate) fn fades(card: Hsla, scroll: &ScrollHandle, gutter: f32, corner: f32)
             (shown("fade-top", above), shown("fade-bottom", below))
         },
         move |bounds, (above, below), window, _| {
-            let width = bounds.size.width - px(gutter);
-            for (top, shown, corners) in [(true, above, (0.0, 0.0)), (false, below, band_corners(corner, gutter))] {
+            for (top, shown, radius) in [(true, above, 0.0), (false, below, corner)] {
                 if shown > 0.0 {
-                    window.paint_quad(band(bounds, width, top, card.opacity(shown), corners));
+                    window.paint_quad(band(bounds, top, card.opacity(shown), radius));
                 }
             }
         },
@@ -213,25 +215,9 @@ pub(crate) fn wheel(scroll: &ScrollHandle, notch: f32) -> impl IntoElement {
     .inset_0()
 }
 
-/// How far the thumb is in from the right edge, and from each end of the scroll area, in dip.
-const THUMB_RIGHT: f32 = 7.0;
-pub(crate) const THUMB_END: f32 = 4.0;
-
-/// A scrollbar with a thumb of the palette's colour in the design's measures, shown only while the content is taller than its area (the kit hides it when it fits, as `overflow-y: auto`). The kit keeps one inset for the side and both ends and takes it off both ends of the thumb after its minimum, so the side's difference moves the whole overlay and the minimum is the design's 24 plus both ends; the thumb is 8 dip shorter than the design's between the same ends. Input: the element's name, the palette, the scroll handle, and the thumb's width with how far it is in from the right edge. Return: the overlay.
-pub(crate) fn scrollbar(id: &'static str, p: &Palette, scroll: &ScrollHandle, (width, right): (f32, f32)) -> Div {
-    let thumb = p.thumb;
-    div().absolute().top_0().bottom_0().left_0().right(px(right - THUMB_END)).child(
-        Scrollbar::vertical(scroll).id(id).mode(ScrollbarMode::Always).viewport_from_layout().styles(move |s| {
-            s.track(|t| t.width(px(2.0 * THUMB_END + width))).thumb(move |t| {
-                t.bg(thumb).width(px(width)).inset(px(THUMB_END)).radius(px(width / 2.0)).min_length(px(24.0 + 2.0 * THUMB_END))
-            })
-        }),
-    )
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{band_corners, beyond, level, title, INTER_DROP};
+    use super::{beyond, level, title, INTER_DROP};
 
     /// A band shows only at an edge with more than half a dip of content beyond it; content that fits shows none.
     #[test]
@@ -240,14 +226,6 @@ mod tests {
         assert_eq!(beyond(0.0, 120.0), (false, true));
         assert_eq!(beyond(60.0, 120.0), (true, true));
         assert_eq!(beyond(119.8, 120.0), (true, false));
-    }
-
-    /// On the Card's 20 dip corner the band's left corner takes 20 and its right end, 12 dip in, the remaining 8, which keeps it inside the rounded corner; above another row both stay square.
-    #[test]
-    fn band_corners_follow_the_surface_corner() {
-        assert_eq!(band_corners(20.0, 12.0), (20.0, 8.0));
-        assert_eq!(band_corners(0.0, 12.0), (0.0, 0.0));
-        assert_eq!(band_corners(20.0, 0.0), (20.0, 20.0));
     }
 
     /// Small text beside larger text meets its baseline: half its own line plus its drop is as far down as the larger text's.

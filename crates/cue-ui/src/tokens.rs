@@ -47,6 +47,7 @@ pub struct Tokens {
     pub switch_off: Hsla,
     pub thumb_on: Hsla,
     pub thumb_off: Hsla,
+    pub scrollbar: Hsla,
     pub cap: Cap,
 }
 
@@ -135,6 +136,7 @@ fn of(dark: bool, r: &Roles, derive: &dyn Fn(&str) -> f32) -> Tokens {
         switch_off: over(ink, 0.16),
         thumb_on: over(if dark { r.bg } else { WHITE }, 1.0),
         thumb_off: over(WHITE, 1.0),
+        scrollbar: over(mix(r.muted, r.card, 0.70), 1.0),
         cap: Cap {
             face: over(if dark { mix(ink, r.card, 0.25) } else { r.card }, 1.0),
             hi: over(WHITE, if dark { 0.14 } else { 1.0 }),

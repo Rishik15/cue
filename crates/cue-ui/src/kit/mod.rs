@@ -27,7 +27,8 @@ pub use layout::{group, inline, list_row, page, rows, section, Row, LIST_HEIGHT}
 pub use notice::Notice;
 pub use recorder::Recorder;
 pub use reset::Reset;
-pub use scroll::ScrollArea;
+pub(crate) use scroll::scrollbar;
+pub use scroll::{ScrollArea, SCROLLBAR_INSET, SCROLLBAR_W};
 pub use search::search_well;
 pub use select::{Event as SelectEvent, Item, Select};
 pub use shortcut::{Event as ShortcutEvent, Shortcut};

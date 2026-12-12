@@ -1,16 +1,38 @@
 //! File: crates/cue-ui/src/kit/scroll.rs
-//! Purpose: The plain scroll area: a fixed-height column that scrolls its rows, with a 4 dip scrollbar thumb 4 dip in from the right that exists only while the content overflows, and the dictionary's 28 dip fades (`dictionary::fades`) at the top and the bottom while more rows are beyond them.
-//! Contents: ScrollArea — the component and its builder; ScrollArea::render; the laid-out fade test.
+//! Purpose: The app's one scrollbar and the plain scroll area. The scrollbar is an overlay thumb `SCROLLBAR_W` wide, fully round, `SCROLLBAR_INSET` in from the right edge, at least 24 long, in the theme's muted at 70 %, drawn only while the content overflows; the Search list, the Entry, the Card and the kit's lists all use it and none sets its own width or inset. The scroll area is a fixed-height column of rows with that scrollbar and the dictionary's 28 dip fades (`dictionary::fades`) at the top and the bottom while more rows are beyond them; its content padding never depends on the thumb.
+//! Contents: SCROLLBAR_W / SCROLLBAR_INSET — the thumb's width and right inset; THUMB_END / THUMB_MIN — its inset from each end and its least length; scrollbar — the overlay; ScrollArea — the component and its builder; ScrollArea::render; the laid-out fade and thumb tests.
 
 use gpui_kit::base::{Scrollbar, ScrollbarMode};
 use gpui_kit::{
-    div, px, AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, ScrollHandle,
+    div, px, AnyElement, App, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, ScrollHandle,
     StatefulInteractiveElement, Styled, Window,
 };
 
-use super::style::{LIST_INSET, TEXT_COLUMN};
+use super::style::LIST_INSET;
 use crate::dictionary::fades;
 use crate::tokens::Tokens;
+
+/// The scrollbar thumb's width, and how far its right side is in from the scroll area's right edge (dip).
+pub const SCROLLBAR_W: f32 = 2.0;
+pub const SCROLLBAR_INSET: f32 = 7.0;
+/// How far the thumb stays in from each end of the scroll area, and its least length (dip).
+const THUMB_END: f32 = 4.0;
+const THUMB_MIN: f32 = 24.0;
+
+/// The one scrollbar: a `SCROLLBAR_W` round thumb in `colour`, its right side `SCROLLBAR_INSET` in from the area's right edge and `THUMB_END` from each end, at least `THUMB_MIN` long, shown only while the content is taller than its area. The kit keeps one inset for the track's side and both ends and adds both ends to the thumb's minimum, so the overlay stands `SCROLLBAR_INSET - THUMB_END` in from the right. Input: the element's name, the scroll handle and the thumb's colour. Return: the overlay, to lay over a relative scroll area.
+pub(crate) fn scrollbar(id: impl Into<ElementId>, scroll: &ScrollHandle, colour: Hsla) -> Div {
+    div().absolute().top_0().bottom_0().left_0().right(px(SCROLLBAR_INSET - THUMB_END)).child(
+        Scrollbar::vertical(scroll).id(id).mode(ScrollbarMode::Always).viewport_from_layout().styles(move |s| {
+            s.track(|t| t.width(px(2.0 * THUMB_END + SCROLLBAR_W))).thumb(move |t| {
+                t.bg(colour)
+                    .width(px(SCROLLBAR_W))
+                    .inset(px(THUMB_END))
+                    .radius(px(SCROLLBAR_W / 2.0))
+                    .min_length(px(THUMB_MIN + 2.0 * THUMB_END))
+            })
+        }),
+    )
+}
 
 /// A plain scroll area: its id, its scroll handle, its height, its rows and the tokens.
 #[derive(IntoElement)]
@@ -36,43 +58,35 @@ impl ScrollArea {
 }
 
 impl RenderOnce for ScrollArea {
-    /// The rows in a scrolling column inset 4 dip at the left and the bottom and 16 at the right, where the scrollbar stands, and over them the fade and the thumb (4 dip wide, 4 dip in, round, the strong line), which the scroll kit draws only while the rows are taller than the area.
+    /// The rows in a scrolling column inset `LIST_INSET` at the sides and the bottom, and over them the fades and the one scrollbar.
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let thumb = self.tokens.line_strong;
         let column = div()
             .id(self.id.clone())
             .size_full()
             .flex()
             .flex_col()
-            .pl(px(LIST_INSET))
-            .pr(px(TEXT_COLUMN))
+            .px(px(LIST_INSET))
             .pb(px(LIST_INSET))
             .overflow_y_scroll()
             .track_scroll(&self.handle)
             .children(self.rows);
-        let bar = Scrollbar::vertical(&self.handle)
-            .id((self.id, "bar"))
-            .mode(ScrollbarMode::Always)
-            .viewport_from_layout()
-            .styles(move |s| s.track(|t| t.width(px(12.0))).thumb(move |t| t.bg(thumb).width(px(4.0)).inset(px(4.0)).radius(px(2.0))));
-        div()
-            .relative()
-            .h(px(self.height))
-            .child(column)
-            .child(fades(self.tokens.card, &self.handle, 0.0, 0.0))
-            .child(div().absolute().inset_0().child(bar))
+        div().relative().h(px(self.height)).child(column).child(fades(self.tokens.card, &self.handle, 0.0)).child(scrollbar(
+            (self.id, "bar"),
+            &self.handle,
+            self.tokens.scrollbar,
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{div, point, px, Context, IntoElement, Render, ScrollHandle, Styled, TestAppContext, Window};
+    use gpui_kit::{div, point, px, Background, Context, IntoElement, ParentElement, Render, ScrollHandle, Styled, TestAppContext, Window};
 
-    use super::ScrollArea;
+    use super::{ScrollArea, SCROLLBAR_INSET, SCROLLBAR_W};
     use crate::dictionary::beyond;
     use crate::tokens::tokens;
 
-    /// A window holding twelve 40 dip rows in a 120 dip scroll area.
+    /// A window holding twelve 40 dip rows in a 120 dip scroll area, 200 wide.
     struct Probe {
         handle: ScrollHandle,
     }
@@ -81,11 +95,15 @@ mod tests {
         /// The scroll area with its twelve rows.
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let t = tokens("dark", "Inter", true);
-            (0..12).fold(ScrollArea::new("probe", &self.handle, 120.0, t), |a, _| a.row(div().h(px(40.0)).flex_none()))
+            div()
+                .w(px(200.0))
+                .flex()
+                .flex_col()
+                .child((0..12).fold(ScrollArea::new("probe", &self.handle, 120.0, t), |a, _| a.row(div().h(px(40.0)).flex_none())))
         }
     }
 
-    /// Which fades the laid-out area asks for at its start (bottom only), in the middle (both) and at its end (top only).
+    /// Which fades the laid-out area asks for at its start (bottom only), in the middle (both) and at its end (top only); its thumb is the one scrollbar, `SCROLLBAR_W` wide and `SCROLLBAR_INSET` in from the right.
     #[gpui_kit::test]
     fn the_fades_follow_the_laid_out_scroll(cx: &mut TestAppContext) {
         let handle = ScrollHandle::new();
@@ -98,5 +116,16 @@ mod tests {
             handle.set_offset(point(px(0.0), px(-at)));
             assert_eq!(beyond(-f32::from(handle.offset().y), max), want, "at {at} of {max}");
         }
+        let colour = Background::from(tokens("dark", "Inter", true).scrollbar);
+        for _ in 0..2 {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        }
+        let thumb = cx.update(|window, _| {
+            let q = window.painted_quads().into_iter().find(|q| q.background == colour).expect("a thumb");
+            let dip = |v: gpui_kit::ScaledPixels| v.as_f32() / window.scale_factor();
+            (dip(q.bounds.origin.x), dip(q.bounds.bottom_right().x))
+        });
+        assert_eq!(thumb, (200.0 - SCROLLBAR_INSET - SCROLLBAR_W, 200.0 - SCROLLBAR_INSET));
     }
 }
