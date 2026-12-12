@@ -226,7 +226,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Scrolls the page so the flashed row, as last laid out, sits in its middle (Tauri scrolls smoothly; this moves at once). Input: the context.
+    /// Scrolls the page so the flashed row, as last laid out, sits in its middle. shortcut: it moves at once where Tauri scrolls smoothly; animate the offset with `motion` when a page is long enough to scroll far. Input: the context.
     fn reveal(&mut self, cx: &mut Context<Self>) {
         let Some(row) = self.flashed.get() else { return };
         let view = self.page.bounds();
