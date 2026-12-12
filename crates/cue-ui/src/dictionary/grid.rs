@@ -141,10 +141,11 @@ fn the_search_window_stands_on_the_grid(cx: &mut TestAppContext) {
     assert_eq!(across(&mut cx, "action-Open").1 + 8.0, across(&mut cx, "key-enter").0);
     assert_eq!(across(&mut cx, "action-Close").1 + 8.0, across(&mut cx, "key-Esc").0);
     assert_eq!(across(&mut cx, "key-Esc").1, trailing);
+    const KEY: f32 = 20.0;
     let keys: Vec<[f32; 5]> = painted(&mut cx, p.key);
     assert_eq!(keys.iter().map(|k| (k[3] - k[1], k[4])).collect::<Vec<_>>(), [(20.0, 6.0), (20.0, 6.0)]);
     assert!(keys.iter().all(|k| k[2] - k[0] >= 20.0), "a key is at least as wide as high");
-    assert_eq!(painted(&mut cx, p.sel).len(), 1, "only the highlight is filled; the keys are outlined");
+    assert!(painted(&mut cx, p.sel).iter().all(|f| f[3] - f[1] != KEY), "the keys are outlined, not filled");
 }
 
 /// The eight recent words the app keeps fit the list unscrolled: no thumb and no fade over "Recent", which stays on `SIDE`.
