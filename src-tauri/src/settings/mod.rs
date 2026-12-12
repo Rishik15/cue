@@ -17,7 +17,7 @@ use serde::{Serialize, Serializer};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
-pub use autostart::enable_autostart_once;
+pub use autostart::{autostart, enable_autostart_once, set_autostart_on};
 pub use file::Map;
 
 use store::Store;

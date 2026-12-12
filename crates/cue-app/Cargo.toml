@@ -26,6 +26,8 @@ gpui-kit = { workspace = true }
 futures = "0.3"
 tray-icon = "0.25"
 png = "0.17"
+# As in cue_lib, whose settings values cross here.
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"

@@ -1765,6 +1765,7 @@ dependencies = [
 name = "cue"
 version = "0.3.6"
 dependencies = [
+ "auto-launch",
  "base64 0.22.1",
  "cpal",
  "cue-data",
@@ -1784,7 +1785,6 @@ dependencies = [
  "sherpa-onnx",
  "tauri",
  "tauri-build",
- "tauri-plugin-autostart",
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
  "tempfile",
@@ -1811,6 +1811,7 @@ dependencies = [
  "png 0.17.16",
  "raw-window-handle",
  "rusqlite",
+ "serde_json",
  "tempfile",
  "tray-icon",
  "windows 0.61.3",
@@ -9083,20 +9084,6 @@ dependencies = [
  "serde_json",
  "tauri-utils",
  "walkdir",
-]
-
-[[package]]
-name = "tauri-plugin-autostart"
-version = "2.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bce56ceb0a99b8ab5eebc977ba9ffc62391b862648cb9ab76fc8bc7231b8f7e2"
-dependencies = [
- "auto-launch",
- "serde",
- "serde_json",
- "tauri",
- "tauri-plugin",
- "thiserror 2.0.21",
 ]
 
 [[package]]

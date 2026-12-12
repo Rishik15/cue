@@ -51,7 +51,6 @@ use cue_data::fsutil;
 use cue_domain::{placement, sanitize};
 use cue_runtime::lock;
 use tauri::{AppHandle, Manager, RunEvent, Window, WindowEvent};
-use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 /// First thing in every process: only the app folder and System32 are searched for DLLs, so a planted DLL in the working directory is never loaded.
@@ -198,7 +197,6 @@ fn with_plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
             guard::spawn_or_report(app, "open-settings", 512 * 1024, "Settings", move || tray::open_settings(&handle));
         }))
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--background"])))
 }
 
 /// Every command the windows may call; keep in step with `COMMANDS` in `build.rs`. shortcut: a flat IPC registry Tauri requires in one macro; one line per command, no boundary to split on. Limit lifts if Tauri ever takes a split list.

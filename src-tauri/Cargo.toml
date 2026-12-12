@@ -32,7 +32,7 @@ tauri = { version = "2", default-features = false, features = ["wry", "compressi
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
-tauri-plugin-autostart = "2"
+auto-launch = "0.6"
 tauri-plugin-single-instance = "2"
 tauri-plugin-dialog = "2"
 minisign-verify = "0.2"

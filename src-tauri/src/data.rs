@@ -4,16 +4,14 @@
 //! profile is locked while running, so those are deleted by a helper after Cue's process has exited), and quits.
 
 use tauri::{AppHandle, Manager};
-use tauri_plugin_autostart::ManagerExt;
 
 use crate::platform;
 
 /// Command: removes everything Cue wrote outside its install folder and quits; the locked folders are deleted by a helper once this process has exited. Input: app handle. Returns Err when Launch at Login cannot be turned off or the cleanup helper cannot start (Cue then keeps running and the user is told); on success the app exits.
 #[tauri::command]
 pub fn remove_app_data(app: AppHandle) -> Result<(), String> {
-    let launch = app.autolaunch();
-    if let Err(e) = launch.disable() {
-        if launch.is_enabled().unwrap_or(true) {
+    if let Err(e) = crate::settings::set_autostart_on(false) {
+        if crate::settings::autostart().unwrap_or(true) {
             return Err(format!("Could not turn off Launch at Login: {e}"));
         }
     }
