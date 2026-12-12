@@ -45,7 +45,7 @@ pub fn edge(t: &Tokens, press: f32) -> Vec<BoxShadow> {
     ]
 }
 
-/// The keyboard focus ring: a 2 dip accent outline 2 dip outside a control of the given corner radius, drawn only for a control the keyboard focused. Input: the tokens and the control's radius. Return: the overlay, to add as a child of a relative control.
-pub fn ring(t: &Tokens, radius: f32) -> Div {
-    div().absolute().inset(px(-4.0)).rounded(px(radius + 4.0)).border_2().border_color(t.accent)
+/// The keyboard focus ring: a 2 dip accent outline 2 dip outside a control of the given corner radius, drawn only for a control the keyboard focused. Input: the accent and the control's radius. Return: the overlay, to add as a child of a relative control.
+pub fn ring(accent: Hsla, radius: f32) -> Div {
+    div().absolute().inset(px(-4.0)).rounded(px(radius + 4.0)).border_2().border_color(accent)
 }

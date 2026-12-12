@@ -81,7 +81,7 @@ impl RenderOnce for Toggle {
             .bg(blend(t.switch_off, t.switch_on, colour))
             .shadow(vec![shadow(t.line, 0.0, 0.0, 1.0, true), shadow(t.drop, 1.0, 2.0, 0.0, true)])
             .when(self.disabled, |d| d.opacity(0.45))
-            .when(focused(&handle, window) || self.ring, |d| d.child(ring(&t, 10.0)))
+            .when(focused(&handle, window) || self.ring, |d| d.child(ring(t.accent, 10.0)))
             .child(knob);
         if self.disabled {
             return body.into_any_element();

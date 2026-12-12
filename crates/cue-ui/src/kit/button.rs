@@ -140,7 +140,7 @@ impl RenderOnce for Button {
             .whitespace_nowrap()
             .when(primary, |d| d.font_weight(FontWeight::MEDIUM))
             .when(self.disabled, |d| d.opacity(0.45))
-            .when(focused(&handle, window) || self.ring, |d| d.child(ring(&t, 8.0)))
+            .when(focused(&handle, window) || self.ring, |d| d.child(ring(t.accent, 8.0)))
             .child(self.label);
         if self.disabled {
             return body.into_any_element();

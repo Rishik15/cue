@@ -73,7 +73,7 @@ impl RenderOnce for Reset {
             .rounded(px(8.0))
             .bg(blend(t.tray, brighten(t.tray, 1.08), hover))
             .when(self.disabled, |d| d.opacity(0.4))
-            .when(focused(&handle, window), |d| d.child(ring(&t, 8.0)))
+            .when(focused(&handle, window), |d| d.child(ring(t.accent, 8.0)))
             .child(icon(Icon::Reset, blend(t.muted, t.ink, hover)));
         match (self.disabled, self.on) {
             (false, Some(on)) => activate(track(body.track_focus(&handle).cursor_pointer(), &state), on).into_any_element(),

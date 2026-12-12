@@ -73,7 +73,7 @@ impl RenderOnce for Shortcut {
             .rounded(px(8.0))
             .bg(blend(t.tray, brighten(t.tray, 1.08), hover))
             .when(self.recorder.recording, |d| d.shadow(vec![shadow(t.accent, 0.0, 0.0, 1.0, false)]))
-            .when(focused(&handle, window), |d| d.child(ring(&t, 8.0)))
+            .when(focused(&handle, window), |d| d.child(ring(t.accent, 8.0)))
             .children(self.recorder.keys.iter().map(|k| Cap::text(k.clone(), Size::Key, t).lifted().press(press)));
         let recording = self.recorder.recording;
         let body = track(body.track_focus(&handle).cursor_pointer(), &state).on_click(move |_, w, cx| start(Event::Start, w, cx));

@@ -61,7 +61,7 @@ impl Select {
 }
 
 /// The event a keystroke means to a select, if any: Enter and Space open it, Enter picks in an open one, Up and Down step, Escape closes an open one. Input: GPUI's key name, whether a modifier is held and whether the popup is open. Return: the event.
-fn event_of(name: &str, modified: bool, open: bool) -> Option<Event> {
+pub(crate) fn event_of(name: &str, modified: bool, open: bool) -> Option<Event> {
     match name {
         _ if modified => None,
         "enter" if open => Some(Event::Key(Key::Enter)),
@@ -107,7 +107,7 @@ fn trigger(s: &Select, window: &mut Window, cx: &mut App) -> AnyElement {
         .text_color(t.ink)
         .text_size(px(BODY))
         .line_height(px(18.0))
-        .when(focused(&handle, window), |d| d.child(ring(&t, 8.0)))
+        .when(focused(&handle, window), |d| d.child(ring(t.accent, 8.0)))
         .when(item.is_some_and(|i| i.mic), |d| d.child(icon(Icon::Mic, t.muted)))
         .child(div().flex_1().min_w_0().truncate().child(item.map_or_else(SharedString::default, |i| i.label.clone())))
         .child(turned(Icon::Chevron, t.muted, 180.0 * turn));
@@ -184,7 +184,7 @@ fn popup(s: &Select, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 }
 
 /// The scrim: a square far larger than the window that takes the first click outside the popup and closes it, blocking everything under it, drawn under the popup and over the page. Input: the handler. Return: the element.
-fn scrim(on: On<Event>) -> AnyElement {
+pub(crate) fn scrim(on: On<Event>) -> AnyElement {
     let scrim = div()
         .absolute()
         .top(px(-4000.0))

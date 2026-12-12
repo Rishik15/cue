@@ -77,7 +77,7 @@ fn action_button(id: &ElementId, i: usize, a: Action, t: &Tokens, window: &mut W
         .rounded(px(8.0))
         .text_color(blend(from, t.ink, hover))
         .when(a.main, |d| d.font_weight(FontWeight::MEDIUM))
-        .when(focused(&handle, window), |d| d.child(ring(t, 8.0)))
+        .when(focused(&handle, window), |d| d.child(ring(t.accent, 8.0)))
         .child(a.label)
         .child(Cap::new(a.legend, Size::Square, *t).press(press));
     let body = track(body.track_focus(&handle).cursor_pointer(), &state);

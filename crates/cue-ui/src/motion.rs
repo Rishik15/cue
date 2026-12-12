@@ -1,11 +1,11 @@
 //! File: crates/cue-ui/src/motion.rs
 //! Purpose: Every duration and curve of the kit's motion and of the dictionary windows', as their approved designs set them in CSS, as one table of `Spec`s a component asks for by name; a transition's value is sampled by `animate` from the one place that owns the clock (GPUI's `motion::transition`, which retargets from the value on screen and follows the reduced-motion setting).
-//! Contents: Curve / Spec — a timing; the named specs (HOVER, PRESS, SHADOW, SWITCH, THUMB, CHEVRON, POPUP_IN, POPUP_OUT, FADE, CAP, SURFACE_IN, SURFACE_OUT, ROW); easing — a curve as GPUI's Easing; transition — a Spec as GPUI's Transition; animate — a value moving to its target; popup_spec — the opening or closing popup's timing; tests.
+//! Contents: Curve / Spec — a timing; the named specs (HOVER, PRESS, SHADOW, SWITCH, THUMB, CHEVRON, POPUP_IN, POPUP_OUT, FADE, CAP, SURFACE_IN, SURFACE_OUT, ROW) and the Settings window's (TOGGLE, SLIDE, EASE, TILE, MENU_IN, MENU_OUT, FLASH); easing — a curve as GPUI's Easing; play — a one-shot fall from 1 to 0; transition — a Spec as GPUI's Transition; animate — a value moving to its target; popup_spec — the opening or closing popup's timing; tests.
 
 use std::time::Duration;
 
 use gpui_kit::base::motion::{transition, Transition};
-use gpui_kit::base::Easing;
+use gpui_kit::base::{animate_keyframes, Easing, Keyframe, Keyframes, Timing};
 use gpui_kit::{App, ElementId, Window};
 
 /// A CSS timing function.
@@ -51,6 +51,20 @@ pub const SURFACE_OUT: Spec = Spec { ms: 80, curve: Curve::EaseIn };
 /// The highlight of a listed word moving to another row: 80 ms ease-out.
 pub const ROW: Spec = Spec { ms: 80, curve: Curve::EaseOut };
 
+/// The Settings window's switch: knob, track and knob colours together in 280 ms on `--ease-toggle`, `cubic-bezier(0.4, 0, 0.2, 1)`, symmetric and without overshoot.
+pub const TOGGLE: Spec = Spec { ms: 280, curve: Curve::Bezier(0.4, 0.0, 0.2, 1.0) };
+/// The selector's selection sliding to the chosen segment: 200 ms on `cubic-bezier(0.32, 0.72, 0, 1)`.
+pub const SLIDE: Spec = Spec { ms: 200, curve: Curve::Bezier(0.32, 0.72, 0.0, 1.0) };
+/// The Settings window's colour changes (header buttons, segments, the dropdown button): 120 ms on `--ease-out`, `cubic-bezier(0.23, 1, 0.32, 1)`.
+pub const EASE: Spec = Spec { ms: 120, curve: Curve::Bezier(0.23, 1.0, 0.32, 1.0) };
+/// A theme tile's ring changing: 150 ms on `--ease-out`.
+pub const TILE: Spec = Spec { ms: 150, curve: Curve::Bezier(0.23, 1.0, 0.32, 1.0) };
+/// The dropdown's menu opening (140 ms) and closing (80 ms) on `--ease-out`.
+pub const MENU_IN: Spec = Spec { ms: 140, curve: Curve::Bezier(0.23, 1.0, 0.32, 1.0) };
+pub const MENU_OUT: Spec = Spec { ms: 80, curve: Curve::Bezier(0.23, 1.0, 0.32, 1.0) };
+/// A setting opened from search flashing its row: 1.2 s on `--ease-out` (`@keyframes flash`).
+pub const FLASH: Spec = Spec { ms: 1200, curve: Curve::Bezier(0.23, 1.0, 0.32, 1.0) };
+
 /// A curve as GPUI's easing (CSS `ease` is `cubic-bezier(.25, .1, .25, 1)`, `ease-in` `cubic-bezier(.42, 0, 1, 1)` and `ease-out` `cubic-bezier(0, 0, .58, 1)`).
 fn easing(curve: Curve) -> Easing {
     match curve {
@@ -59,6 +73,14 @@ fn easing(curve: Curve) -> Easing {
         Curve::EaseOut => Easing::EaseOut,
         Curve::Bezier(x1, y1, x2, y2) => Easing::CubicBezier { x1, y1, x2, y2 },
     }
+}
+
+/// A one-shot fall from 1 to 0 on a spec, from the first frame that asks for it under this id; a new id plays it again, and reduced motion skips it. Input: the id (with a generation of the caller's to replay), the spec, the window and the app. Return: the value now.
+pub fn play(id: impl Into<ElementId>, spec: Spec, window: &mut Window, cx: &mut App) -> f32 {
+    let Ok(frames) = Keyframes::try_new([Keyframe::new(0.0, 1.0_f32).ease(easing(spec.curve)), Keyframe::new(1.0, 0.0)]) else {
+        return 0.0;
+    };
+    animate_keyframes(id.into(), &frames, Timing::new(Duration::from_millis(spec.ms)), window, cx).value
 }
 
 /// A Spec as GPUI's Transition. Input: the spec. Return: the transition.
