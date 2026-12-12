@@ -56,12 +56,12 @@ fn watch(mut reader: Reader, go: &Sender<()>, on: impl Fn(u64, Ask)) -> io::Resu
     })
 }
 
-/// Whether an ask is for the window wanted now: a window is asked for under a new, higher generation, and shown or closed under the newest one only; the theme and the quit are the process's own. Inputs: the generation it names, the ask and the newest generation. Return: the answer.
+/// Whether an ask is for the window wanted now: a window is asked for under a new, higher generation, and shown, told or closed under the newest one only; the theme and the quit are the process's own. Inputs: the generation it names, the ask and the newest generation. Return: the answer.
 fn fits(id: u64, ask: &Ask, wanted: u64) -> bool {
     match ask {
         Ask::Open => false,
         Ask::Prepare => id > wanted,
-        Ask::Show(_) | Ask::Close => id == wanted && id != 0,
+        Ask::Show(_) | Ask::Setting(..) | Ask::Raise | Ask::Close => id == wanted && id != 0,
         Ask::Theme(_) | Ask::Quit => id == 0,
     }
 }

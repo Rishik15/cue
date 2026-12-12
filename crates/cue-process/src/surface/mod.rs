@@ -1,6 +1,6 @@
 //! File: surface/mod.rs
 //! Purpose: Cue's windows in one process of their own, kept warm: this executable started again with `--window`, once, with GPUI loaded and no window. The parent starts it, has it show one window after another over one named pipe, starts it again when it dies and always cleans it up; the child builds a window when it is asked to, destroys it on close and lives on.
-//! Contents: View / Show — what a window shows; Theme — how every window is painted; Ask / Told — the messages to and from the child; PIPE — where the child finds the pipe; the limits; Surfaces / Update (`parent`) — the parent's side, over one live process (`process`) and its restart policy (`starts`); Attached / attach / Peer (`child`) — the child's side; `wire` — the frames.
+//! Contents: View / Show / Values — what a window shows; Theme — how every window is painted; Ask / Told — the messages to and from the child; PIPE — where the child finds the pipe; the limits; Surfaces / Update (`parent`) — the parent's side, over one live process (`process`) and its restart policy (`starts`); Attached / attach / Peer (`child`) — the child's side; `wire` — the frames.
 //! A surface is one window, named by its generation, which every message carries (0: the process itself); numbers only grow, and a message of a generation that is not up is dropped on both sides. Every answer that is due has a limit; with none due both sides sleep in the kernel.
 
 mod child;
@@ -9,6 +9,7 @@ mod process;
 mod starts;
 mod wire;
 
+use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
 use cue_domain::geometry::Rect;
@@ -50,6 +51,9 @@ pub struct Theme {
     pub dark: bool,
 }
 
+/// The settings a Settings window opens on, by key as Cue's settings file names them (`launch_at_login` is the Run entry, not in the file; absent when it could not be read).
+pub type Values = BTreeMap<String, serde_json::Value>;
+
 /// Which window to show.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub enum View {
@@ -57,6 +61,8 @@ pub enum View {
     Kit,
     /// The dictionary's window: a Card or the Search window, as its `Show` says.
     Dictionary(Show),
+    /// The Settings window, on these values.
+    Settings(Values),
 }
 
 /// What the parent asks of the child.
@@ -70,6 +76,10 @@ pub enum Ask {
     Prepare,
     /// Build and show the window of this generation.
     Show(View),
+    /// A setting the Settings window chose was saved, or was not: the value it has now (the old one when not, `Null` when it cannot be read).
+    Setting(String, serde_json::Value),
+    /// Bring the window of this generation to the front (the Settings window opened again).
+    Raise,
     /// Destroy the window of this generation, shown or not; the process lives on.
     Close,
     /// Cue quits: close what is up, finish what was being written and end.
@@ -85,6 +95,8 @@ pub enum Told {
     Shown,
     /// The window has the keyboard for the first time (the Search window's), so it reads Escape itself from now on.
     Focused,
+    /// The user chose a setting in the Settings window: save it (by key, with the value), then answer with `Ask::Setting`.
+    Set(String, serde_json::Value),
     /// The window is closing and takes no more input (its picture may fade out before it is destroyed), or there was none to show; the process lives. It answers every `Ask::Prepare` once, unless the process dies: then `Update::Ended` comes.
     Closed,
 }

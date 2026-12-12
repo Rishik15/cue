@@ -116,7 +116,13 @@ fn window_child() {
                 peer.tell(id, if right { &Told::Shown } else { &Told::Closed });
             }
             Ask::Show(View::Dictionary(Show { word: Some(word), .. })) => closes = show(&peer, id, &word),
+            Ask::Show(View::Settings(values)) => {
+                peer.tell(id, &Told::Shown);
+                values.into_iter().for_each(|(key, value)| peer.tell(id, &Told::Set(key, value)));
+            }
             Ask::Show(_) => [Told::Shown, Told::Focused].iter().for_each(|told| peer.tell(id, told)),
+            Ask::Setting(key, value) => peer.tell(id, &Told::Set(format!("{key} saved"), value)),
+            Ask::Raise => peer.tell(id, &Told::Focused),
             Ask::Close => {
                 up = None;
                 if let Some(wait) = closes {
@@ -322,6 +328,24 @@ fn one_process_shows_every_window() {
         assert_eq!(owner.next(), (id, Update::Told(Told::Closed)));
     }
     assert_eq!((owner.process(), owner.started()), (process, 1));
+}
+
+/// A Settings window's choice reaches its owner, the owner's answer reaches the window, and a raise reaches it too; neither reaches a window that is no longer up.
+#[test]
+fn a_settings_window_and_its_owner_talk_both_ways() {
+    let owner = Owner::of("windows");
+    let id = owner.surfaces.open().expect("open");
+    let values = [("open_on_launch".to_owned(), serde_json::Value::Bool(true))].into_iter().collect();
+    owner.surfaces.show(id, View::Settings(values));
+    assert_eq!(owner.next(), (id, Update::Told(Told::Shown)));
+    assert_eq!(owner.next(), (id, Update::Told(Told::Set("open_on_launch".into(), true.into()))));
+    owner.surfaces.tell(id, &Ask::Setting("open_on_launch".into(), false.into()));
+    assert_eq!(owner.next(), (id, Update::Told(Told::Set("open_on_launch saved".into(), false.into()))));
+    owner.surfaces.tell(id, &Ask::Raise);
+    assert_eq!(owner.next(), (id, Update::Told(Told::Focused)));
+    owner.surfaces.close(id);
+    owner.surfaces.tell(id, &Ask::Raise);
+    assert!(owner.told.recv_timeout(SLOW / 2).is_err(), "told a window that is gone");
 }
 
 /// A changed theme reaches the window up once, every later window is built in it, and a process started again has it before its first window; a theme that did not change is not told again.

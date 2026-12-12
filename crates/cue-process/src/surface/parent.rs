@@ -1,6 +1,6 @@
 //! File: surface/parent.rs
 //! Purpose: The parent's side: the one window process kept warm, and the windows it shows one after another, at most one up. Nothing here blocks the caller. The process is started once and again after it died (`starts` bounds that); one that does not answer in time is ended, so a hang is a crash, and the owner always hears what became of its window.
-//! Contents: Update — what the owner is told; Stage — how far the window up is; Due — an answer the process owes, with its limit; Current — the process and the window up; Surfaces — start / open / show / close / theme_changed / finish for the owner; launch / run / told / closed / ready / ended — the process's thread; send_theme — give the process the theme it was not told yet; leave / expect / watched — close the window up, and the watchdog.
+//! Contents: Update — what the owner is told; Stage — how far the window up is; Due — an answer the process owes, with its limit; Current — the process and the window up; Surfaces — start / open / show / tell / close / theme_changed / finish for the owner; launch / run / told / closed / ready / ended — the process's thread; send_theme — give the process the theme it was not told yet; leave / expect / watched — close the window up, and the watchdog.
 
 use std::io;
 use std::process::Command;
@@ -159,7 +159,7 @@ impl Surfaces {
         if current.quitting || !matches!(current.up, Some((up, Stage::Asked | Stage::Ready)) if up == id) {
             return;
         }
-        let takes_keys = matches!(view, View::Dictionary(Show { word: None, .. }));
+        let takes_keys = matches!(view, View::Dictionary(Show { word: None, .. }) | View::Settings(_));
         if let Some(process) = current.process.as_ref().filter(|_| takes_keys) {
             process.allow_front();
         }
@@ -174,6 +174,18 @@ impl Surfaces {
         if current.up.is_some_and(|(up, _)| up == id) {
             self.leave(&mut current, false);
         }
+    }
+
+    /// Tells window `id` something (a saved setting, or to come to the front, which it may then take); nothing when it is no longer the one up or Cue quits. Inputs: the generation and the message.
+    pub fn tell(&'static self, id: u64, message: &Ask) {
+        let current = lock(&self.current);
+        if current.quitting || !current.up.is_some_and(|(up, _)| up == id) {
+            return;
+        }
+        if let Some(process) = current.process.as_ref().filter(|_| *message == Ask::Raise) {
+            process.allow_front();
+        }
+        current.ask(id, message);
     }
 
     /// The theme may have changed: the process is told when it did, so the window up repaints and every later one is built in it. It waits for nothing, so any thread may call it.
@@ -239,7 +251,7 @@ impl Surfaces {
             (Some((up, _)), Told::Closed) if up == id => None,
             (Some((up, Stage::Asked)), Told::Ready) if up == id => Some((id, Stage::Ready)),
             (Some((up, Stage::Showing)), Told::Shown) if up == id => Some((id, Stage::Shown)),
-            (Some((up, Stage::Shown)), Told::Focused) if up == id => Some((id, Stage::Shown)),
+            (Some((up, Stage::Shown)), Told::Focused | Told::Set(..)) if up == id => Some((id, Stage::Shown)),
             (_, Told::Closed) => return self.closed(&mut current, id),
             _ => return note(&format!("surface: {id} dropped a late message")),
         };
