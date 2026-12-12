@@ -54,8 +54,6 @@ const WHITE: Rgb = [1.0; 3];
 const CLOSE: Rgb = [196.0 / 255.0, 43.0 / 255.0, 28.0 / 255.0];
 /// The dark knob when off (`#b9b9be`).
 const KNOB_OFF: Rgb = [185.0 / 255.0, 185.0 / 255.0, 190.0 / 255.0];
-/// How opaque the dark menu is: GPUI has no backdrop blur, so it is the kit's 94 percent (`tokens::POPUP`) rather than the design's blurred 85.
-const MENU: f32 = 0.94;
 
 /// A ring of `spread` dip in a colour, outside or inset. Input: the colour, the spread and whether it is inset. Return: the shadow.
 fn ring(color: Hsla, spread: f32, inset: bool) -> BoxShadow {
@@ -120,7 +118,7 @@ impl Skin {
             lift: lit(0.06, vec![ring(over(WHITE, 0.05), 1.0, false), drop(0.36, 1.0, 3.0, 0.0, false)]),
             button_lift: Vec::new(),
             button_hover: over(mix(ink, raised, 0.04), 1.0),
-            menu: over(card, MENU),
+            menu: over(card, 1.0),
             menu_shadow: vec![ring(line, 1.0, false), drop(0.16, 4.0, 8.0, -2.0, false), drop(0.28, 12.0, 32.0, -8.0, false)],
             card_shadow: lit(0.04, vec![ring(line, 1.0, false), drop(0.24, 1.0, 2.0, 0.0, false)]),
             off: over(ink, 0.11),
@@ -142,7 +140,7 @@ impl Skin {
         }
     }
 
-    /// The light variant's own values over the dark rules: a pale well, soft layered lifts, a solid menu and a white knob. Input: the skin as the dark rules give it and the roles sidebar, card, ink and muted. Return: the skin.
+    /// The light variant's own values over the dark rules: a pale well, soft layered lifts, a lighter menu shadow and a white knob. Input: the skin as the dark rules give it and the roles sidebar, card, ink and muted. Return: the skin.
     fn light(base: Skin, (sidebar, card, ink, muted): (Rgb, Rgb, Rgb, Rgb)) -> Skin {
         let tint = over(mix(muted, ink, 0.8), 1.0);
         Skin {
@@ -154,7 +152,6 @@ impl Skin {
             well_shadow: vec![ring(base.line, 1.0, true), drop(0.1, 1.0, 2.0, 0.0, true)],
             lift: vec![ring(over(BLACK, 0.06), 1.0, false), drop(0.08, 1.0, 2.0, 0.0, false), drop(0.08, 2.0, 6.0, -2.0, false)],
             button_lift: vec![ring(over(BLACK, 0.1), 1.0, false), drop(0.06, 1.0, 2.0, 0.0, false)],
-            menu: over(card, 1.0),
             menu_shadow: vec![ring(over(BLACK, 0.08), 1.0, false), drop(0.08, 4.0, 8.0, -2.0, false), drop(0.18, 12.0, 32.0, -8.0, false)],
             card_shadow: vec![ring(over(BLACK, 0.06), 1.0, false), drop(0.04, 1.0, 3.0, 0.0, false)],
             off: over(ink, 0.13),
@@ -186,7 +183,16 @@ mod tests {
         assert!(near(Rgba::from(light.well).r, 0.93));
         assert!(near(Rgba::from(light.field).r, 0.866275));
         assert!(near(Rgba::from(light.placeholder).r, 0.355294));
-        assert!(dark.dark && !light.dark && light.menu.a == 1.0);
+        assert!(dark.dark && !light.dark);
+    }
+
+    /// The menu is opaque in both variants, its card colour, as the mockup's blurred menu renders over a plain card: GPUI has no backdrop blur, so a translucent menu would show the theme names behind it.
+    #[test]
+    fn the_menu_is_opaque() {
+        for mode in ["Dark", "Light"] {
+            let s = skin(mode, "default", false);
+            assert_eq!((s.menu.a, s.menu), (1.0, s.card), "{mode}");
+        }
     }
 
     /// Every family gives both variants a readable ink and muted text on the card.
