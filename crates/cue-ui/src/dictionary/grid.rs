@@ -126,12 +126,13 @@ fn the_search_window_stands_on_the_grid(cx: &mut TestAppContext) {
     assert_eq!((thumb[0], thumb[2], thumb[4]), (thumb_on(w).0, thumb_on(w).1, SCROLLBAR_W / 2.0));
 }
 
-/// Where the screen leaves the surface 384 dip high (1920 by 800 at 200%), it is 360 by 384 with its footer, 40 high, inside it, and the columns keep their distance from its right edge.
+/// Where the screen leaves the surface 384 dip high (1920 by 800 at 200%), it is 360 by 384 with its footer band, 40 high and full width, inside it, and the columns keep their distance from its right edge.
 #[gpui_kit::test]
 fn a_small_screen_shrinks_the_surface_and_keeps_the_footer(cx: &mut TestAppContext) {
     let (mut cx, p) = laid_out(cx, Show::Recent, (392.0, 416.0));
     assert_eq!(painted(&mut cx, p.card)[0], [0.0, 0.0, SEARCH_W, 384.0, RADIUS]);
-    assert_eq!(painted(&mut cx, p.line).last(), Some(&[GUTTER, 344.0, SEARCH_W - GUTTER, 345.0, 0.0]));
+    let [left, top, right, bottom, _] = painted(&mut cx, p.band)[0];
+    assert_eq!((left, top, right, bottom), (0.0, 344.0, SEARCH_W, 384.0));
     assert_eq!(across(&mut cx, "pos-1").1, SEARCH_W - SIDE);
 }
 
