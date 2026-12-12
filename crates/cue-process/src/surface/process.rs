@@ -127,13 +127,13 @@ impl Process {
     }
 }
 
-/// The life of a process, on a thread of its own: serves it, ends it when that failed, then makes sure it is gone. Inputs: the child's command, the writer's end of its queue, its hold and the handler of its messages (the first is the process's own `Told::Ready`). Return: Ok when Cue ended it, otherwise why it died.
+/// The life of a process, on a thread of its own: serves it, ends it when that failed, then makes sure it is gone: one that ends unasked or was asked to quit gets `GRACE` to finish, a failed one none. Inputs: the child's command, the writer's end of its queue, its hold and the handler of its messages (the first is the process's own `Told::Ready`). Return: Ok when Cue ended it, otherwise why it died.
 pub fn live(command: Command, inbox: Inbox<Vec<u8>>, hold: &Arc<Hold>, on: impl FnMut(u64, Told)) -> Result<(), String> {
     let served = serve(command, inbox, hold, on);
     if served.is_err() {
         hold.end(served);
     }
-    let grace = if hold.why().is_none() { GRACE } else { Duration::ZERO };
+    let grace = if matches!(hold.why(), Some(Err(_))) { Duration::ZERO } else { GRACE };
     let status = hold.take().map(|process| reap(process, grace, REAP));
     finish(status, hold.why())
 }

@@ -9,7 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use cue_domain::geometry::Rect;
 
-/// Puts `window` at the top of the topmost band without moving, resizing or activating it. Input: a window handle. Safety: a stale handle only makes the call fail. Safety: A plain call on a window handle; a window that is gone just makes it fail.
+/// Puts `window` at the top of the topmost band without moving, resizing or activating it. Input: a window handle. Safety: a plain call on a window handle; a window that is gone just makes it fail.
 pub fn float_window(window: isize) {
     let _ = unsafe { SetWindowPos(HWND(window as _), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
 }

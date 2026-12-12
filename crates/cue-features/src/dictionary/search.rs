@@ -1,16 +1,13 @@
 //! File: crates/cue-features/src/dictionary/search.rs
 //! Purpose: The Search window's state without GPUI: the keyboard rules (`nav`), the recent words, whether a pack is installed and the last search answer, kept only for the query on screen; what the results stage lists follows from it (`listing`). The app owns the field, the scroll and the threads, and feeds this state what was typed and what came back.
-//! Contents: MAX_QUERY / clip — the query cut to its longest; Found / answer — a query's answer, kept only for the query on screen; Listing — what the results stage shows; SearchState — new, typed, searched, querying, matches, rows, words, no_match, listing, preview, item; tests.
+//! Contents: clip — the query cut to its longest (`book::MAX_QUERY`); Found / answer — a query's answer, kept only for the query on screen; Listing — what the results stage shows; SearchState — new, typed, searched, querying, matches, rows, words, no_match, listing, preview, item; tests.
 
-use cue_data::dictionary::book::{fold_query, Hit};
+use cue_data::dictionary::book::{fold_query, Hit, MAX_QUERY};
 use cue_data::dictionary::looked_up::Recent;
 
 use super::nav::Nav;
 
-/// The longest query the field keeps, in characters (`book::MAX_QUERY`).
-const MAX_QUERY: usize = 48;
-
-/// The query cut to its longest (`MAX_QUERY` characters). Input: the field's text. Return: the cut text, None when it fits.
+/// The query cut to its longest (`book::MAX_QUERY` characters, the longest the search takes). Input: the field's text. Return: the cut text, None when it fits.
 pub fn clip(value: &str) -> Option<String> {
     (value.chars().count() > MAX_QUERY).then(|| value.chars().take(MAX_QUERY).collect())
 }

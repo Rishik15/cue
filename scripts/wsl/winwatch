@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # File: scripts/wsl/winwatch
-# Purpose: keep the Windows copy in step with the repo while `winsync live` runs: when a watched file changes, run `winsync sync`. Polls once a second (WSL has no file events for this tree).
-# Contents: the change-detection loop over the watched files; `*.html` is every root page, which are exactly vite's inputs, so a new window entry needs no edit here.
-# Started and stopped by winsync; not meant to be run by hand.
+# Purpose: keep the Windows copy in step with the repo while `winsync live` or `winsync gpui` runs: when a watched file is saved, added, deleted or renamed, run the given command (default `winsync sync`), and once at start, so a change made while its caller started is not missed. Polls once a second (WSL has no file events for this tree).
+# Contents: the change-detection loop over the watched files; `*.html` is every root page, which are exactly vite's inputs, so a new window entry needs no edit here. A delete or rename changes its folder's time, which find sees; the repo root itself is checked too, for root files.
+# Usage: started and stopped by winsync (`winwatch [command args]`); not meant to be run by hand.
 cd "$(dirname "$0")/../.."
+[ "$#" -eq 0 ] && set -- scripts/wsl/winsync sync
 stamp=$(mktemp)
-trap 'rm -f "$stamp"' EXIT
+next=$(mktemp)
+touch -d @0 "$stamp"
+trap 'rm -f "$stamp" "$next"' EXIT
 while sleep 1; do
-  changed=$(find src scripts Cargo.toml Cargo.lock .cargo crates pnpm-lock.yaml src-tauri/src src-tauri/capabilities src-tauri/windows src-tauri/Cargo.toml src-tauri/tauri.conf.json src-tauri/build.rs *.html vite.config.ts package.json -newer "$stamp" -print -quit 2>/dev/null)
+  touch "$next"
+  changed=$( { find . -maxdepth 0 -newer "$stamp"; find src scripts Cargo.toml Cargo.lock .cargo crates pnpm-lock.yaml src-tauri/src src-tauri/capabilities src-tauri/windows src-tauri/Cargo.toml src-tauri/tauri.conf.json src-tauri/build.rs *.html vite.config.ts package.json -newer "$stamp" -print -quit; } 2>/dev/null)
   [ -z "$changed" ] && continue
-  touch "$stamp"
-  scripts/wsl/winsync sync >/dev/null 2>&1
+  touch -r "$next" "$stamp"
+  "$@"
 done

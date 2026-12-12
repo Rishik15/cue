@@ -4,6 +4,7 @@
 
 use std::rc::Rc;
 
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     deferred, div, px, AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
     StatefulInteractiveElement, Styled, Window,
@@ -78,7 +79,7 @@ pub fn popover(
         .shadow(floating(t, [0.14, 0.24, 0.2]))
         .text_color(t.ink)
         .opacity(shown.clamp(0.0, 1.0))
-        .occlude()
+        .when(open, |d| d.occlude())
         .child(body)
         .child(Footer::new((id.clone(), "footer"), "Cue", vec![action], *t));
     Some(deferred(panel).priority(2).into_any_element())

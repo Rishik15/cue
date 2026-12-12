@@ -183,8 +183,11 @@ impl SearchView {
         }));
     }
 
-    /// A key the rules handle, then what it does: open an entry, close, or nothing; on the entry page Up and Down scroll it a notch. Input: the key, the window and the context.
+    /// A key the rules handle, then what it does: open an entry, close, or nothing; on the entry page Up and Down scroll it a notch. Nothing once the window is closing. Input: the key, the window and the context.
     fn key(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
+        if window_host::leaving(cx, self.id) {
+            return;
+        }
         if self.state.nav.stage == Stage::Entry && matches!(key, Key::Up | Key::Down) {
             scroll_by(&self.scroll, if key == Key::Up { NOTCH } else { -NOTCH });
             return cx.notify();

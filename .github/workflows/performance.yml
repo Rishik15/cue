@@ -1,6 +1,6 @@
 # File: .github/workflows/performance.yml
 # Purpose: track how fast and how light the release app is over time. It measures and reports; it never fails because of a number, because a shared runner's memory, CPU and timings move with the machine and the WebView2 version. Bench failures here mean the app did not run, not that it got slower.
-# Contents: triggers (a successful CI run on main, which also runs weekly; manual with the id of the CI run to measure), one job that resolves that run (it must be a successful CI run; its head commit is checked out and labels the result, so the harness and the measured exe match), downloads its cue-release artifact (the exe, installer and frontend CI built and tested, so nothing is built twice), runs the bench on it, writes a table against bench/baseline.json to the run summary and keeps the raw JSON as an artifact. Hard checks are in ci.yml (lifecycle); the numbers you act on come from `scripts/cue.ps1 bench` on your own machine.
+# Contents: triggers (a successful CI run on main from this repository, never a fork pull request whose branch is also named main, which also runs weekly; manual with the id of the CI run to measure), one job that resolves that run (it must be a successful CI run; its head commit is checked out and labels the result, so the harness and the measured exe match), downloads its cue-release artifact (the exe, installer and frontend CI built and tested, so nothing is built twice), runs the bench on it, writes a table against bench/baseline.json to the run summary and keeps the raw JSON as an artifact. Hard checks are in ci.yml (lifecycle); the numbers you act on come from `scripts/cue.ps1 bench` on your own machine.
 name: Performance
 
 on:
@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   track:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: windows-latest
     timeout-minutes: 40
     env:

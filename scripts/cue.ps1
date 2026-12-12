@@ -210,7 +210,7 @@ $modes = [ordered]@{
   "setup" = @{ Needs = $tools + "webview"; NoEnv = $true; Help = "check every tool Cue needs, list what is missing, install the frontend packages"; Run = { Write-Host "Ready. Next: scripts\cue.ps1 dev (run with hot reload) or scripts\cue.ps1 verify (everything CI checks)." -ForegroundColor Green; exit 0 } }
   "dev" = @{ Needs = $tools + "webview"; Help = "run the app with hot reload"; Run = { Stop-Vite; try { Step "pnpm tauri dev" { pnpm tauri dev } } finally { Stop-Vite } } }
   "live" = @{ Needs = $tools + "webview"; NoEnv = $true; Help = "dev, hidden, log in $scratch\dev.log; stop ends it"; Run = { Start-Live; exit 0 } }
-  "stop" = @{ Help = "end every Cue process and the Vite server"; Run = { cmd /c "taskkill /F /IM cue.exe >nul 2>&1"; Stop-Vite; exit 0 } }
+  "stop" = @{ Help = "end every Cue and cue-gpui process and the Vite server"; Run = { cmd /c "taskkill /F /IM cue.exe >nul 2>&1 & taskkill /F /IM cue-gpui.exe >nul 2>&1"; Stop-Vite; exit 0 } }
   "verify" = @{ Needs = $tools + "deptools"; Help = "everything CI checks, in one command: check -Deps, audit, test, test-frontend. Run it before a pull request"; Run = { Invoke-Verify } }
   "check" = @{ Needs = $tools; Help = "types, ESLint, theme contrast, rustfmt, clippy (-Quick: types and cargo check only; -Deps: also unused crates and advisories)"; Run = { Invoke-Check } }
   "check-frontend" = @{ Needs = $front; Help = "types, ESLint and theme contrast only (also runs on Linux)"; Run = { Invoke-FrontendCheck } }

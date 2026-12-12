@@ -30,11 +30,10 @@ impl Queue {
 
     /// Counts `n` more queued. Returns Full, counting nothing, when that would pass the bound.
     fn admit(&self, n: usize) -> Result<(), Refused> {
-        if self.waiting.load(Ordering::Acquire) + n > self.max {
-            return Err(Refused::Full);
-        }
-        self.waiting.fetch_add(n, Ordering::AcqRel);
-        Ok(())
+        self.waiting
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |w| w.checked_add(n).filter(|&t| t <= self.max))
+            .map(|_| ())
+            .map_err(|_| Refused::Full)
     }
 
     /// Counts `n` as written.
@@ -119,5 +118,37 @@ mod tests {
         queue.written(60);
         assert!(queue.admit(60).is_ok());
         assert_eq!(queue.admit(1), Err(Refused::Full));
+    }
+
+    /// Senders racing for the last places never admit past the bound together.
+    #[test]
+    fn competing_senders_never_pass_the_bound() {
+        const SENDERS: usize = 8;
+        for _ in 0..200 {
+            let queue = Queue::new(SENDERS / 2);
+            let start = std::sync::Barrier::new(SENDERS);
+            let admitted: usize = std::thread::scope(|s| {
+                let racers: Vec<_> = (0..SENDERS)
+                    .map(|_| {
+                        s.spawn(|| {
+                            start.wait();
+                            (0..4).filter(|_| queue.admit(1).is_ok()).count()
+                        })
+                    })
+                    .collect();
+                racers.into_iter().map(|r| r.join().unwrap()).sum()
+            });
+            assert_eq!(admitted, SENDERS / 2);
+            assert_eq!(queue.waiting.load(Ordering::Acquire), SENDERS / 2);
+        }
+    }
+
+    /// A size so large that adding it would overflow is refused as Full and counts nothing.
+    #[test]
+    fn an_overflowing_admit_is_full_and_counts_nothing() {
+        let queue = Queue::new(100);
+        assert!(queue.admit(10).is_ok());
+        assert_eq!(queue.admit(usize::MAX - 5), Err(Refused::Full));
+        assert_eq!(queue.waiting.load(Ordering::Acquire), 10);
     }
 }

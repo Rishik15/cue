@@ -19,7 +19,8 @@ use crate::surface;
 /// Sets up the resident host on GPUI's first turn: the event queue and its task, the tray, the wait for later launches and the keyboard input (kept for the life of the process). A failure is logged; with no tray, no second-launch wait or no shortcut the process quits, as it could not be reached. The window process starts last, so nothing it does delays a shortcut. Input: the app and this launch's single-instance events.
 pub fn launch(cx: &mut App, instance: Instance) {
     let Some(queue) = dictionary::install() else {
-        return;
+        note("gpui: could not start: the event queue was already taken");
+        return cx.quit();
     };
     cx.spawn(async move |cx| run_events(queue, cx).await).detach();
     let started =

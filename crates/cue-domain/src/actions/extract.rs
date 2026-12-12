@@ -10,8 +10,8 @@ use regex::Regex;
 
 static EMAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}").unwrap());
 static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)\bhttps?://[^\s<>"']+"#).unwrap());
-/// A run that starts like a number and may hold spaces, dots, dashes and brackets inside.
-static PHONE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\+?\d[\d\s().-]{6,}\d").unwrap());
+/// A run that starts like a number and may hold spaces, tabs, dots, dashes and brackets inside; never a line break, so numbers on separate lines stay separate.
+static PHONE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\+?\d[\d\p{Zs}\t().-]{6,}\d").unwrap());
 /// Day-month-year dates share the shape of a phone number; they are not one.
 static DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{1,4}[-./]\d{1,2}[-./]\d{1,4}$").unwrap());
 /// Sentence punctuation that follows a link in prose but is almost never part of it.

@@ -18,7 +18,7 @@ pub struct Display {
     pub scale: f32,
 }
 
-/// Reads the work area and DPI scale of `monitor`. Return: None when Windows cannot say. Safety: As above; a failure leaves the 96 dpi default. Safety: Plain queries on a handle Windows returned; `info` is a correctly sized out-parameter.
+/// Reads the work area and DPI scale of `monitor`. Return: None when Windows cannot say. A failed DPI query leaves the 96 dpi default. Safety: plain queries on a handle Windows returned; `info` is a correctly sized out-parameter.
 fn describe(monitor: HMONITOR) -> Option<Display> {
     let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
     if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {

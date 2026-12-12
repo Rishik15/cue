@@ -41,3 +41,10 @@ fn extracting_emails_and_phones_lists_each_once_and_skips_dates() {
     assert_eq!(phones, "+1 555 123 4567");
     assert_eq!(Action::ExtractEmails.apply("nothing to find"), None);
 }
+
+/// Numbers on separate lines are separate phone numbers, never one run across the line break.
+#[test]
+fn phones_on_separate_lines_stay_separate() {
+    let phones = Action::ExtractPhones.apply("Call 555 123 4567\n555 987 6543").expect("phones");
+    assert_eq!(phones, "555 123 4567\n555 987 6543");
+}

@@ -56,7 +56,7 @@ impl Store {
         for (key, value) in changes {
             match value {
                 Some(v) => next.insert((*key).to_string(), v.clone()),
-                None => next.remove(*key),
+                None => next.shift_remove(*key),
             };
         }
         next.insert(VERSION_KEY.into(), VERSION.into());

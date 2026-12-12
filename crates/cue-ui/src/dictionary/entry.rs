@@ -146,7 +146,7 @@ pub const NOTCH: f32 = 40.0;
 
 /// Scrolls an entry by `dy` dip (positive shows the text above), kept within its content. Input: the scroll handle and the distance.
 pub fn scroll_by(scroll: &ScrollHandle, dy: f32) {
-    let (at, max) = (scroll.offset(), scroll.max_offset().y);
+    let (at, max) = (scroll.offset(), scroll.max_offset().y.max(px(0.0)));
     scroll.set_offset(point(at.x, (at.y + px(dy)).clamp(-max, px(0.0))));
 }
 
