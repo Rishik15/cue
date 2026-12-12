@@ -2,18 +2,20 @@
 //! Purpose: The dev Kit window (`cue-gpui --kit` alone, `--open-kit` in the window process): one ordinary window showing every `cue_ui::kit` component as the design (Artifact v19) lays them out: a shortcut tray with Reset that cycles scripted states (rest, recording with live caps, a refused combination), two selects with floating popups, toggles, buttons, the error notice with Retry, the lookup list (search well, scroll area with its fade, footer). It exists to compare the kit with the design by screenshot; no setting is saved and no key is read: live capture is Cue's recorder, wired in ticket 10. Labels and the refusal text come from `cue_lib::host` (`Chord`, `admissible`).
 //! Contents: Choice — a select's state; Stage / Script — the tray's scripted states and their data; KitView — the window's state; open — build the window; modes, mics — the selects' options; the sections (shortcut, dictation, app, lookups); at_bottom / part_way — the page's end boundary and the list's middle; Render — the page.
 
-use cue_lib::host::{self, admissible, Chord, Key, Mods};
+use cue_lib::host::{admissible, Chord, Key, Mods};
 use cue_runtime::log::note;
 use cue_ui::kit::{
     click, emit, group, inline, list_row, page, rows, search_well, section, Action, Button, Footer, Icon, Item, Kind, Legend, Notice,
     Recorder, Reset, Row, ScrollArea, Select, SelectEvent, Shortcut, ShortcutEvent, Toggle, LIST_HEIGHT,
 };
 use cue_ui::state::{Menu, Outcome};
-use cue_ui::tokens::{tokens, Tokens};
+use cue_ui::tokens::Tokens;
 use gpui_kit::{
     px, size, AnyWindowHandle, App, AppContext, Bounds, Context, IntoElement, ParentElement, Render, ScrollHandle, SharedString,
-    TitlebarOptions, Window, WindowBounds, WindowOptions,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
+
+use crate::child::Look;
 
 /// The window title's prefix; the state follows it (`Cue Kit - rest`), which the screenshot script reads to know what the window shows.
 const TITLE: &str = "Cue Kit";
@@ -101,7 +103,7 @@ fn script() -> Script {
     Script { keys: caps(Chord::new(ctrl, Some(Key::Space))), live: caps(Chord::new(ctrl.with(alt), None)), refusal }
 }
 
-/// The window's state: the tokens, the tray's script and stage, the selects, the toggles, the list's scroll and the page's own scroll.
+/// The window's state: the tokens, the tray's script and stage, the selects, the toggles, the list's scroll, the page's own scroll and what has it follow the theme.
 pub struct KitView {
     t: Tokens,
     script: Script,
@@ -112,26 +114,15 @@ pub struct KitView {
     startup: bool,
     scroll: ScrollHandle,
     page: ScrollHandle,
+    _theme: Subscription,
 }
 
 /// Opens the Kit window. Input: the app. Return: it, None when it could not be built (logged).
 pub fn open(cx: &mut App) -> Option<AnyWindowHandle> {
-    let (mode, family, dark) = host::theme();
-    let view = KitView {
-        t: tokens(&mode, &family, dark),
-        script: script(),
-        stage: Stage::Rest,
-        mode: Choice::default(),
-        mic: Choice::default(),
-        fillers: true,
-        startup: false,
-        scroll: ScrollHandle::new(),
-        page: ScrollHandle::new(),
-    };
     let bounds = Bounds::centered(None, size(px(WINDOW.0), px(WINDOW.1)), cx);
     let titlebar = Some(TitlebarOptions { title: Some(TITLE.into()), ..TitlebarOptions::default() });
     let opts = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), titlebar, ..WindowOptions::default() };
-    let built = gpui_kit::open_window(opts, cx, |_, cx| cx.new(|_| view));
+    let built = gpui_kit::open_window(opts, cx, |_, cx| cx.new(KitView::new));
     built.map_err(|e| note(&format!("gpui: the Kit window could not be built: {e}"))).ok().map(|(window, _)| window)
 }
 
@@ -150,6 +141,31 @@ fn mics() -> Vec<Item> {
 }
 
 impl KitView {
+    /// The window at rest, following the theme. Input: the context. Return: the view.
+    fn new(cx: &mut Context<Self>) -> KitView {
+        let _theme = cx.observe_global::<Look>(|view, cx| {
+            view.t = cx.global::<Look>().tokens();
+            cx.notify();
+        });
+        Self::at_rest(cx.global::<Look>().tokens(), _theme)
+    }
+
+    /// The window at rest. Inputs: the tokens and what has it follow the theme. Return: the view.
+    fn at_rest(t: Tokens, _theme: Subscription) -> KitView {
+        KitView {
+            t,
+            script: script(),
+            stage: Stage::Rest,
+            mode: Choice::default(),
+            mic: Choice::default(),
+            fillers: true,
+            startup: false,
+            scroll: ScrollHandle::new(),
+            page: ScrollHandle::new(),
+            _theme,
+        }
+    }
+
     /// What the tray shows at the current stage. Return: the display state.
     fn recorder(&self) -> Recorder {
         let mut r = Recorder::new(self.script.keys.clone());
@@ -315,17 +331,17 @@ mod tests {
 
     /// A window state at rest.
     fn view() -> KitView {
-        KitView {
-            t: tokens("dark", "Inter", true),
-            script: script(),
-            stage: Stage::Rest,
-            mode: Choice::default(),
-            mic: Choice::default(),
-            fillers: true,
-            startup: false,
-            scroll: ScrollHandle::new(),
-            page: ScrollHandle::new(),
-        }
+        KitView::at_rest(cue_ui::tokens::tokens("dark", "Inter", true), Subscription::new(|| {}))
+    }
+
+    /// The Kit window takes the colours of a theme Cue sends while it is up.
+    #[gpui_kit::test]
+    fn a_theme_repaints_the_kit(cx: &mut gpui_kit::TestAppContext) {
+        crate::child::light(cx);
+        let kit = cx.update(|cx| cx.new(KitView::new));
+        assert!(!kit.read_with(cx, |kit, _| kit.t.dark));
+        crate::child::darken(cx);
+        assert!(kit.read_with(cx, |kit, _| kit.t.dark));
     }
 
     /// The state names follow what is open, the tray's stage first.

@@ -1,6 +1,6 @@
 //! File: settings_door/effects.rs
 //! Purpose: What a setting the window saved changes beyond the file, listed key by key in one table, so a new or renamed key never gains or loses an effect by the shape of its name.
-//! Contents: Effect — one thing a saved key changes; effects — the effects of one key; apply — carry one out.
+//! Contents: Effect — one thing a saved key changes; effects — the effects of one key; apply — carry one out in the Tauri app (the GPUI port has its own, `cue_features::settings`).
 
 use serde_json::Value;
 use tauri::AppHandle;
@@ -54,7 +54,7 @@ pub fn effects(key: &str) -> &'static [Effect] {
     TABLE.iter().find(|(k, _)| *k == key).map_or(&[], |(_, e)| e)
 }
 
-/// Carries out one effect. Inputs: the app and the effect.
+/// Carries out one effect in the Tauri app. Inputs: the app and the effect.
 pub fn apply(app: &AppHandle, effect: Effect) {
     match effect {
         Effect::Expansion => crate::snippets::sync_expansion(app),

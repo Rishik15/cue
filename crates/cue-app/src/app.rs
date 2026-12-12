@@ -2,9 +2,11 @@
 //! Purpose: The resident host: it starts in the tray and never has a window (QuitMode::Explicit, GPUI headless), listens for later launches (which open Search or quit), starts cue_lib's keyboard input with the Dictionary shortcut, then, with all of that up, the window process (`surface`), and runs every event on the GPUI thread in one task that sleeps until one arrives. A press runs Cue's own Lookup and at the same time has the window process get ready; what the Lookup decided is handed to that process: a Card at the word or the Search window, or the open is dropped for a Notice, which Cue's own message pill shows. Quit closes the window first and waits, bounded, for what its process was writing.
 //! Contents: launch — set everything up; asked — a later launch's ask; run_events — the event task, and Quit; Outside / Cue — the windows, message pill and Lookup threads the events drive (the seam for the tests); handle — one event; on_press — a shortcut press; open / close — the window; decided — what a Lookup decided; hand_over — give it to the window process; tests.
 
+use std::path::PathBuf;
 use std::time::Instant;
 
 use cue_features::dictionary::{self, Action, Asked, Event, Shown, Window};
+use cue_features::settings;
 use cue_lib::host;
 use cue_process::surface::{Show, Told, Update};
 use cue_runtime::log::note;
@@ -16,8 +18,8 @@ use crate::platform::{self, Ask, Instance};
 use crate::popup::phase;
 use crate::surface;
 
-/// Sets up the resident host on GPUI's first turn: the event queue and its task, the tray, the wait for later launches and the keyboard input (kept for the life of the process). A failure is logged; with no tray, no second-launch wait or no shortcut the process quits, as it could not be reached. The window process starts last, so nothing it does delays a shortcut. Input: the app and this launch's single-instance events.
-pub fn launch(cx: &mut App, instance: Instance) {
+/// Sets up the resident host on GPUI's first turn: the event queue and its task, the tray, the wait for later launches and the keyboard input (kept for the life of the process by the settings, whose shortcut switches it re-reads). A failure is logged; with no tray, no second-launch wait or no shortcut the process quits, as it could not be reached. The window process starts last, so nothing it does delays a shortcut. Inputs: the app, this launch's single-instance events and Cue's data folder.
+pub fn launch(cx: &mut App, instance: Instance, data: PathBuf) {
     let Some(queue) = dictionary::install() else {
         note("gpui: could not start: the event queue was already taken");
         return cx.quit();
@@ -27,7 +29,7 @@ pub fn launch(cx: &mut App, instance: Instance) {
         crate::tray::start(cx).and_then(|()| platform::listen(instance, asked)).and_then(|()| host::start_input(dictionary::hooks()));
     match started {
         Ok(input) => {
-            std::mem::forget(input);
+            settings::install(data, move || input.refresh_enabled(), surface::theme_changed);
             note("gpui: resident in the tray");
             surface::start();
         }

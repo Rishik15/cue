@@ -67,7 +67,9 @@ fn main() -> std::process::ExitCode {
 
 /// Runs the resident app, or the dev Kit window: Cue's data folders, log and settings, then GPUI. The resident app (one process, one keyboard hook: a launch while one runs only asked it to open its window) never has a window and stays headless (no DirectX device, no vsync thread: idle costs nothing), kept alive until Quit. Input: the single-instance events, None for the Kit window. Return: Err when Windows names no data folder.
 fn start(instance: Option<Instance>) -> Result<(), String> {
-    cue_features::dictionary::set_dirs(cue_lib::host::start("cue.log")?);
+    let dirs = cue_lib::host::start("cue.log")?;
+    let data = dirs.data.clone();
+    cue_features::dictionary::set_dirs(dirs);
     cue_runtime::log::note("gpui: started");
     let windowing = if instance.is_none() {
         gpui_kit::WindowingRequest::Windowed(gpui_kit::GraphicalEnvironment::detect())
@@ -75,7 +77,7 @@ fn start(instance: Option<Instance>) -> Result<(), String> {
         gpui_kit::WindowingRequest::Headless
     };
     gpui_kit::application().with_quit_mode(gpui_kit::QuitMode::Explicit).with_windowing(windowing).run(move |cx| match instance {
-        Some(instance) => app::launch(cx, instance),
+        Some(instance) => app::launch(cx, instance, data),
         None => child::kit(cx),
     });
     Ok(())

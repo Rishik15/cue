@@ -1,6 +1,6 @@
 //! File: surface/parent.rs
 //! Purpose: The parent's side: the one window process kept warm, and the windows it shows one after another, at most one up. Nothing here blocks the caller. The process is started once and again after it died (`starts` bounds that); one that does not answer in time is ended, so a hang is a crash, and the owner always hears what became of its window.
-//! Contents: Update — what the owner is told; Stage — how far the window up is; Due — an answer the process owes, with its limit; Current — the process and the window up; Surfaces — start / open / show / close / finish for the owner; launch / run / told / closed / ready / ended — the process's thread; leave / expect / watched — close the window up, and the watchdog.
+//! Contents: Update — what the owner is told; Stage — how far the window up is; Due — an answer the process owes, with its limit; Current — the process and the window up; Surfaces — start / open / show / close / theme_changed / finish for the owner; launch / run / told / closed / ready / ended — the process's thread; send_theme — give the process the theme it was not told yet; leave / expect / watched — close the window up, and the watchdog.
 
 use std::io;
 use std::process::Command;
@@ -12,7 +12,7 @@ use cue_runtime::log::note;
 
 use super::process::{live, Hold, Process};
 use super::starts::Starts;
-use super::{Ask, Show, Told, View, FIRST, GRACE};
+use super::{Ask, Show, Theme, Told, View, FIRST, GRACE};
 use crate::child::pipe_thread;
 use crate::queue::Inbox;
 
@@ -53,12 +53,13 @@ impl Due {
     }
 }
 
-/// The process, whether it runs its app yet, its restart policy and whether Cue quits; the newest generation given, the windows asked to close that are not gone yet (each with whether another replaced it, so its owner still waits to hear of its end), and the window up.
+/// The process, whether it runs its app yet, its restart policy and whether Cue quits; the theme it was last told; the newest generation given, the windows asked to close that are not gone yet (each with whether another replaced it, so its owner still waits to hear of its end), and the window up.
 struct Current {
     process: Option<Process>,
     ready: bool,
     starts: Starts,
     quitting: bool,
+    theme: Option<Theme>,
     last: u64,
     closing: Vec<(u64, bool)>,
     up: Option<(u64, Stage)>,
@@ -87,30 +88,49 @@ type Start = Box<dyn Fn() -> io::Result<Command> + Send + Sync>;
 /// The owner's handler of an update and the generation it is about.
 type Handler = Box<dyn Fn(u64, Update) + Send + Sync>;
 
-/// The window process and its windows, the signal that something about them changed, how the process is started and who is told.
+/// The window process and its windows, the signal that something about them changed, how the process is started, where the theme is read and who is told.
 pub struct Surfaces {
     current: Mutex<Current>,
     changed: Condvar,
     command: Start,
+    theme: Box<dyn Fn() -> Theme + Send + Sync>,
     on: Handler,
 }
 
 impl Surfaces {
-    /// No process yet. Input: the owner's handler, told the generation with each update. It runs while the surfaces are locked, so no update overtakes another: it only passes the update on and never calls back into them.
-    pub fn new(on: fn(u64, Update)) -> Self {
+    /// No process yet. Inputs: what reads the theme as it is now (called while the surfaces are locked, so the last change read is the last one told; it never calls back into them), and the owner's handler, told the generation with each update. It runs while the surfaces are locked, so no update overtakes another: it only passes the update on and never calls back into them.
+    pub fn new(theme: fn() -> Theme, on: fn(u64, Update)) -> Self {
         let command = || {
             let mut command = Command::new(std::env::current_exe()?);
             command.arg("--window");
             Ok(command)
         };
-        Self::with(command, on)
+        Self::with(command, theme, on)
     }
 
-    /// Surfaces over any command (the seam that lets a test run its own children). Inputs: what makes the command, and the handler as `new`.
-    fn with(command: impl Fn() -> io::Result<Command> + Send + Sync + 'static, on: impl Fn(u64, Update) + Send + Sync + 'static) -> Self {
-        let current =
-            Current { process: None, ready: false, starts: Starts::new(), quitting: false, last: 0, closing: Vec::new(), up: None };
-        Surfaces { current: Mutex::new(current), changed: Condvar::new(), command: Box::new(command), on: Box::new(on) }
+    /// Surfaces over any command (the seam that lets a test run its own children). Inputs: what makes the command, and the theme and the handler as `new`.
+    fn with(
+        command: impl Fn() -> io::Result<Command> + Send + Sync + 'static,
+        theme: impl Fn() -> Theme + Send + Sync + 'static,
+        on: impl Fn(u64, Update) + Send + Sync + 'static,
+    ) -> Self {
+        let current = Current {
+            process: None,
+            ready: false,
+            starts: Starts::new(),
+            quitting: false,
+            theme: None,
+            last: 0,
+            closing: Vec::new(),
+            up: None,
+        };
+        Surfaces {
+            current: Mutex::new(current),
+            changed: Condvar::new(),
+            command: Box::new(command),
+            theme: Box::new(theme),
+            on: Box::new(on),
+        }
     }
 
     /// Starts the process ahead of the first window, which then only has to be built; it only starts a thread. A failure is logged: the next `open` tries again.
@@ -156,6 +176,21 @@ impl Surfaces {
         }
     }
 
+    /// The theme may have changed: the process is told when it did, so the window up repaints and every later one is built in it. It waits for nothing, so any thread may call it.
+    pub fn theme_changed(&self) {
+        self.send_theme(&mut lock(&self.current));
+    }
+
+    /// Tells the process the theme as it is now, unless it was told that one, there is none or Cue quits. Input: the state.
+    fn send_theme(&self, current: &mut Current) {
+        let theme = (self.theme)();
+        if current.process.is_none() || current.quitting || current.theme.as_ref() == Some(&theme) {
+            return;
+        }
+        current.ask(0, &Ask::Theme(theme.clone()));
+        current.theme = Some(theme);
+    }
+
     /// Ends the process for good and waits until it is over, so it finishes what it was writing; one that takes over `GRACE` is ended. It blocks: for Cue's quit, off its main thread.
     pub fn finish(&self) {
         let mut current = lock(&self.current);
@@ -167,7 +202,7 @@ impl Surfaces {
         current.process = None;
     }
 
-    /// Starts the process on its own thread unless it is there. Input: the state. Return: why it may not or could not be started; always an error once Cue quits, though the process is still there.
+    /// Starts the process on its own thread unless it is there, the theme its first message after the go-ahead. Input: the state. Return: why it may not or could not be started; always an error once Cue quits, though the process is still there.
     fn launch(&'static self, current: &mut Current) -> Result<(), String> {
         if current.quitting {
             return Err("Cue is quitting".into());
@@ -181,7 +216,8 @@ impl Surfaces {
         let (process, inbox) = Process::new();
         let hold = process.hold.clone();
         pipe_thread("surface-rx", move || self.run(inbox, &hold)).map_err(|e| e.to_string())?;
-        (current.process, current.ready) = (Some(process), false);
+        (current.process, current.ready, current.theme) = (Some(process), false, None);
+        self.send_theme(current);
         Ok(())
     }
 

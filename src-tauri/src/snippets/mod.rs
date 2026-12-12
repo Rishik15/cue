@@ -1,7 +1,7 @@
 //! File: snippets/mod.rs
 //! Purpose: Saved snippets: the text that replaces a trigger typed anywhere (see `expand`), the commands the Snippets page uses.
 //! Contents: list_snippets (snippets and folders) / save_snippet / delete_snippet / save_folder / delete_folder / import_snippets / export_snippets / snippet_preview / read_clipboard_text — commands for the page; read_library — the snippets and folders as one committed state (list and export).
-//! Storage is `store` (SQLite, opened per operation; `bulk` for imports) over `model`, the page's rules are `policy` (with their settings in `keys`), the file format is `transfer`, typing-time expansion is `expand`. Every change re-reads the expander's triggers (`persist`); an import file is read once from one handle within `transfer::MAX_FILE_BYTES`. Nothing outside this module reaches into its siblings: the commands, `sync_expansion`, `check_setting`, `change_setting`, `ask` and `blocking` are its face.
+//! Storage is `store` (SQLite, opened per operation; `bulk` for imports) over `model`, the page's rules are `policy` (with their settings in `keys`), the file format is `transfer`, typing-time expansion is `expand`. Every change re-reads the expander's triggers (`persist`); an import file is read once from one handle within `transfer::MAX_FILE_BYTES`. Nothing outside this module reaches into its siblings: the commands, `sync_expansion`, `check_setting`, `change_setting`, `db_path`, `db_in`, `ask` and `blocking` are its face.
 
 pub mod ask;
 mod bulk;
@@ -30,9 +30,13 @@ use crate::platform;
 use model::{Draft, Folder, FolderDraft, Snippet};
 
 /// Where the snippets file lives, the data folder created when missing. Input: the app. Returns the path.
-fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_data_dir().map_err(|e| format!("No place to keep snippets: {e}"))?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create the data folder: {e}"))?;
+pub(crate) fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
+    db_in(&app.path().app_data_dir().map_err(|e| format!("No place to keep snippets: {e}"))?)
+}
+
+/// The snippets file of a data folder, the folder created when missing. Input: the folder. Returns the path.
+pub(crate) fn db_in(dir: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("Could not create the data folder: {e}"))?;
     Ok(dir.join("snippets.db"))
 }
 
@@ -44,9 +48,9 @@ pub(crate) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T,
 /// Held around every snippet write and every setting change, so a check and the write it allows are one step against the other side (the settings file is not in SQLite, so one transaction cannot hold both).
 static WRITES: Mutex<()> = Mutex::new(());
 
-/// Saves a setting with `save`, unless it is the timing or match case and the change would make two stored triggers clash; then it is refused with the pair named. Other keys are saved at once, never behind a snippet write. Inputs: the app, the key, the new value and the write. Returns what `save` returns, or the refusal. Blocking; call it from a worker thread.
+/// Saves a setting with `save`, unless it is the timing or match case and the change would make two stored triggers clash; then it is refused with the pair named. Other keys are saved at once, never behind a snippet write. Inputs: where the snippets file is (asked only for those two), the key, the new value and the write. Returns what `save` returns, or the refusal. Blocking; call it from a worker thread.
 pub fn change_setting(
-    app: &AppHandle,
+    db: impl FnOnce() -> Result<PathBuf, String>,
     key: &str,
     value: &serde_json::Value,
     save: impl FnOnce() -> Result<(), String>,
@@ -54,7 +58,7 @@ pub fn change_setting(
     if key != keys::MODE && key != keys::MATCH_CASE {
         return save();
     }
-    checked_setting(&db_path(app)?, policy::load, key, value, save)
+    checked_setting(&db()?, policy::load, key, value, save)
 }
 
 /// `change_setting` on the snippets file at `db`, with `rules` read once it is this change's turn. Inputs: the file, the current rules, the key, the value and the write. Returns what `save` returns, or the refusal.

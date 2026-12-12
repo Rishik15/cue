@@ -23,7 +23,7 @@ pub struct Attached {
 /// The way back to the parent.
 pub struct Peer(Outbox<Vec<u8>>);
 
-/// Connects to the parent that started this process; from then on this process ends when the pipe does. It must be the first thing the process does: where the OS has no job to tie it to its parent only this watch ends it, whatever stalls later, and a parent that has died already has no pipe to connect to. Input: what is done with every later ask of the parent and the generation it names (0 for `Ask::Quit`), on the watch's thread, so it only passes it on. Return: the attached process, or why it has no parent: it was not started by Cue, or Cue is gone.
+/// Connects to the parent that started this process; from then on this process ends when the pipe does. It must be the first thing the process does: where the OS has no job to tie it to its parent only this watch ends it, whatever stalls later, and a parent that has died already has no pipe to connect to. Input: what is done with every later ask of the parent and the generation it names (0 for `Ask::Quit` and `Ask::Theme`), on the watch's thread, so it only passes it on. Return: the attached process, or why it has no parent: it was not started by Cue, or Cue is gone.
 pub fn attach(on: impl Fn(u64, Ask) + Send + 'static) -> Result<Attached, String> {
     let key = std::env::var(PIPE).map_err(|_| "only Cue starts the window process")?;
     let end = PipeEnd::to_parent(&key).map_err(|e| format!("no pipe to Cue: {e}"))?;
@@ -56,13 +56,13 @@ fn watch(mut reader: Reader, go: &Sender<()>, on: impl Fn(u64, Ask)) -> io::Resu
     })
 }
 
-/// Whether an ask is for the window wanted now: a window is asked for under a new, higher generation, and shown or closed under the newest one only. Inputs: the generation it names, the ask and the newest generation. Return: the answer.
+/// Whether an ask is for the window wanted now: a window is asked for under a new, higher generation, and shown or closed under the newest one only; the theme and the quit are the process's own. Inputs: the generation it names, the ask and the newest generation. Return: the answer.
 fn fits(id: u64, ask: &Ask, wanted: u64) -> bool {
     match ask {
         Ask::Open => false,
         Ask::Prepare => id > wanted,
         Ask::Show(_) | Ask::Close => id == wanted && id != 0,
-        Ask::Quit => id == 0,
+        Ask::Theme(_) | Ask::Quit => id == 0,
     }
 }
 
@@ -92,16 +92,18 @@ impl Peer {
 #[cfg(test)]
 mod tests {
     use super::{fits, Ask};
-    use crate::surface::View;
+    use crate::surface::{Theme, View};
 
-    /// With window 5 wanted, only its own show and close, a newer window and the quit are for now: an ask about an older window, one never asked for or a second go-ahead changes nothing.
+    /// With window 5 wanted, only its own show and close, a newer window, the theme and the quit are for now: an ask about an older window, one never asked for or a second go-ahead changes nothing.
     #[test]
     fn only_the_wanted_window_is_shown_or_closed() {
+        let theme = Ask::Theme(Theme { mode: "Dark".into(), family: "default".into(), dark: false });
         for id in 0..=7 {
             assert_eq!(fits(id, &Ask::Show(View::Kit), 5), id == 5, "show {id}");
             assert_eq!(fits(id, &Ask::Close, 5), id == 5, "close {id}");
             assert_eq!(fits(id, &Ask::Prepare, 5), id > 5, "prepare {id}");
             assert_eq!(fits(id, &Ask::Quit, 5), id == 0, "quit {id}");
+            assert_eq!(fits(id, &theme, 5), id == 0, "theme {id}");
             assert!(!fits(id, &Ask::Open, 5), "open {id}");
         }
         assert!(!fits(0, &Ask::Close, 0) && !fits(0, &Ask::Show(View::Kit), 0), "nothing is wanted yet");

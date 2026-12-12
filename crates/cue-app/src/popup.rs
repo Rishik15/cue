@@ -81,7 +81,7 @@ pub fn open_card(cx: &mut gpui_kit::App, id: u64, entry: Entry, show: Show, pres
         return false;
     };
     let spec = WindowSpec::card(window_rect(&first, show.scale), (show.work, show.scale), show.source);
-    let built = window_host::open(cx, id, spec, |_, cx| cx.new(|_| CardView::new(id, entry, show, pressed)));
+    let built = window_host::open(cx, id, spec, |_, cx| cx.new(|cx| CardView::new(id, entry, show, pressed, cx)));
     if built.is_some() {
         phase("window built", pressed);
     }

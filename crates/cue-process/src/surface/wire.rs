@@ -12,7 +12,7 @@ use super::STALL;
 use crate::frame::{invalid, put_block, read_block};
 
 /// The protocol revision. Both ends are the same executable, so this only guards against an exe replaced while Cue runs.
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 /// The largest frame in bytes, version included: a dictionary entry is a few KB, so this is generous.
 pub const MAX_FRAME: u32 = 1024 * 1024;
 /// The most bytes waiting to be written: a side that is this far behind is stuck.

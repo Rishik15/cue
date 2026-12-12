@@ -19,7 +19,7 @@ use super::{Stage, Surfaces, Update};
 use crate::child::reap;
 use crate::frame::put_block;
 use crate::surface::wire::{encode, read, write, Reader, MAX_FRAME, VERSION};
-use crate::surface::{attach, Ask, Peer, Show, Told, View, CONNECT, FIRST, GRACE, PIPE};
+use crate::surface::{attach, Ask, Peer, Show, Theme, Told, View, CONNECT, FIRST, GRACE, PIPE};
 
 /// What the child process does, by name.
 const CHILD: &str = "CUE_TEST_CHILD";
@@ -47,7 +47,7 @@ fn child_process() {
         "dies" => std::process::exit(3),
         "parent" | "parent of wedged" => {
             let what = if what == "parent" { "windows" } else { "wedged" };
-            Box::leak(Box::new(Surfaces::with(move || Ok(child(what)), |_, _| {}))).start();
+            Box::leak(Box::new(Surfaces::with(move || Ok(child(what)), || theme(false), |_, _| {}))).start();
             std::thread::sleep(SOON * 3);
         }
         "untied parent of stalled" | "untied parent of late" => {
@@ -87,7 +87,12 @@ fn opening(word: Option<&str>) -> View {
     View::Dictionary(Show { word, lines, work, scale: 1.5, rtl: false, source: 0x1_0F2A, pressed: SystemTime::now() })
 }
 
-/// A child as the app's: it gets ready for a window, shows it (what the Card's word asks for: see `show`), closes it and lives on; told to quit it finishes a slow write, which a byte on its witness connection marks, and ends.
+/// The theme with Windows dark or not. Input: whether it is.
+fn theme(dark: bool) -> Theme {
+    Theme { mode: "System".into(), family: "default".into(), dark }
+}
+
+/// A child as the app's: it gets ready for a window, shows it (what the Card's word asks for: see `show`), closes it and lives on; a new theme is told as Focused of the window last shown; told to quit it finishes a slow write, which a byte on its witness connection marks, and ends.
 fn window_child() {
     let (tx, asks) = channel();
     let mut seen = std::env::var(WITNESS).map(|at| TcpStream::connect(at).expect("the witness"));
@@ -96,14 +101,24 @@ fn window_child() {
         seen.read_exact(&mut [0]).expect("the go-ahead");
     }
     peer.tell(0, &Told::Ready);
-    let mut closes = Some(Duration::ZERO);
+    let (mut closes, mut up, mut painted) = (Some(Duration::ZERO), None, None);
     for (id, ask) in asks {
         match ask {
             Ask::Open => panic!("opened twice"),
+            Ask::Theme(theme) => {
+                painted = Some(theme.dark);
+                up.iter().for_each(|up| peer.tell(*up, &Told::Focused));
+            }
             Ask::Prepare => peer.tell(id, &Told::Ready),
+            Ask::Show(View::Dictionary(Show { word: Some(word), .. })) if ["dark", "light"].contains(&word.as_str()) => {
+                let right = painted == Some(word == "dark");
+                up = right.then_some(id);
+                peer.tell(id, if right { &Told::Shown } else { &Told::Closed });
+            }
             Ask::Show(View::Dictionary(Show { word: Some(word), .. })) => closes = show(&peer, id, &word),
             Ask::Show(_) => [Told::Shown, Told::Focused].iter().for_each(|told| peer.tell(id, told)),
             Ask::Close => {
+                up = None;
                 if let Some(wait) = closes {
                     std::thread::sleep(wait);
                     peer.tell(id, &Told::Closed);
@@ -192,11 +207,12 @@ fn raw_child(what: &str) {
     std::thread::sleep(SOON * 3);
 }
 
-/// A parent with the updates it is told and how often it started its process; dropping it ends the process.
+/// A parent with the updates it is told, how often it started its process and whether its theme is dark; dropping it ends the process.
 struct Owner {
     surfaces: &'static Surfaces,
     told: Receiver<(u64, Update)>,
     starts: Arc<AtomicU32>,
+    dark: Arc<AtomicBool>,
 }
 
 impl Drop for Owner {
@@ -215,8 +231,11 @@ impl Owner {
             counted.fetch_add(1, Ordering::SeqCst);
             Ok(command())
         };
+        let dark = Arc::new(AtomicBool::new(false));
+        let now = dark.clone();
         let on = move |id, update| drop(tx.send((id, update)));
-        Owner { surfaces: Box::leak(Box::new(Surfaces::with(start, on))), told, starts }
+        let surfaces = Surfaces::with(start, move || theme(now.load(Ordering::SeqCst)), on);
+        Owner { surfaces: Box::leak(Box::new(surfaces)), told, starts, dark }
     }
 
     /// A parent whose process is started at once. Input: what the child does.
@@ -303,6 +322,28 @@ fn one_process_shows_every_window() {
         assert_eq!(owner.next(), (id, Update::Told(Told::Closed)));
     }
     assert_eq!((owner.process(), owner.started()), (process, 1));
+}
+
+/// A changed theme reaches the window up once, every later window is built in it, and a process started again has it before its first window; a theme that did not change is not told again.
+#[test]
+fn a_theme_reaches_the_window_up_and_every_later_one() {
+    let owner = Owner::of("windows");
+    let id = owner.show(Some("light"));
+    assert_eq!(owner.next(), (id, Update::Told(Told::Shown)));
+    owner.surfaces.theme_changed();
+    assert!(owner.told.recv_timeout(SLOW / 2).is_err(), "told a theme it has");
+    owner.dark.store(true, Ordering::SeqCst);
+    owner.surfaces.theme_changed();
+    owner.surfaces.theme_changed();
+    assert_eq!(owner.next(), (id, Update::Told(Told::Focused)));
+    assert!(owner.told.recv_timeout(SLOW / 2).is_err(), "told twice");
+    owner.surfaces.close(id);
+    let id = owner.show(Some("dark"));
+    assert_eq!(owner.next(), (id, Update::Told(Told::Shown)));
+    owner.kill();
+    assert!(owner.failure(id).contains("ended early"));
+    let id = owner.show(Some("dark"));
+    assert_eq!((owner.next(), owner.started()), ((id, Update::Told(Told::Shown)), 2));
 }
 
 /// The first window may be asked for before the process runs, shown before it says it is ready, and closed before it was shown.
@@ -716,6 +757,7 @@ fn a_child_without_a_pipe_does_not_join() {
 fn frames_round_trip_under_the_limit() {
     for ask in [
         Ask::Open,
+        Ask::Theme(theme(true)),
         Ask::Prepare,
         Ask::Show(opening(Some("s\u{e9}r\u{e8}ne"))),
         Ask::Show(opening(None)),

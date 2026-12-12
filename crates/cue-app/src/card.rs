@@ -6,15 +6,15 @@ use std::time::Instant;
 
 use cue_data::dictionary::book::Entry;
 use cue_domain::placement::{Kind, Side, ARROW_INSET};
-use cue_lib::host;
 use cue_process::surface::Show;
 use cue_runtime::log::note;
 use cue_ui::dictionary::{card, framed, Edge, CARD_MAX_H, CARD_W};
-use cue_ui::theme::{palette, Palette};
-use gpui_kit::{Context, IntoElement, Pixels, Render, ScrollHandle, Window};
+use cue_ui::theme::Palette;
+use gpui_kit::{Context, IntoElement, Pixels, Render, ScrollHandle, Subscription, Window};
 
+use crate::child::{self, Look};
 use crate::popup::{appear, placed, px_of, window_rect};
-use crate::{child, window_host};
+use crate::window_host;
 
 /// The edge the notch is on for the side of the text the card sits on (a card below the text points up from its top edge). Input: the side. Return: the edge, None for a centred card.
 fn edge_of(side: Side) -> Option<Edge> {
@@ -27,7 +27,7 @@ fn edge_of(side: Side) -> Option<Edge> {
     }
 }
 
-/// A Card: its number, entry (recorded in Looked Up once shown) and its view data, what it opens on (anchor, direction, the word's window); the palette; the entry's scroll; the notch once placed; whether it was settled and whether it is shown, and the moment of the press (for the timing line).
+/// A Card: its number, entry (recorded in Looked Up once shown) and its view data, what it opens on (anchor, direction, the word's window); the palette; the entry's scroll; the notch once placed; whether it was settled and whether it is shown, the moment of the press (for the timing line), and what has it follow the theme.
 pub struct CardView {
     id: u64,
     entry: Entry,
@@ -39,15 +39,19 @@ pub struct CardView {
     settled: bool,
     shown: bool,
     pressed: Instant,
+    _theme: Subscription,
 }
 
 impl CardView {
-    /// A Card not yet placed at its height. Input: its number, the entry, what it opens on and the moment of the press. Return: the view.
-    pub fn new(id: u64, entry: Entry, on: Show, pressed: Instant) -> Self {
-        let (mode, family, dark) = host::theme();
-        let p = palette(&mode, &family, dark);
+    /// A Card not yet placed at its height. Input: its number, the entry, what it opens on, the moment of the press and the context. Return: the view.
+    pub fn new(id: u64, entry: Entry, on: Show, pressed: Instant, cx: &mut Context<Self>) -> Self {
+        let p = cx.global::<Look>().palette();
+        let _theme = cx.observe_global::<Look>(|card, cx| {
+            card.p = cx.global::<Look>().palette();
+            cx.notify();
+        });
         let view = crate::views::entry(&entry);
-        CardView { id, entry, view, on, p, scroll: ScrollHandle::new(), notch: None, settled: false, shown: false, pressed }
+        CardView { id, entry, view, on, p, scroll: ScrollHandle::new(), notch: None, settled: false, shown: false, pressed, _theme }
     }
 
     /// The content measured `height` dip: the Card is placed at that height (at most `CARD_MAX_H`), its window moved there, its notch put at the word and its click-away watch started on the window's bounds, the card grown by the transparent margin (as Tauri's `dictionary/commands.rs` `reveal`, so a click on the notch or the shadow keeps it); then the host reveals it (only while the word's window is still in front) and it goes to Looked Up (written off this thread). A Card that cannot be placed, moved, watched (it would stay up through clicks elsewhere) or revealed is closed unseen. Runs once. Input: the height, the window and the context.
@@ -92,7 +96,24 @@ impl Render for CardView {
 
 #[cfg(test)]
 mod tests {
-    use super::{edge_of, Edge, Side};
+    use cue_domain::geometry::Rect;
+    use gpui_kit::{AppContext, TestAppContext};
+
+    use super::{edge_of, CardView, Edge, Entry, Instant, Show, Side};
+
+    /// A Card that is up takes the colours of a theme Cue sends.
+    #[gpui_kit::test]
+    fn a_theme_repaints_the_card(cx: &mut TestAppContext) {
+        crate::child::light(cx);
+        let work = Rect { left: 0, top: 0, right: 1920, bottom: 1040 };
+        let pressed = std::time::SystemTime::now();
+        let on = Show { word: Some("calm".into()), lines: Vec::new(), work, scale: 1.0, rtl: false, source: 0, pressed };
+        let entry = Entry { key: "calm".into(), language: "English".into(), pack: "wordnet", blocks: Vec::new() };
+        let card = cx.update(|cx| cx.new(|cx| CardView::new(7, entry, on, Instant::now(), cx)));
+        assert!(!card.read_with(cx, |card, _| card.p.dark));
+        crate::child::darken(cx);
+        assert!(card.read_with(cx, |card, _| card.p.dark));
+    }
 
     /// A card below the text points up, above it points down, beside it points sideways; a centred card has no notch.
     #[test]

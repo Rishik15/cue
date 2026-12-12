@@ -1850,6 +1850,7 @@ dependencies = [
  "cue-process",
  "cue-runtime",
  "futures",
+ "serde_json",
  "tempfile",
 ]
 

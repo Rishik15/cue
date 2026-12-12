@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/search.rs
 //! Purpose: The Search window's GPUI view, after `src/lookup/LookupApp.tsx`: it holds the field (the kit's Input), the scrolls and the window's kept Book (dropped with the window) around the feature's Search state (`SearchState`), and draws with `cue_ui::dictionary::search`. The keys are the state's rules, bound like Zed's picker above the field's own bindings; Escape steps back from an entry, then closes; a click on the margin or anywhere outside the card (cue_platform's click-away watch, started once it has the keyboard), or the window losing the keyboard once it held it (ADR 0023, decided by the WindowHost), closes it. From the moment it closes it acts on nothing: no key, click or answer still under way changes it or reaches Looked Up while it fades. Searches and entries are read off the GPUI thread on the Book.
-//! Contents: actions Up / Down / Confirm / Back and bind — its keys; SearchView — the view; field — its search field; new; follow — the click-away watch; activation / answer — a keyboard change, and the host's answer to it or to the focus request (the watch, or a close); typed / searched / key / reveal / intent / apply / define / opened — the handlers; page — what the view draws under the field; Render; tests.
+//! Contents: actions Up / Down / Confirm / Back and bind — its keys; SearchView — the view; style / field — its search field; new; repaint — follow the theme; follow — the click-away watch; activation / answer — a keyboard change, and the host's answer to it or to the focus request (the watch, or a close); typed / searched / key / reveal / intent / apply / define / opened — the handlers; page — what the view draws under the field; Render; tests.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -10,18 +10,17 @@ use cue_data::dictionary::book::{Book, Entry};
 use cue_data::dictionary::looked_up::Recent;
 use cue_domain::geometry::Rect;
 use cue_features::dictionary::{self as dict, clip, Effect, Key, SearchState, Stage};
-use cue_lib::host;
 use cue_process::surface::Told;
 use cue_runtime::log::note;
 use cue_ui::dictionary::{framed, reveal, scroll_by, search, Intent, Page, Search, NOTCH};
-use cue_ui::theme::{palette, Palette};
+use cue_ui::theme::Palette;
 use gpui_kit::base::input::{InputEditorStyle, InputEvent, InputState};
 use gpui_kit::{
     App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent,
     Render, ScrollHandle, Subscription, Task, Window,
 };
 
-use crate::child;
+use crate::child::{self, Look};
 use crate::window_host::{self, Focus};
 
 gpui_kit::actions!(lookup, [Up, Down, Confirm, Back]);
@@ -63,17 +62,16 @@ pub struct SearchView {
     _subs: Vec<Subscription>,
 }
 
+/// The search field's colours. Input: the palette. Return: the field's style.
+fn style(p: &Palette) -> InputEditorStyle {
+    InputEditorStyle { foreground: p.ink, muted_foreground: p.muted, caret: p.ink, selection: p.mark, ..Default::default() }
+}
+
 /// The empty search field in the window's colours, given the keyboard. Inputs: the palette, the window and the context. Return: its state.
 fn field(p: &Palette, window: &mut Window, cx: &mut Context<SearchView>) -> Entity<InputState> {
     let input = cx.new(|cx| {
         let mut state = InputState::new(window, cx).placeholder("Look up a word");
-        state.set_editor_style(InputEditorStyle {
-            foreground: p.ink,
-            muted_foreground: p.muted,
-            caret: p.ink,
-            selection: p.mark,
-            ..Default::default()
-        });
+        state.set_editor_style(style(p));
         state
     });
     input.update(cx, |state, cx| state.focus(window, cx));
@@ -90,8 +88,7 @@ impl SearchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (mode, family, dark) = host::theme();
-        let p = palette(&mode, &family, dark);
+        let p = cx.global::<Look>().palette();
         let input = field(&p, window, cx);
         let subs = vec![
             cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
@@ -100,6 +97,7 @@ impl SearchView {
                 }
             }),
             cx.observe_window_activation(window, |this, window, cx| this.activation(window, cx)),
+            cx.observe_global::<Look>(Self::repaint),
         ];
         cx.on_next_frame(window, |this, _, cx| {
             this.shown = true;
@@ -123,6 +121,16 @@ impl SearchView {
             defining: None,
             _subs: subs,
         }
+    }
+
+    /// The theme changed: the window and its field take the new colours. Input: the context.
+    fn repaint(&mut self, cx: &mut Context<Self>) {
+        self.p = cx.global::<Look>().palette();
+        self.input.update(cx, |state, cx| {
+            state.set_editor_style(style(&self.p));
+            cx.notify();
+        });
+        cx.notify();
     }
 
     /// Starts cue_platform's click-away watch on the card's bounds, as a Card's, kept by the WindowHost: a click anywhere else (the desktop, the taskbar, another window, Cue's own included) or another program coming to the front closes the window. Started once it has the keyboard, so the window in front is its own and not taken for the user leaving (opened from the tray, the taskbar is in front until then); without it the window still closes when it loses the keyboard. Input: the context.
@@ -310,7 +318,9 @@ impl Render for SearchView {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::path::Path;
+    use std::rc::Rc;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
@@ -320,10 +330,11 @@ mod tests {
     use cue_features::dictionary::Listing;
     use gpui_kit::{point, px, AppContext, Entity, Modifiers, TestAppContext, VisualTestContext, WindowOptions};
 
-    use super::{bind, child, dict, host, window_host, Focus, Intent, Key, SearchView, Stage};
+    use super::{bind, child, dict, window_host, Focus, Intent, Key, SearchView, Stage};
 
     /// Opens Search window 3 on the screen over two recent words. Inputs: the context and the Book; with no pack an entry's answer is "No pack has this word.". Return: the view, its window's context and the log of `child::tests::process`.
     fn open(cx: &mut TestAppContext, book: Book) -> (Entity<SearchView>, VisualTestContext, child::tests::Log) {
+        crate::child::light(cx);
         let log = child::tests::process(cx);
         let recent = ["serene", "serif"].map(|word| Recent { word: word.into(), pos: "noun".into() });
         let words = (Vec::from(recent), Arc::new(book));
@@ -518,7 +529,7 @@ mod tests {
             child::finish_writes();
             conn.query_row("SELECT coalesce(group_concat(word), '') FROM writes", [], |r| r.get::<_, String>(0)).expect("writes")
         };
-        dict::set_dirs(host::Dirs { data, local: dir.path().join("local") });
+        dict::set_dirs(cue_lib::host::Dirs { data, local: dir.path().join("local") });
         let (view, mut cx, _) = open(cx, pack(dir.path()));
         cx.simulate_keystrokes("enter");
         assert!(view.update(&mut cx, |v, _| v.entry.is_some()));
@@ -531,5 +542,25 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(state(&view, &mut cx), (String::new(), Stage::Entry, 1, false));
         assert_eq!(written(), "serene");
+    }
+
+    /// A theme Cue sends repaints the window up in the host, and the next window is built in it.
+    #[gpui_kit::test]
+    fn a_theme_reaches_the_open_window_and_the_next(cx: &mut TestAppContext) {
+        crate::child::light(cx);
+        let at = Rect { left: 0, top: 0, right: 360, bottom: 360 };
+        let words = || (Vec::new(), Arc::new(Book::new(Vec::new())));
+        let up = cx.add_window(|window, cx| SearchView::new(7, words(), (at, 0), Instant::now(), window, cx));
+        cx.update(|cx| window_host::keep(cx, 7, up.into()));
+        let view = up.root(cx).expect("the window");
+        assert!(!view.read_with(cx, |view, _| view.p.dark));
+        cx.run_until_parked();
+        let repaints = Rc::new(Cell::new(0));
+        let counted = repaints.clone();
+        let _seen = cx.update(|cx| cx.observe(&view, move |_, _| counted.set(counted.get() + 1)));
+        crate::child::darken(cx);
+        assert!(view.read_with(cx, |view, _| view.p.dark) && repaints.get() == 1);
+        let next = cx.add_window(|window, cx| SearchView::new(8, words(), (at, 0), Instant::now(), window, cx));
+        assert!(next.root(cx).expect("the window").read_with(cx, |view, _| view.p.dark));
     }
 }

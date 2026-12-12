@@ -1,6 +1,6 @@
 //! File: surface/mod.rs
 //! Purpose: Cue's windows in one process of their own, kept warm: this executable started again with `--window`, once, with GPUI loaded and no window. The parent starts it, has it show one window after another over one named pipe, starts it again when it dies and always cleans it up; the child builds a window when it is asked to, destroys it on close and lives on.
-//! Contents: View / Show — what a window shows; Ask / Told — the messages to and from the child; PIPE — where the child finds the pipe; the limits; Surfaces / Update (`parent`) — the parent's side, over one live process (`process`) and its restart policy (`starts`); Attached / attach / Peer (`child`) — the child's side; `wire` — the frames.
+//! Contents: View / Show — what a window shows; Theme — how every window is painted; Ask / Told — the messages to and from the child; PIPE — where the child finds the pipe; the limits; Surfaces / Update (`parent`) — the parent's side, over one live process (`process`) and its restart policy (`starts`); Attached / attach / Peer (`child`) — the child's side; `wire` — the frames.
 //! A surface is one window, named by its generation, which every message carries (0: the process itself); numbers only grow, and a message of a generation that is not up is dropped on both sides. Every answer that is due has a limit; with none due both sides sleep in the kernel.
 
 mod child;
@@ -42,6 +42,14 @@ pub struct Show {
     pub pressed: SystemTime,
 }
 
+/// The theme every window is painted in: the saved Appearance mode ("System", "Light" or "Dark") and family id, and whether Windows is set to dark apps (what "System" follows).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Theme {
+    pub mode: String,
+    pub family: String,
+    pub dark: bool,
+}
+
 /// Which window to show.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub enum View {
@@ -56,6 +64,8 @@ pub enum View {
 pub enum Ask {
     /// The process may go on: always the first message, sent once the child is tied to Cue.
     Open,
+    /// The theme from now on, for the window up and every later one (generation 0): sent right after the go-ahead and at each change.
+    Theme(Theme),
     /// A window of this generation may be asked for soon: get ready for it, and say so.
     Prepare,
     /// Build and show the window of this generation.
