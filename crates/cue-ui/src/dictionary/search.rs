@@ -281,24 +281,25 @@ fn hairline(p: &Palette) -> Div {
     div().absolute().top_0().left(px(GUTTER)).right(px(GUTTER)).h(px(1.0)).bg(p.line)
 }
 
-/// The 40 dip footer under a hairline, its keys at the right ending on `W - SIDE`, the first action in ink: Enter opens and Esc closes on the results, Esc goes back on an entry. Input: the palette and whether an entry is open. Return: the element.
+/// The 40 dip footer, a band one step off the card under a full-width hairline, laid out like HeroUI Pro's command palette: the action on the left starting on `SIDE` (Enter opens on the results) and Esc on the right ending on `W - SIDE` (Close, or Back on an entry); the band takes the window's bottom corners. Input: the palette and whether an entry is open. Return: the element.
 fn footer(p: &Palette, entry: bool) -> Div {
-    let keys: &[(Option<&str>, &str)] = if entry { &[(Some("Esc"), "Back")] } else { &[(None, "Open"), (Some("Esc"), "Close")] };
+    let key = |key: Option<&str>, action: &str| h_flex().gap(px(8.0)).child(cap(p, key)).child(action.to_owned());
+    let open = (!entry).then(|| key(None, "Open"));
     h_flex()
-        .relative()
         .h(px(40.0))
         .flex_none()
         .items_center()
-        .justify_end()
-        .gap(px(16.0))
-        .pr(px(SIDE))
+        .justify_between()
+        .px(px(SIDE))
+        .bg(p.band)
+        .border_t_1()
+        .border_color(p.line)
+        .rounded_bl(px(RADIUS))
+        .rounded_br(px(RADIUS))
         .text_size(px(12.0))
         .text_color(p.muted)
-        .child(hairline(p))
-        .children(keys.iter().enumerate().map(|(i, (key, action))| {
-            let label = div().when(i == 0, |d| d.text_color(p.ink).font_weight(FontWeight::MEDIUM)).child(*action);
-            h_flex().gap(px(8.0)).child(cap(p, *key)).child(label)
-        }))
+        .child(div().children(open))
+        .child(key(Some("Esc"), if entry { "Back" } else { "Close" }))
 }
 
 /// One key as HeroUI's `Kbd` draws it (packages/styles/components/kbd.css): 24 dip high, 8 dip sides, radius 8, the theme's neutral fill and no border, its content in 14 medium muted, upright. The Enter key is HeroUI's `Kbd.Abbr` glyph, drawn as a path because the bundled Inter subset has no "↵"; other keys are `Kbd.Content` text. Input: the palette and the key, None for the Enter glyph. Return: the element.
