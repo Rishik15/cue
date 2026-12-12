@@ -8,12 +8,12 @@ use gpui_kit::base::input::{Input, InputState};
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    div, point, px, AnyElement, App, Div, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, ScrollHandle,
-    StatefulInteractiveElement, Styled, Window,
+    div, point, px, size, AnyElement, App, Div, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    ScrollHandle, StatefulInteractiveElement, Styled, Window,
 };
 
 use super::entry::{entry, fades, level, scrollbar, wheel, Entry, FADE};
-use super::surface::{MARGIN, RADIUS, SEARCH};
+use super::surface::{MARGIN, RADIUS, SEARCH_H, SEARCH_W};
 use crate::glyphs::{icon, Icon};
 use crate::kit::shadow;
 use crate::motion::{animate, ROW};
@@ -84,11 +84,11 @@ const TEXT: f32 = GUTTER + PAD;
 const THUMB: f32 = 4.0;
 const THUMB_IN: f32 = (GUTTER - THUMB) / 2.0;
 
-/// The surface's content, `SEARCH` square or what the placed window has inside its margin when the screen had no room for that (`LookupSurface.tsx` `size`; the page then shrinks, not the footer): the field (not on the entry page), the page and the footer; a press inside it does not reach the margin under it. Input: the view data, the rows' intent handler, the window and the app. Return: the element.
+/// The surface's content, `SEARCH_W` by `SEARCH_H` or what the placed window has inside its margin when the screen had no room for that (`LookupSurface.tsx` `size`; the page then shrinks, not the footer): the field (not on the entry page), the page and the footer; a press inside it does not reach the margin under it. Input: the view data, the rows' intent handler, the window and the app. Return: the element.
 pub fn search(s: Search, on: OnIntent, window: &mut Window, cx: &mut App) -> Div {
     let p = s.palette;
     let entry_page = !matches!(s.page, Page::Results(_));
-    let room = window.viewport_size().map(|side| (side - px(2.0 * MARGIN)).min(px(SEARCH)));
+    let room = (window.viewport_size() - size(px(2.0 * MARGIN), px(2.0 * MARGIN))).min(&size(px(SEARCH_W), px(SEARCH_H)));
     v_flex()
         .w(room.width)
         .h(room.height)
@@ -357,7 +357,7 @@ mod tests {
     }
 
     /// Lays the content out in a window of `side` dip square. Inputs: the context and the side. Return: the window's context and the palette.
-    fn laid_out(cx: &mut TestAppContext, side: f32) -> (VisualTestContext, Palette) {
+    fn laid_out(cx: &mut TestAppContext, (width, height): (f32, f32)) -> (VisualTestContext, Palette) {
         let p = palette("Light", "default", false);
         let opened = cx.update(|cx| {
             gpui_kit::base::init(cx);
@@ -367,7 +367,7 @@ mod tests {
             })
         });
         let mut cx = VisualTestContext::from_window(opened.expect("a test window").0, cx);
-        cx.simulate_resize(size(px(side), px(side)));
+        cx.simulate_resize(size(px(width), px(height)));
         for _ in 0..2 {
             cx.update(|window, _| window.refresh());
             cx.run_until_parked();
@@ -400,27 +400,27 @@ mod tests {
         (f32::from(b.left()) - 16.0, f32::from(b.right()) - 16.0)
     }
 
-    /// As painted on the 410 dip surface: the well is 8 in from the top and sides and its corners, 12, are concentric with the surface's 20; the highlight runs x = 12..398 with corners of 8; a word starts at x = 20 and its part of speech ends at 390; the 4 dip thumb is at x = 402..406.
+    /// As painted on the 360 by 410 dip surface: the well is 8 in from the top and sides and its corners, 12, are concentric with the surface's 20; the highlight runs x = 12..348 with corners of 8; a word starts at x = 20 and its part of speech ends at 340; the 4 dip thumb is at x = 352..356.
     #[gpui_kit::test]
     fn the_painted_surface_stands_on_the_grid(cx: &mut TestAppContext) {
-        let (mut cx, p) = laid_out(cx, 442.0);
-        assert_eq!(painted(&mut cx, p.card)[0], [0.0, 0.0, 410.0, 410.0, 20.0]);
-        assert_eq!(painted(&mut cx, p.well), [[8.0, 8.0, 402.0, 44.0, 12.0]]);
+        let (mut cx, p) = laid_out(cx, (392.0, 442.0));
+        assert_eq!(painted(&mut cx, p.card)[0], [0.0, 0.0, 360.0, 410.0, 20.0]);
+        assert_eq!(painted(&mut cx, p.well), [[8.0, 8.0, 352.0, 44.0, 12.0]]);
         let [left, top, right, bottom, radius] = painted(&mut cx, p.sel)[0];
-        assert_eq!((left, right, bottom - top, radius), (12.0, 398.0, 36.0, 8.0));
-        assert_eq!((across(&mut cx, "word-1").0, across(&mut cx, "pos-1").1), (20.0, 390.0));
-        assert_eq!(across(&mut cx, "field-text"), (48.0, 390.0));
+        assert_eq!((left, right, bottom - top, radius), (12.0, 348.0, 36.0, 8.0));
+        assert_eq!((across(&mut cx, "word-1").0, across(&mut cx, "pos-1").1), (20.0, 340.0));
+        assert_eq!(across(&mut cx, "field-text"), (48.0, 340.0));
         let thumb = painted(&mut cx, p.thumb)[0];
-        assert_eq!((thumb[0], thumb[2], thumb[4]), (402.0, 406.0, 2.0));
+        assert_eq!((thumb[0], thumb[2], thumb[4]), (352.0, 356.0, 2.0));
     }
 
-    /// Where the screen leaves the surface 384 dip (1920 by 800 at 200%), it is 384 square with its footer, 40 high, inside it, and the columns keep their distance from its right edge.
+    /// Where the screen leaves the surface 384 dip high (1920 by 800 at 200%), it is 360 by 384 with its footer, 40 high, inside it, and the columns keep their distance from its right edge.
     #[gpui_kit::test]
     fn a_small_screen_shrinks_the_surface_and_keeps_the_footer(cx: &mut TestAppContext) {
-        let (mut cx, p) = laid_out(cx, 416.0);
-        assert_eq!(painted(&mut cx, p.card)[0], [0.0, 0.0, 384.0, 384.0, 20.0]);
-        assert_eq!(painted(&mut cx, p.line).last(), Some(&[12.0, 344.0, 372.0, 345.0, 0.0]));
-        assert_eq!(across(&mut cx, "pos-1").1, 364.0);
+        let (mut cx, p) = laid_out(cx, (392.0, 416.0));
+        assert_eq!(painted(&mut cx, p.card)[0], [0.0, 0.0, 360.0, 384.0, 20.0]);
+        assert_eq!(painted(&mut cx, p.line).last(), Some(&[12.0, 344.0, 348.0, 345.0, 0.0]));
+        assert_eq!(across(&mut cx, "pos-1").1, 340.0);
     }
 
     /// In a 318 dip area that scrolls to 10 (eight 36 dip rows under the label, the user's Recent list): a row already clear stays put; a row under the bottom fade scrolls up exactly to clear it, the last one clamped to the end, where the fade is gone; a row above the top scrolls down to clear the top fade; the first row clamps at 0.

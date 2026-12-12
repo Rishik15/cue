@@ -14,7 +14,7 @@ use cue_process::surface::Show;
 use cue_runtime::log::note;
 use gpui_kit::{App, AppContext, Window};
 
-use cue_ui::dictionary::{CARD_MAX_H, CARD_W, MARGIN, SEARCH};
+use cue_ui::dictionary::{CARD_MAX_H, CARD_W, MARGIN, SEARCH_H, SEARCH_W};
 use cue_ui::motion::{animate, SURFACE_IN, SURFACE_OUT};
 
 use crate::card::CardView;
@@ -88,9 +88,9 @@ pub fn open_card(cx: &mut gpui_kit::App, id: u64, entry: Entry, show: Show, pres
     built.is_some()
 }
 
-/// Builds Search window `id` hidden at its fixed size (`SEARCH`) beside the anchor (centred when there is none), then reveals it and has it take the keyboard (`window_host::take_keyboard`); the answer goes to the view (`SearchView::answer`: once it has the keyboard it starts cue_platform's click-away watch on the card's bounds, a refusal closes it). A window that may not be revealed (the app left the front) is never seen: its generation is over (`child::gone`). Input: the app, its number, what it opens on, the recent words with the installed packs and the moment of the press. Return: whether it was shown; a failure is logged.
+/// Builds Search window `id` hidden at its fixed size (`SEARCH_W` by `SEARCH_H`) beside the anchor (centred when there is none), then reveals it and has it take the keyboard (`window_host::take_keyboard`); the answer goes to the view (`SearchView::answer`: once it has the keyboard it starts cue_platform's click-away watch on the card's bounds, a refusal closes it). A window that may not be revealed (the app left the front) is never seen: its generation is over (`child::gone`). Input: the app, its number, what it opens on, the recent words with the installed packs and the moment of the press. Return: whether it was shown; a failure is logged.
 pub fn open_search(cx: &mut gpui_kit::App, id: u64, show: Show, words: (Vec<Recent>, Arc<Book>), pressed: Instant) -> bool {
-    let Some(at) = placed(&show, Kind::Search, (SEARCH, SEARCH)) else {
+    let Some(at) = placed(&show, Kind::Search, (SEARCH_W, SEARCH_H)) else {
         note("dictionary: no room for the search window");
         return false;
     };

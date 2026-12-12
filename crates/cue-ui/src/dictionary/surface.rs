@@ -1,6 +1,6 @@
 //! File: crates/cue-ui/src/dictionary/surface.rs
 //! Purpose: The dictionary window's surface as `src/ui/LookupSurface.tsx` draws it, in the approved design's sizes and shadow: the card colour, one radius for a Card and the Search window, a 1 dip ring and two soft drop shadows in the window's 16 dip transparent margin, and for a Card the soft notch (the macOS Look Up popover's wide shallow pointer) whose tip is at the word, 36 dip from the card's start edge.
-//! Contents: MARGIN / CARD_W / CARD_MAX_H / SEARCH / RADIUS — the transparent border, the two surfaces' sizes and their corner radius; Edge — which card edge carries the notch; NOTCH / notch_point — the notch outline in its 36 by 9 box and its place on an edge; paint_notch — draws it; framed — the window's content: the margin round the surface; surface — the card with its ring, shadows and notch; tests.
+//! Contents: MARGIN / CARD_W / CARD_MAX_H / SEARCH_W / SEARCH_H / RADIUS — the transparent border, the two surfaces' sizes and their corner radius; Edge — which card edge carries the notch; NOTCH / notch_point — the notch outline in its 36 by 9 box and its place on an edge; paint_notch — draws it; framed — the window's content: the margin round the surface; surface — the card with its ring, shadows and notch; tests.
 
 use gpui_kit::{canvas, div, point, px, Div, Hsla, ParentElement, PathBuilder, Pixels, Point, Styled, Window};
 
@@ -9,10 +9,11 @@ use crate::theme::Palette;
 
 /// The transparent border round the card, in dip: room for the shadow and the notch (`dictionary/window.rs` MARGIN).
 pub const MARGIN: f32 = 16.0;
-/// A Card is 350 wide and as tall as its content up to 370; the Search window is 410 by 410 (dip).
-pub const CARD_W: f32 = 350.0;
+/// A Card is 300 wide and as tall as its content up to 370; the Search window is 360 wide and 410 high (dip).
+pub const CARD_W: f32 = 300.0;
 pub const CARD_MAX_H: f32 = 370.0;
-pub const SEARCH: f32 = 410.0;
+pub const SEARCH_W: f32 = 360.0;
+pub const SEARCH_H: f32 = 410.0;
 /// The corner radius of a Card and of the Search window (dip); a shape nested `n` inside it is `RADIUS - n`.
 pub const RADIUS: f32 = 20.0;
 
