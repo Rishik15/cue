@@ -126,7 +126,7 @@ impl Outside for Cue {
     }
 }
 
-/// One event: a press, Escape and typing (which close a Card; Escape also drops an open still in flight, and is the Search window's own once that has the keyboard), what a Lookup decided, what its process told or how it died, the tray's Open Search, and Quit, which closes what is up. Input: the event, the window and what the event drives.
+/// One event: a press, Escape and typing (which close a Card; Escape also drops an open still in flight, and is the Search window's own once that has the keyboard), what a Lookup decided, what its process told or how it died (a Settings choice is saved), the tray's Open Search, and Quit, which closes what is up. Input: the event, the window and what the event drives.
 fn handle(event: Event, window: &mut Window, outside: &impl Outside) {
     match event {
         Event::Press(asked) => on_press(asked, window, outside),
@@ -145,7 +145,7 @@ fn handle(event: Event, window: &mut Window, outside: &impl Outside) {
         }
         Event::Surface(_, Update::Told(Told::Shown)) => {}
         Event::Surface(id, Update::Told(Told::Focused)) => window.focused(id),
-        Event::Surface(_, Update::Told(Told::Set(..))) => {}
+        Event::Surface(id, Update::Told(Told::Set(key, value))) => surface::save(id, key, value),
         Event::Surface(id, Update::Told(Told::Closed) | Update::Ended(_)) => {
             if window.ended(id) {
                 dictionary::cancel();

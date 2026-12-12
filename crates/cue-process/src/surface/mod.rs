@@ -1,6 +1,6 @@
 //! File: surface/mod.rs
-//! Purpose: Cue's windows in one process of their own, kept warm: this executable started again with `--window`, once, with GPUI loaded and no window. The parent starts it, has it show one window after another over one named pipe, starts it again when it dies and always cleans it up; the child builds a window when it is asked to, destroys it on close and lives on.
-//! Contents: View / Show / Values — what a window shows; Theme — how every window is painted; Ask / Told — the messages to and from the child; PIPE — where the child finds the pipe; the limits; Surfaces / Update (`parent`) — the parent's side, over one live process (`process`) and its restart policy (`starts`); Attached / attach / Peer (`child`) — the child's side; `wire` — the frames.
+//! Purpose: Cue's windows in one process of their own, kept warm: this executable started again with `--window`, once, with GPUI loaded and no window. The parent starts it, has it show windows over one named pipe (one after another, with Settings beside them), starts it again when it dies and always cleans it up; the child builds a window when it is asked to, destroys it on close and lives on.
+//! Contents: View / Show / Values — what a window shows; Theme — how every window is painted; Ask / Told — the messages to and from the child; PIPE — where the child finds the pipe; the limits; Surfaces / Update / Lane (`parent`) — the parent's side, over one live process (`process`) and its restart policy (`starts`); Attached / attach / Peer (`child`) — the child's side; `wire` — the frames.
 //! A surface is one window, named by its generation, which every message carries (0: the process itself); numbers only grow, and a message of a generation that is not up is dropped on both sides. Every answer that is due has a limit; with none due both sides sleep in the kernel.
 
 mod child;
@@ -16,7 +16,7 @@ use cue_domain::geometry::Rect;
 use serde::{Deserialize, Serialize};
 
 pub use child::{attach, Attached, Peer};
-pub use parent::{Surfaces, Update};
+pub use parent::{Lane, Surfaces, Update};
 
 /// The environment variable that gives the child its pipe's key: not on the command line, which any process may list.
 const PIPE: &str = "CUE_SURFACE_PIPE";

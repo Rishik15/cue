@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/window_host/mod.rs
 //! Purpose: The WindowHost, the one owner of the window up in the window process (`child`): the dictionary's window is built hidden from a `WindowSpec` (borderless, no-activate for a Card, moved to its physical bounds on its own monitor), revealed only once the window it was opened over is still in front (a Card also only once its click-away watch runs), given the keyboard by Tauri's `focus_window` on the GPUI thread, the window's own (a refusal keeps it, as Tauri's), and destroyed with its watch. Every close and focus callback names a generation, so a late one never touches a replacement. GPUI is attached to the display only while a window is up or may come; with none the process stays and is headless. The decisions are `slot`'s (its blur rule is `cue_domain::blur`); the Win32 calls are cue-app's `platform` (GPUI-only: handle, frame, no-activate, show), `cue_platform`'s (place, float, in front, click-away watch) and cue_lib's (focus, raise).
-//! Contents: Host — the slot as a GPUI global; windowed / headless_when_empty — attach and detach GPUI; options — the GPUI options of a spec; prepare — the Win32 set-up of a hidden window; own_close — a window's own close request goes down the close queue; open — build one (destroyed when its set-up failed); keep — own an ordinary window; reveal — show it after the foreground recheck; take_keyboard — give it the keyboard and hand back the slot's answer; keep_watch / focus — the slot's answers; leave / hand_back / leaving — end its input and fade it out before it is destroyed; end_late — the task that ends it when its fade is not drawn; paint / opacity — draw its picture at an opacity, and how opaque it is, for the window that replaces it; close / close_if / closed — destroy it, or forget one the system destroyed; shown — a test's window on the screen; tests.
+//! Contents: Host — the slot as a GPUI global; windowed / headless_when_empty — attach and detach GPUI (and read Windows' animation setting); options — the GPUI options of a spec; prepare — the Win32 set-up of a hidden window; own_close — a window's own close request goes down the close queue; open — build one (destroyed when its set-up failed); keep — own an ordinary window; reveal — show it after the foreground recheck; take_keyboard — give it the keyboard and hand back the slot's answer; keep_watch / focus — the slot's answers; leave / hand_back / leaving — end its input and fade it out before it is destroyed; end_late — the task that ends it when its fade is not drawn; paint / opacity — draw its picture at an opacity, and how opaque it is, for the window that replaces it; close / close_if / closed — destroy it, or forget one the system destroyed; shown — a test's window on the screen; tests.
 
 mod slot;
 
@@ -30,8 +30,9 @@ fn slot(cx: &mut App) -> &mut Slot<AnyWindowHandle> {
     &mut cx.default_global::<Host>().0
 }
 
-/// Attaches GPUI to the display (DirectX devices and the vsync thread); it starts headless. Called when Cue says a window may come, so the attach runs while the selection is read, and again before a window is built (then a no-op). Windows applies the switch at once. Input: the app. Return: whether GPUI is attached (a failure is logged).
+/// Attaches GPUI to the display (DirectX devices and the vsync thread); it starts headless. Called when Cue says a window may come, so the attach runs while the selection is read, and again before a window is built (then a no-op). Windows applies the switch at once. Every window's motion, Settings' too, follows Windows' animation setting as read here. Input: the app. Return: whether GPUI is attached (a failure is logged).
 pub fn windowed(cx: &mut App) -> bool {
+    cx.set_reduce_motion(!cue_platform::animations_on());
     if cx.graphical_environment().is_none() {
         cx.request_windowing(WindowingRequest::Windowed(GraphicalEnvironment::detect())).detach();
     }
@@ -87,14 +88,14 @@ fn prepare(window: &mut gpui_kit::Window, spec: &WindowSpec, cx: &mut App) -> bo
 }
 
 /// Queues window `id`'s own close request (its close button, Alt+F4) as any other close (`child::close`) and refuses Windows' own. Left to Windows, WM_CLOSE destroys the window before GPUI can revoke its drop target (gpui-pre-windows 0.3.15 `window.rs` `register_drag_drop`), which then keeps the window and its DirectX devices for good: about 30 MB, 30 handles and 11 threads a window. Input: the window, the app and the generation.
-fn own_close(window: &gpui_kit::Window, cx: &App, id: u64) {
+pub fn own_close(window: &gpui_kit::Window, cx: &App, id: u64) {
     window.on_window_should_close(cx, move |_, _| {
         crate::child::close(id);
         false
     });
 }
 
-/// Builds window `id` hidden from its spec (its motion follows Windows' animation setting, read now), with the view `build` makes, and makes it the window up (a window it replaces is destroyed), at the opacity its view fades it in from (`popup::appear`). A failure, or a set-up that failed (no-activate, or neither fading nor opaque), is logged and the hidden window destroyed, so a failed open is never shown. Input: the app, the generation, the spec and the view's builder. Return: the window's handle and view, None when it could not be built.
+/// Builds window `id` hidden from its spec, with the view `build` makes, and makes it the window up (a window it replaces is destroyed), at the opacity its view fades it in from (`popup::appear`). A failure, or a set-up that failed (no-activate, or neither fading nor opaque), is logged and the hidden window destroyed, so a failed open is never shown. Input: the app, the generation, the spec and the view's builder. Return: the window's handle and view, None when it could not be built.
 pub fn open<V: Render>(
     cx: &mut App,
     id: u64,
@@ -104,7 +105,6 @@ pub fn open<V: Render>(
     if !windowed(cx) {
         return None;
     }
-    cx.set_reduce_motion(!cue_platform::animations_on());
     let mut set_up = false;
     let result = gpui_kit::open_window(options(cx, &spec), cx, |window, cx| {
         set_up = prepare(window, &spec, cx);

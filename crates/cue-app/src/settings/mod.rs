@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/settings/mod.rs
-//! Purpose: The Settings window in the window process (Tauri's settings window, drawn by `cue_ui::settings`): an ordinary 797 by 565 window (at least 640 by 420) centred, with no system title bar, whose header drags it and carries its own minimize and close; the sidebar's search and the page history; the General page. A choice shows at once and goes to Cue, which saves it and answers (`Ask::Setting`); the window never writes a setting itself. It follows the theme as every window does.
-//! Contents: Up / up — the Settings window up, as a GPUI global; open — build it; raise — bring it forward; saved — Cue answered a choice; style — the field's colours; SettingsView — the view; its new / repaint / choose / menu_event / header / typed / find_key / opened / reveal; Render; `general` — the sidebar and the General page.
+//! Purpose: The Settings window in the window process (Tauri's settings window, drawn by `cue_ui::settings`), up beside any dictionary window and outside their slot: an ordinary 797 by 565 window (at least 640 by 420) centred, with no system title bar, whose header drags it and carries its own minimize and close; the sidebar's search and the page history; the General page. A choice shows at once and goes to Cue, which saves it and answers (`Ask::Setting`); the window never writes a setting itself. It follows the theme as every window does.
+//! Contents: Up / up — the Settings window up, as a GPUI global; open / own / shown — build it, make it the one up, and a test's; raise — bring it forward; close / closed — destroy it, or forget one the system destroyed; saved — Cue answered a choice; style — the field's colours; SettingsView — the view; its new / repaint / choose / menu_event / header / typed / find_key / opened / reveal; Render; `general` — the sidebar and the General page.
 
 mod general;
 
@@ -17,7 +17,8 @@ use cue_ui::state::Outcome as MenuOutcome;
 use gpui_kit::base::input::{InputEditorStyle, InputEvent, InputState};
 use gpui_kit::{
     point, px, size, AnyWindowHandle, App, AppContext, Bounds, Context, Entity, Focusable, Global, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Render, ScrollHandle, Styled, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions,
+    ParentElement, Pixels, Render, ScrollHandle, Styled, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowId,
+    WindowOptions,
 };
 use serde_json::{json, Value};
 
@@ -50,7 +51,7 @@ pub struct SettingsView {
     _subs: Vec<Subscription>,
 }
 
-/// Builds the Settings window as window `id` on the values Cue sent, shows it with the keyboard and tells Cue. Inputs: the app, the generation and the values. Return: whether it is up.
+/// Builds the Settings window as window `id` on the values Cue sent (its own close request goes down the close queue), shows it with the keyboard and tells Cue; a dictionary window up stays. Inputs: the app, the generation and the values. Return: whether it is up.
 pub fn open(cx: &mut App, id: u64, values: Values) -> bool {
     if !window_host::windowed(cx) {
         return false;
@@ -62,15 +63,32 @@ pub fn open(cx: &mut App, id: u64, values: Values) -> bool {
         window_min_size: Some(size(px(MIN.0), px(MIN.1))),
         ..WindowOptions::default()
     };
-    let built = gpui_kit::open_window(opts, cx, |window, cx| cx.new(|cx| SettingsView::new(id, values, window, cx)));
+    let built = gpui_kit::open_window(opts, cx, |window, cx| {
+        window_host::own_close(window, cx, id);
+        cx.new(|cx| SettingsView::new(id, values, window, cx))
+    });
     let Some((window, view)) = built.map_err(|e| note(&format!("settings: the window could not be built: {e}"))).ok() else {
         return false;
     };
-    window_host::keep(cx, id, window);
+    own(cx, id, window, &view);
+    true
+}
+
+/// Makes a built Settings window window `id`, brings it forward and tells Cue. Inputs: the app, the generation, the window and its view.
+fn own(cx: &mut App, id: u64, window: AnyWindowHandle, view: &Entity<SettingsView>) {
     cx.set_global(Up(id, window, view.downgrade()));
     raise(cx, id);
     child::tell(cx, id, &Told::Shown);
-    true
+}
+
+/// Opens a test's Settings window as window `id` on no values, as `open` does but without the display. Inputs: the test's app and the generation.
+#[cfg(test)]
+pub fn shown(cx: &mut gpui_kit::TestAppContext, id: u64) {
+    let window = cx.add_window(|window, cx| SettingsView::new(id, Values::default(), window, cx));
+    cx.update(|cx| {
+        let view = window.root(cx).expect("the view");
+        own(cx, id, window.into(), &view);
+    });
 }
 
 /// The Settings window and its view when window `id` is the one up. Inputs: the app and the generation. Return: the two.
@@ -82,6 +100,23 @@ fn up(cx: &App, id: u64) -> Option<(AnyWindowHandle, Entity<SettingsView>)> {
 pub fn raise(cx: &mut App, id: u64) {
     if let Some((window, _)) = up(cx, id) {
         let _ = window.update(cx, |_, window, _| window.activate_window());
+    }
+}
+
+/// Destroys the Settings window when it is window `id`. Inputs: the app and the generation. Return: whether it was.
+pub fn close(cx: &mut App, id: u64) -> bool {
+    let Some(up) = cx.try_global::<Up>().filter(|u| u.0 == id).map(|u| u.1) else {
+        return false;
+    };
+    cx.remove_global::<Up>();
+    let _ = up.update(cx, |_, window, _| window.remove_window());
+    true
+}
+
+/// A window the system destroyed: when it is the Settings window, its generation is over (`child::gone`). Inputs: the app and the window.
+pub fn closed(cx: &mut App, window: WindowId) {
+    if let Some(id) = cx.try_global::<Up>().filter(|u| u.1.window_id() == window).map(|u| u.0) {
+        child::gone(cx, id);
     }
 }
 

@@ -15,7 +15,7 @@ use cue_platform::{random_key, PipeEnd, PipeServer};
 use cue_runtime::lock::lock;
 use proptest::prelude::*;
 
-use super::{Stage, Surfaces, Update};
+use super::{Lane, Stage, Surfaces, Up, Update};
 use crate::child::reap;
 use crate::frame::put_block;
 use crate::surface::wire::{encode, read, write, Reader, MAX_FRAME, VERSION};
@@ -258,7 +258,7 @@ impl Owner {
 
     /// Opens a window and has it show once its process is ready. Input: the Card's word, None for the Search window. Return: its generation.
     fn show(&self, word: Option<&str>) -> u64 {
-        let id = self.surfaces.open().expect("open");
+        let id = self.surfaces.open(Lane::Popup).expect("open");
         assert_eq!(self.next(), (id, Update::Told(Told::Ready)));
         self.surfaces.show(id, opening(word));
         id
@@ -334,7 +334,7 @@ fn one_process_shows_every_window() {
 #[test]
 fn a_settings_window_and_its_owner_talk_both_ways() {
     let owner = Owner::of("windows");
-    let id = owner.surfaces.open().expect("open");
+    let id = owner.surfaces.open(Lane::Popup).expect("open");
     let values = [("open_on_launch".to_owned(), serde_json::Value::Bool(true))].into_iter().collect();
     owner.surfaces.show(id, View::Settings(values));
     assert_eq!(owner.next(), (id, Update::Told(Told::Shown)));
@@ -346,6 +346,40 @@ fn a_settings_window_and_its_owner_talk_both_ways() {
     owner.surfaces.close(id);
     owner.surfaces.tell(id, &Ask::Raise);
     assert!(owner.told.recv_timeout(SLOW / 2).is_err(), "told a window that is gone");
+}
+
+/// Settings lives beside a dictionary window, as Tauri's settings window: opening, showing and closing either leaves the other up and told, asking for Settings again only brings it forward, and a process that dies tells the owner of both.
+#[test]
+fn settings_and_a_dictionary_window_are_up_together() {
+    let owner = Owner::of("windows");
+    let settings = owner.surfaces.raise_or_open(Lane::Settings).expect("open").expect("a new window");
+    assert_eq!(owner.next(), (settings, Update::Told(Told::Ready)));
+    owner.surfaces.show(settings, View::Settings(Default::default()));
+    assert_eq!(owner.next(), (settings, Update::Told(Told::Shown)));
+    let card = owner.card();
+    assert_eq!(owner.surfaces.raise_or_open(Lane::Settings), Ok(None));
+    assert_eq!(owner.next(), (settings, Update::Told(Told::Focused)));
+    owner.surfaces.close(card);
+    let search = owner.show(None);
+    assert_eq!(owner.next(), (search, Update::Told(Told::Shown)));
+    assert_eq!(owner.next(), (search, Update::Told(Told::Focused)));
+    owner.surfaces.tell(settings, &Ask::Setting("open_on_launch".into(), true.into()));
+    assert_eq!(owner.next(), (settings, Update::Told(Told::Set("open_on_launch saved".into(), true.into()))));
+    owner.kill();
+    let mut ended = [owner.next(), owner.next()].map(|(id, update)| (id, matches!(update, Update::Ended(Err(_)))));
+    ended.sort_unstable();
+    assert_eq!(ended, [(settings, true), (search, true)]);
+}
+
+/// Settings asked for from two threads at once (the tray and its shortcut) is one window: the other call only brings it forward.
+#[test]
+fn settings_asked_for_twice_at_once_is_one_window() {
+    let owner = Owner::of("windows");
+    owner.process();
+    let surfaces = owner.surfaces;
+    let both = [(); 2].map(|()| std::thread::spawn(move || surfaces.raise_or_open(Lane::Settings).expect("open")));
+    let opened: Vec<u64> = both.into_iter().filter_map(|call| call.join().expect("the call")).collect();
+    assert_eq!(opened.len(), 1, "{opened:?}");
 }
 
 /// A changed theme reaches the window up once, every later window is built in it, and a process started again has it before its first window; a theme that did not change is not told again.
@@ -374,13 +408,13 @@ fn a_theme_reaches_the_window_up_and_every_later_one() {
 #[test]
 fn a_window_may_be_asked_for_before_the_process_runs() {
     let owner = Owner::over(|| child("windows"));
-    let id = owner.surfaces.open().expect("open");
+    let id = owner.surfaces.open(Lane::Popup).expect("open");
     owner.surfaces.show(id, View::Kit);
     owner.surfaces.show(id, View::Kit);
     assert_eq!(owner.next(), (id, Update::Told(Told::Shown)), "ready is told only to who waits for it");
     assert_eq!(owner.next(), (id, Update::Told(Told::Focused)));
     owner.surfaces.close(id);
-    let id = owner.surfaces.open().expect("open");
+    let id = owner.surfaces.open(Lane::Popup).expect("open");
     owner.surfaces.close(id);
     owner.surfaces.show(id, opening(None));
     let next = owner.card();
@@ -392,7 +426,7 @@ fn a_window_may_be_asked_for_before_the_process_runs() {
 fn a_new_window_replaces_the_one_up() {
     let owner = Owner::of("windows");
     let old = owner.card();
-    let id = owner.surfaces.open().expect("open");
+    let id = owner.surfaces.open(Lane::Popup).expect("open");
     assert_eq!(owner.next(), (old, Update::Told(Told::Closed)));
     assert_eq!(owner.next(), (id, Update::Told(Told::Ready)));
     owner.surfaces.close(old);
@@ -408,7 +442,7 @@ fn a_replaced_window_is_closed_only_once_it_is_gone() {
     let old = owner.show(Some("slow"));
     assert_eq!(owner.next(), (old, Update::Told(Told::Shown)));
     let asked = Instant::now();
-    let id = owner.surfaces.open().expect("open");
+    let id = owner.surfaces.open(Lane::Popup).expect("open");
     assert!(owner.told.recv_timeout(SLOW / 2).is_err(), "told while it was still there");
     assert_eq!(owner.next(), (old, Update::Told(Told::Closed)));
     assert!(asked.elapsed() >= SLOW);
@@ -423,7 +457,7 @@ fn a_replaced_window_that_hangs_fails_with_its_process() {
     let old = owner.show(Some("stick"));
     assert_eq!(owner.next(), (old, Update::Told(Told::Shown)));
     let asked = Instant::now();
-    let id = owner.surfaces.open().expect("open");
+    let id = owner.surfaces.open(Lane::Popup).expect("open");
     assert_eq!(owner.next(), (id, Update::Told(Told::Ready)));
     assert!(owner.failure(old).contains("did not close in time"));
     assert!(asked.elapsed() >= GRACE && asked.elapsed() < FIRST);
@@ -444,7 +478,7 @@ fn a_close_asked_before_the_process_runs_has_its_limit() {
         }
         command
     });
-    let id = owner.surfaces.open().expect("open");
+    let id = owner.surfaces.open(Lane::Popup).expect("open");
     owner.surfaces.show(id, opening(Some("stick")));
     owner.surfaces.close(id);
     let (mut gate, _) = witness.accept().expect("the child");
@@ -486,7 +520,7 @@ fn late_messages_are_dropped_after_a_reopen() {
 fn rapid_opens_leave_one_window() {
     let owner = Owner::of("windows");
     owner.process();
-    let ids: Vec<u64> = (0..50).map(|_| owner.surfaces.open().expect("open")).collect();
+    let ids: Vec<u64> = (0..50).map(|_| owner.surfaces.open(Lane::Popup).expect("open")).collect();
     let last = ids[49];
     while owner.next() != (last, Update::Told(Told::Ready)) {}
     owner.surfaces.show(last, opening(Some("serene")));
@@ -534,7 +568,7 @@ fn a_crash_loop_ends() {
             assert!(owner.failure(0).contains(why));
         }
         assert!(owner.told.recv_timeout(Duration::from_millis(500)).is_err(), "started once more");
-        assert!(owner.surfaces.open().is_err_and(|e| e.contains("keeps failing")));
+        assert!(owner.surfaces.open(Lane::Popup).is_err_and(|e| e.contains("keeps failing")));
         assert!(began.elapsed() < CONNECT, "a failed start waits for no limit");
         assert_eq!(owner.started(), 3);
     }
@@ -546,7 +580,7 @@ fn a_hung_process_is_ended() {
     let began = Instant::now();
     let hung = Owner::of("hung");
     hung.process();
-    let unready = hung.surfaces.open().expect("open");
+    let unready = hung.surfaces.open(Lane::Popup).expect("open");
     let hides = Owner::of("windows");
     let hidden = hides.show(Some("hide"));
     let sticks = Owner::of("windows");
@@ -613,7 +647,7 @@ fn a_child_that_does_not_read_is_ended_without_blocking() {
 fn a_broken_write_alone_ends_the_process() {
     let owner = Owner::of("half closed");
     owner.process();
-    let id = owner.surfaces.open().expect("open");
+    let id = owner.surfaces.open(Lane::Popup).expect("open");
     assert!(owner.failure(id).contains("stopped reading"));
 }
 
@@ -655,7 +689,7 @@ fn finishing_waits_for_a_pending_write() {
         seen.set_read_timeout(Some(SOON)).expect("a limit");
         assert_eq!(seen.read(&mut [0]).expect("the write was finished"), 1);
         assert!(ended(&seen, SOON), "the process is still there");
-        assert!(owner.surfaces.open().is_err_and(|e| e.contains("quitting")));
+        assert!(owner.surfaces.open(Lane::Popup).is_err_and(|e| e.contains("quitting")));
         assert_eq!(owner.started(), 1);
     }
 }
@@ -665,17 +699,21 @@ fn finishing_waits_for_a_pending_write() {
 fn nothing_is_asked_while_the_quit_waits() {
     let owner = Owner::of("hung");
     owner.process();
-    let id = owner.surfaces.open().expect("open");
+    let id = owner.surfaces.open(Lane::Popup).expect("open");
     let surfaces = owner.surfaces;
     let quit = std::thread::spawn(move || surfaces.finish());
     while !lock(&surfaces.current).quitting {
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert!(surfaces.open().is_err_and(|e| e.contains("quitting")));
+    assert!(surfaces.open(Lane::Popup).is_err_and(|e| e.contains("quitting")));
     surfaces.show(id, opening(None));
     let current = lock(&surfaces.current);
     assert!(current.process.is_some(), "the quit was over too soon for this test");
-    assert_eq!((current.up, current.last), (Some((id, Stage::Asked)), id), "a request got through");
+    assert_eq!(
+        (current.up.as_slice(), current.last),
+        ([Up { id, lane: Lane::Popup, stage: Stage::Asked }].as_slice(), id),
+        "a request got through"
+    );
     drop(current);
     quit.join().expect("the quit");
 }

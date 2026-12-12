@@ -1,6 +1,6 @@
 //! File: surface/child.rs
-//! Purpose: The child's side: watch the parent from the first moment, learn that the process may go on, hand on what the parent asks of the window that is wanted (never of an older one), tell the parent about it, and end with the parent whatever the rest of the process is doing.
-//! Contents: attach — connect and start the watch; Attached — a watched process without its go-ahead yet (join); watch — the watching thread; fits — whether an ask is for the window wanted now; Peer — the way back to the parent (tell); tests.
+//! Purpose: The child's side: watch the parent from the first moment, learn that the process may go on, hand on what the parent asks of a window it asked for (never of one not asked for yet), tell the parent about it, and end with the parent whatever the rest of the process is doing.
+//! Contents: attach — connect and start the watch; Attached — a watched process without its go-ahead yet (join); watch — the watching thread; fits — whether an ask is for a window asked for; Peer — the way back to the parent (tell); tests.
 
 use std::io;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -56,12 +56,12 @@ fn watch(mut reader: Reader, go: &Sender<()>, on: impl Fn(u64, Ask)) -> io::Resu
     })
 }
 
-/// Whether an ask is for the window wanted now: a window is asked for under a new, higher generation, and shown, told or closed under the newest one only; the theme and the quit are the process's own. Inputs: the generation it names, the ask and the newest generation. Return: the answer.
+/// Whether an ask is for a window asked for: a window is asked for under a new, higher generation, and shown, told or closed under one asked for already (two may be up, a dictionary window beside Settings; the GPUI thread drops one that is gone); the theme and the quit are the process's own. Inputs: the generation it names, the ask and the newest generation. Return: the answer.
 fn fits(id: u64, ask: &Ask, wanted: u64) -> bool {
     match ask {
         Ask::Open => false,
         Ask::Prepare => id > wanted,
-        Ask::Show(_) | Ask::Setting(..) | Ask::Raise | Ask::Close => id == wanted && id != 0,
+        Ask::Show(_) | Ask::Setting(..) | Ask::Raise | Ask::Close => id <= wanted && id != 0,
         Ask::Theme(_) | Ask::Quit => id == 0,
     }
 }
@@ -94,13 +94,13 @@ mod tests {
     use super::{fits, Ask};
     use crate::surface::{Theme, View};
 
-    /// With window 5 wanted, only its own show and close, a newer window, the theme and the quit are for now: an ask about an older window, one never asked for or a second go-ahead changes nothing.
+    /// With window 5 the newest asked for, a window asked for (an older one too, as Settings stays beside a newer dictionary window) is shown and closed, a newer one is asked for, and the theme and the quit are the process's: an ask about a window never asked for or a second go-ahead changes nothing.
     #[test]
-    fn only_the_wanted_window_is_shown_or_closed() {
+    fn only_windows_asked_for_are_shown_or_closed() {
         let theme = Ask::Theme(Theme { mode: "Dark".into(), family: "default".into(), dark: false });
         for id in 0..=7 {
-            assert_eq!(fits(id, &Ask::Show(View::Kit), 5), id == 5, "show {id}");
-            assert_eq!(fits(id, &Ask::Close, 5), id == 5, "close {id}");
+            assert_eq!(fits(id, &Ask::Show(View::Kit), 5), (1..=5).contains(&id), "show {id}");
+            assert_eq!(fits(id, &Ask::Close, 5), (1..=5).contains(&id), "close {id}");
             assert_eq!(fits(id, &Ask::Prepare, 5), id > 5, "prepare {id}");
             assert_eq!(fits(id, &Ask::Quit, 5), id == 0, "quit {id}");
             assert_eq!(fits(id, &theme, 5), id == 0, "theme {id}");

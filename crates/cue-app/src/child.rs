@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/child.rs
-//! Purpose: What runs in the window process (`surface::run`): GPUI loaded once and headless while no window is up, then one window after another, each built when Cue asks for it and destroyed on close with everything it held. It reads the packs and Looked Up itself and owns everything a window does. A window's own reasons to close (a click away, Escape, the keyboard lost) and Cue's arrive on one queue, each naming the window it means.
-//! Contents: FONTS / prepare — the kit and the bundled Inter faces; Look — the theme the windows are painted in (palette, tokens, skin); kit — the dev Kit window alone; ASKS / asks / send / close — the queue; Tell / Child / tell — the way back to Cue and the window up; start / run_asks / handle — the process's events; LATE / gone / faded / dismiss — the end of a window; Content / load — what the dictionary's window shows; open / open_kit / open_dictionary — open one; WRITES / record / finish_writes — the Looked Up writes the process waits for; light / darken — the themes of the views' tests; tests.
+//! Purpose: What runs in the window process (`surface::run`): GPUI loaded once and headless while no window is up, then the windows Cue asks for (one dictionary window or the Kit at a time, Settings beside them), each built when Cue asks for it and destroyed on close with everything it held. It reads the packs and Looked Up itself and owns everything a window does. A window's own reasons to close (a click away, Escape, the keyboard lost) and Cue's arrive on one queue, each naming the window it means.
+//! Contents: FONTS / prepare — the kit and the bundled Inter faces; Look — the theme the windows are painted in (palette, tokens, skin); kit — the dev Kit window alone; ASKS / asks / send / close — the queue; Tell / Child / tell — the way back to Cue and the windows up; start / run_asks / handle — the process's events; LATE / gone / faded / dismiss — the end of a window; Content / load — what the dictionary's window shows; open / open_kit / open_dictionary — open one; WRITES / record / finish_writes — the Looked Up writes the process waits for; light / darken — the themes of the views' tests; tests.
 
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -42,10 +42,10 @@ static WRITES: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 /// Tells Cue something about a window: its generation and the message (`Peer::tell`).
 type Tell = Box<dyn Fn(u64, &Told)>;
 
-/// The way back to Cue and the window asked for: its generation and, while it is being opened, the task that does it (dropping it stops it). A GPUI global.
+/// The way back to Cue and the windows asked for and not gone: each generation and, while it is being opened, the task that does it (dropping it stops it). A GPUI global.
 struct Child {
     told: Tell,
-    up: Option<(u64, Option<Task<()>>)>,
+    up: Vec<(u64, Option<Task<()>>)>,
 }
 
 impl Global for Child {}
@@ -104,7 +104,7 @@ pub fn send(id: u64, ask: Ask) {
     }
 }
 
-/// Window `id` wants to close, or its click-away watch saw the user leave (on the watch's thread); nothing when it is no longer the one up. Input: its generation.
+/// Window `id` wants to close, or its click-away watch saw the user leave (on the watch's thread); nothing when it is no longer up. Input: its generation.
 pub fn close(id: u64) {
     send(id, Ask::Close);
 }
@@ -118,8 +118,12 @@ pub fn tell(cx: &App, id: u64, told: &Told) {
 pub fn start(cx: &mut App, asks: UnboundedReceiver<(u64, Ask)>, peer: Peer) {
     prepare(cx);
     crate::search::bind(cx);
-    cx.on_window_closed(window_host::closed).detach();
-    cx.set_global(Child { told: Box::new(move |id, told| peer.tell(id, told)), up: None });
+    cx.on_window_closed(|cx, window| {
+        window_host::closed(cx, window);
+        crate::settings::closed(cx, window);
+    })
+    .detach();
+    cx.set_global(Child { told: Box::new(move |id, told| peer.tell(id, told)), up: Vec::new() });
     cx.spawn(async move |cx| run_asks(asks, cx).await).detach();
     tell(cx, 0, &Told::Ready);
 }
@@ -131,19 +135,25 @@ async fn run_asks(mut asks: UnboundedReceiver<(u64, Ask)>, cx: &mut AsyncApp) {
     }
 }
 
-/// One ask: paint in another theme, get ready for a window (GPUI attaches to the display while the selection is still read), open it, give the Settings window a saved value or bring it forward, close it, or close what is up and end. Inputs: the generation, the ask and the app.
+/// One ask: paint in another theme, get ready for a window (GPUI attaches to the display while the selection is still read), open it (Settings at once, so a saved value that follows finds it), give the Settings window a saved value or bring it forward, close a window, or close what is up and end. An ask about a window not asked for or gone does nothing. Inputs: the generation, the ask and the app.
 fn handle(id: u64, ask: Ask, cx: &mut App) {
     match ask {
         Ask::Open => {}
         Ask::Theme(theme) => cx.set_global(Look(theme)),
         Ask::Prepare => {
-            cx.global_mut::<Child>().up = Some((id, None));
+            cx.global_mut::<Child>().up.push((id, None));
             window_host::windowed(cx);
             tell(cx, id, &Told::Ready);
         }
+        Ask::Show(_) if !cx.global::<Child>().up.iter().any(|(up, _)| *up == id) => {}
+        Ask::Show(View::Settings(values)) => {
+            if !crate::settings::open(cx, id, values) {
+                gone(cx, id);
+            }
+        }
         Ask::Show(view) => {
             let opening = cx.spawn(async move |cx| open(id, view, cx).await);
-            if let Some((_, task)) = cx.global_mut::<Child>().up.as_mut().filter(|(up, _)| *up == id) {
+            if let Some((_, task)) = cx.global_mut::<Child>().up.iter_mut().find(|(up, _)| *up == id) {
                 *task = Some(opening);
             }
         }
@@ -151,7 +161,9 @@ fn handle(id: u64, ask: Ask, cx: &mut App) {
         Ask::Raise => crate::settings::raise(cx, id),
         Ask::Close => gone(cx, id),
         Ask::Quit => {
-            drop(cx.global_mut::<Child>().up.take());
+            for (up, _) in std::mem::take(&mut cx.global_mut::<Child>().up) {
+                crate::settings::close(cx, up);
+            }
             window_host::close(cx);
             cx.quit();
         }
@@ -161,14 +173,18 @@ fn handle(id: u64, ask: Ask, cx: &mut App) {
 /// How long a closing window may take to draw its fade before it is destroyed anyway: far more than the fade, for a window Windows draws no frames of (a locked screen).
 const LATE: Duration = Duration::from_millis(5 * SURFACE_OUT.ms);
 
-/// Ends window `id` if it is the one up. Cue is told first, as Tauri's `dismiss` retires its state before it destroys the window, so a press or the tray's Open Search right after opens a new one: an open still reading its words is dropped, so nothing shows after it, and its window is destroyed with all it holds; a window on the screen takes no more input and is destroyed once its last faded frame was drawn (`faded`), or after `LATE` (a window opened meanwhile replaces it at once), a wait the window owns (`window_host::end_late`), so none outlives it. Inputs: the app and the generation.
+/// Ends window `id` if it is up. Cue is told first, as Tauri's `dismiss` retires its state before it destroys the window, so a press or the tray's Open Search right after opens a new one: an open still reading its words is dropped, so nothing shows after it, and its window is destroyed with all it holds; a window on the screen takes no more input and is destroyed once its last faded frame was drawn (`faded`), or after `LATE` (a window opened meanwhile replaces it at once), a wait the window owns (`window_host::end_late`), so none outlives it; the Settings window has no fade and is destroyed at once. Inputs: the app and the generation.
 pub fn gone(cx: &mut App, id: u64) {
-    if cx.global_mut::<Child>().up.take_if(|(up, _)| *up == id).is_none() {
-        return;
-    }
+    let up = &mut cx.global_mut::<Child>().up;
+    let Some(at) = up.iter().position(|(up, _)| *up == id) else { return };
+    drop(up.remove(at));
     tell(cx, id, &Told::Closed);
+    if crate::settings::close(cx, id) {
+        return faded(cx, id);
+    }
     if !window_host::leave(cx, id) {
-        return window_host::close(cx);
+        window_host::close_if(cx, id);
+        return window_host::headless_when_empty(cx);
     }
     let late = cx.spawn(async move |cx| {
         cx.background_executor().timer(LATE).await;
@@ -177,11 +193,11 @@ pub fn gone(cx: &mut App, id: u64) {
     window_host::end_late(cx, id, late);
 }
 
-/// Destroys window `id`, whose fade is over, once the current update ends (it may be one of its own), and lets GPUI go headless when no window is coming; nothing when it is already gone. Inputs: the app and the generation.
+/// Destroys window `id`, whose fade is over, once the current update ends (it may be one of its own), and lets GPUI go headless when no window is up or coming; nothing when it is already gone. Inputs: the app and the generation.
 pub fn faded(cx: &mut App, id: u64) {
     cx.defer(move |cx| {
         window_host::close_if(cx, id);
-        if cx.global::<Child>().up.is_none() {
+        if cx.global::<Child>().up.is_empty() {
             window_host::headless_when_empty(cx);
         }
     });
@@ -288,7 +304,7 @@ pub mod tests {
 
     use gpui_kit::{AnyWindowHandle, Empty, TestAppContext};
 
-    use super::{faded, gone, handle, window_host, Ask, Child, LATE};
+    use super::{faded, gone, handle, light, window_host, Ask, Child, LATE};
 
     /// What became of the windows, in order.
     pub type Log = Rc<RefCell<Vec<String>>>;
@@ -298,7 +314,7 @@ pub mod tests {
         let log = Log::default();
         let (told, destroyed) = (log.clone(), log.clone());
         cx.update(|cx| {
-            cx.set_global(Child { told: Box::new(move |id, what| told.borrow_mut().push(format!("{id} {what:?}"))), up: None });
+            cx.set_global(Child { told: Box::new(move |id, what| told.borrow_mut().push(format!("{id} {what:?}"))), up: Vec::new() });
             cx.on_window_closed(move |cx, window| {
                 destroyed.borrow_mut().push("destroyed".into());
                 window_host::closed(cx, window);
@@ -308,10 +324,10 @@ pub mod tests {
         log
     }
 
-    /// Makes a window the one up and on the screen. Inputs: the context, its generation and the window.
+    /// Makes a window a dictionary window up and on the screen. Inputs: the context, its generation and the window.
     pub fn show(cx: &mut TestAppContext, id: u64, window: AnyWindowHandle) {
         cx.update(|cx| {
-            cx.global_mut::<Child>().up = Some((id, None));
+            cx.global_mut::<Child>().up.push((id, None));
             window_host::shown(cx, id, window);
         });
     }
@@ -397,5 +413,38 @@ pub mod tests {
         assert_eq!((cx.windows().len(), log.borrow().join(",")), (0, "3 Closed,destroyed".into()));
         pass(cx, 1000);
         assert_eq!(*log.borrow(), ["3 Closed", "destroyed"]);
+    }
+
+    /// Settings lives beside the dictionary's windows, as Tauri's: a dictionary window closing, or a new one opening, leaves it up, and its own close leaves the dictionary window up.
+    #[gpui_kit::test]
+    fn settings_and_a_dictionary_window_live_side_by_side(cx: &mut TestAppContext) {
+        let log = process(cx);
+        light(cx);
+        open(cx, 3);
+        cx.update(|cx| handle(4, Ask::Prepare, cx));
+        crate::settings::shown(cx, 4);
+        assert_eq!((cx.windows().len(), log.borrow().join(",")), (2, "4 Ready,4 Shown".into()));
+        cx.update(|cx| handle(6, Ask::Prepare, cx));
+        cx.update(|cx| gone(cx, 6));
+        assert_eq!(cx.windows().len(), 2, "a window that never opened closed nothing else");
+        cx.update(|cx| gone(cx, 3));
+        cx.update(|cx| faded(cx, 3));
+        assert_eq!(cx.windows().len(), 1, "the dictionary window's close left Settings");
+        open(cx, 5);
+        assert_eq!(cx.windows().len(), 2, "a new dictionary window left Settings");
+        cx.update(|cx| handle(4, Ask::Close, cx));
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 1, "Settings' close left the dictionary window");
+        assert!(log.borrow().ends_with(&["4 Closed".to_owned(), "destroyed".to_owned()]), "{:?}", log.borrow());
+    }
+
+    /// Every window is built with Windows' animation setting as it is when Cue asks for it, Settings' too, whichever window came before.
+    #[gpui_kit::test]
+    fn a_window_asked_for_follows_the_animation_setting(cx: &mut TestAppContext) {
+        process(cx);
+        let reduce = !cue_platform::animations_on();
+        cx.update(|cx| cx.set_reduce_motion(!reduce));
+        cx.update(|cx| handle(4, Ask::Prepare, cx));
+        assert_eq!(cx.update(|cx| cx.reduce_motion()), reduce);
     }
 }
