@@ -53,15 +53,17 @@ pub struct SettingsView {
     _subs: Vec<Subscription>,
 }
 
-/// Builds the Settings window as window `id` on the values Cue sent, hidden, then moves it to where it opens (twice, as a move onto a monitor of another scale resizes it) before its first layout; its own close request goes down the close queue. It is shown with the keyboard and Cue told; a dictionary window up stays. Inputs: the app, the generation and the values. Return: whether it is up.
+/// Builds the Settings window as window `id` on the values Cue sent, hidden, its minimum no larger than the work area it opens on (`place::least`), then moves it to where it opens (twice, as a move onto a monitor of another scale resizes it) before its first layout and has it refit when the work area changes; its own close request goes down the close queue. It is shown with the keyboard and Cue told; a dictionary window up stays. Inputs: the app, the generation and the values. Return: whether it is up.
 pub fn open(cx: &mut App, id: u64, values: Values) -> bool {
     if !window_host::windowed(cx) {
         return false;
     }
+    let target = place::target(values.get(BOUNDS));
+    let least = place::least(target.as_ref(), MIN);
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(W), px(H)), cx))),
         titlebar: Some(TitlebarOptions { title: Some(TITLE.into()), appears_transparent: true, traffic_light_position: None }),
-        window_min_size: Some(size(px(MIN.0), px(MIN.1))),
+        window_min_size: Some(size(px(least.0), px(least.1))),
         focus: false,
         show: false,
         ..WindowOptions::default()
@@ -74,9 +76,13 @@ pub fn open(cx: &mut App, id: u64, values: Values) -> bool {
         if let Some(handle) = crate::platform::handle(window) {
             let content = window.viewport_size();
             let frame = place::frame(handle, (f32::from(content.width), f32::from(content.height)), window.scale_factor());
-            if let Some(at) = place::opening(values.get(BOUNDS), frame) {
+            if let Some(target) = target {
+                let at = place::opening(target, frame);
                 cue_platform::move_window(handle, at);
                 cue_platform::move_window(handle, at);
+            }
+            if !crate::platform::on_work_area(window, place::refit) {
+                note("settings: Windows refused to report work-area changes");
             }
         }
         window.bounds_changed(cx);

@@ -1,6 +1,6 @@
 //! File: crates/cue-domain/src/bounds.rs
 //! Purpose: Where a resizable window opens (the GPUI Settings window), as pure arithmetic in physical virtual-screen pixels: its size fitted to a work area and centred in it, or its last normal bounds brought back onto the work area of the monitor they are on now, converted to that monitor's scale and clamped inside it. Negative origins are valid; edges are computed in 64 bits and saturated. Which monitor, its work area and scale, and the window's normal bounds are the OS side's (cue_platform).
-//! Contents: Saved — a window's last normal bounds and its monitor's scale, as the settings keep them; read — a stored value checked; fit_logical — a logical size shrunk to a work area; centred — a size centred in a work area; restored — saved bounds on a work area of some scale; clamp — a rectangle moved, and shrunk when larger, into a work area; tests.
+//! Contents: BORDER / least — a window's least size on a work area; Saved — a window's last normal bounds and its monitor's scale, as the settings keep them; read — a stored value checked; fit_logical — a logical size shrunk to a work area; centred — a size centred in a work area; restored — saved bounds on a work area of some scale; clamp — a rectangle moved, and shrunk when larger, into a work area; tests.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -36,6 +36,15 @@ pub fn fit_logical(size: (f64, f64), area: Rect, scale: f64, margin: f64) -> (f6
 fn physical(size: (f64, f64), work: Rect, scale: f64) -> (i64, i64) {
     let (w, h) = fit_logical(size, work, scale, 0.0);
     ((w * scale).round() as i64, (h * scale).round() as i64)
+}
+
+/// The most Windows' invisible resize border adds round a window's drawn area, in dip, across and down: 8 a side and below at any scale (6.5 measured at 200 %).
+pub const BORDER: f64 = 16.0;
+
+/// A window's least drawn size on a work area: its minimum, made smaller where the work area cannot hold it and its resize border, so Windows never enlarges the window past the work area to meet it. Input: the minimum in dip, the work area in pixels and its scale. Return: width and height in dip.
+pub fn least(min: (f64, f64), work: Rect, scale: f64) -> (f64, f64) {
+    let (w, h) = fit_logical((min.0 + BORDER, min.1 + BORDER), work, scale, 0.0);
+    ((w - BORDER).max(1.0), (h - BORDER).max(1.0))
 }
 
 /// A window of a logical size centred in a work area. Input: the size in dip, the work area in pixels and its scale. Return: the window's rectangle in pixels.
@@ -78,7 +87,7 @@ mod tests {
     use proptest::prelude::*;
     use serde_json::json;
 
-    use super::{centred, clamp, fit_logical, read, restored, Saved};
+    use super::{centred, clamp, fit_logical, least, read, restored, Saved};
     use crate::geometry::Rect;
 
     /// A rectangle from its four sides.
@@ -90,6 +99,14 @@ mod tests {
     const TASKBAR: [Rect; 4] = [r(0, 0, 1920, 1032), r(0, 48, 1920, 1080), r(48, 0, 1920, 1080), r(0, 0, 1872, 1080)];
 
     /// A window shrinks to the work area (in logical pixels, with a margin) and never grows or vanishes.
+    /// The minimum stands on a roomy work area and shrinks on one smaller than it and its border, never below one dip.
+    #[test]
+    fn the_least_size_fits_the_work_area() {
+        assert_eq!(least((640.0, 420.0), r(0, 0, 2880, 1800), 2.0), (640.0, 420.0));
+        assert_eq!(least((640.0, 420.0), r(0, 0, 1000, 700), 2.0), (484.0, 334.0));
+        assert_eq!(least((640.0, 420.0), r(-800, 0, -790, 10), 1.0), (1.0, 1.0));
+    }
+
     #[test]
     fn windows_shrink_to_fit_the_work_area_and_never_vanish() {
         let area = r(0, 0, 1920, 1040);
