@@ -1,6 +1,6 @@
 //! File: settings_door/validate.rs
 //! Purpose: The settings door: which keys the settings window may write and what each may hold, so a bug or a hostile page in the webview cannot plant keys or out-of-range values.
-//! Contents: validate — the allow-list check for one write; the small checks it is built from (choices, integer ranges, text length, theme families, the note window's own keys, on/off keys); the Snippets page's keys are checked by `snippets::check_setting`.
+//! Contents: validate — the allow-list check for one write; the small checks it is built from (choices, integer ranges, text length, theme families, the note window's own keys, on/off keys, the GPUI Settings window's saved bounds); the Snippets page's keys are checked by `snippets::check_setting`.
 
 use serde_json::Value;
 
@@ -90,6 +90,7 @@ pub fn validate(key: &str, value: &Value) -> Result<(), String> {
         "speech_model" => value.as_str().is_some_and(|id| crate::speech::catalog::find(id).is_some()),
         "text_model" => value.as_str().is_some_and(|id| crate::text::catalog::find(id).is_some()),
         "strip_last_action" => text_up_to(value, 300),
+        "settings_bounds" => cue_domain::bounds::read(value).is_some(),
         _ => match notes_value(key, value).or_else(|| crate::snippets::check_setting(key, value)) {
             Some(ok) => ok,
             None => return Err(format!("Unknown setting: {key}")),

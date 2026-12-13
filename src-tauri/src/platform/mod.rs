@@ -65,7 +65,6 @@ mod delivery;
 #[cfg(any(windows, test))]
 pub(crate) mod machine;
 mod os_values;
-pub mod place;
 #[cfg(any(windows, test))]
 pub(crate) mod plan;
 #[cfg(any(windows, test))]

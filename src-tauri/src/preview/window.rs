@@ -82,7 +82,7 @@ fn place(window: &tauri::WebviewWindow) {
     let Ok(own) = window.scale_factor() else { return };
     if let Ok(now) = window.outer_size() {
         let wanted = (f64::from(now.width) / own, f64::from(now.height) / own);
-        let fitted = platform::place::fit_logical(wanted, area, f64::from(scale), EDGE_DIP);
+        let fitted = cue_domain::bounds::fit_logical(wanted, area, f64::from(scale), EDGE_DIP);
         if fitted != wanted {
             let _ = window.set_size(tauri::LogicalSize::new(fitted.0, fitted.1));
         }

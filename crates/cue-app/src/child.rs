@@ -173,11 +173,12 @@ fn handle(id: u64, ask: Ask, cx: &mut App) {
 /// How long a closing window may take to draw its fade before it is destroyed anyway: far more than the fade, for a window Windows draws no frames of (a locked screen).
 const LATE: Duration = Duration::from_millis(5 * SURFACE_OUT.ms);
 
-/// Ends window `id` if it is up. Cue is told first, as Tauri's `dismiss` retires its state before it destroys the window, so a press or the tray's Open Search right after opens a new one: an open still reading its words is dropped, so nothing shows after it, and its window is destroyed with all it holds; a window on the screen takes no more input and is destroyed once its last faded frame was drawn (`faded`), or after `LATE` (a window opened meanwhile replaces it at once), a wait the window owns (`window_host::end_late`), so none outlives it; the Settings window has no fade and is destroyed at once. Inputs: the app and the generation.
+/// Ends window `id` if it is up. Cue is told first, as Tauri's `dismiss` retires its state before it destroys the window, so a press or the tray's Open Search right after opens a new one: an open still reading its words is dropped, so nothing shows after it, and its window is destroyed with all it holds; a window on the screen takes no more input and is destroyed once its last faded frame was drawn (`faded`), or after `LATE` (a window opened meanwhile replaces it at once), a wait the window owns (`window_host::end_late`), so none outlives it; the Settings window first tells Cue its bounds to save, has no fade and is destroyed at once. Inputs: the app and the generation.
 pub fn gone(cx: &mut App, id: u64) {
     let up = &mut cx.global_mut::<Child>().up;
     let Some(at) = up.iter().position(|(up, _)| *up == id) else { return };
     drop(up.remove(at));
+    crate::settings::remember(cx, id);
     tell(cx, id, &Told::Closed);
     if crate::settings::close(cx, id) {
         return faded(cx, id);

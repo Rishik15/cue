@@ -68,7 +68,7 @@ fn open(app: &AppHandle, count: usize) -> Result<(), String> {
         return Ok(());
     };
     let scale = f64::from(scale);
-    let (w, h) = platform::place::fit_logical(wanted, area, scale, EDGE_DIP);
+    let (w, h) = cue_domain::bounds::fit_logical(wanted, area, scale, EDGE_DIP);
     let (pw, ph) = ((w * scale).round() as i32, (h * scale).round() as i32);
     let (x, y) = (area.left + (area.right - area.left - pw) / 2, area.top + (area.bottom - area.top - ph) / 2);
     let _ = window.set_position(PhysicalPosition::new(x.max(area.left), y.max(area.top)));

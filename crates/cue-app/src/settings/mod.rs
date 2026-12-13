@@ -1,13 +1,15 @@
 //! File: crates/cue-app/src/settings/mod.rs
-//! Purpose: The Settings window in the window process (Tauri's settings window, drawn by `cue_ui::settings`), up beside any dictionary window and outside their slot: an ordinary 797 by 565 window (at least 640 by 420) centred, with no system title bar, whose header drags it and carries its own minimize and close; the sidebar's search and the page history; the General page. A choice shows at once and goes to Cue, which saves it and answers (`Ask::Setting`); the window never writes a setting itself. It follows the theme as every window does.
-//! Contents: Up / up — the Settings window up, as a GPUI global; open / own / shown — build it, make it the one up, and a test's; raise — bring it forward; close / closed — destroy it, or forget one the system destroyed; saved — Cue answered a choice; style — the field's colours; SettingsView — the view; its new / repaint / choose / menu_event / header / typed / find_key / opened / reveal; Render; `general` — the sidebar and the General page.
+//! Purpose: The Settings window in the window process (Tauri's settings window, drawn by `cue_ui::settings`), up beside any dictionary window and outside their slot: an ordinary 797 by 565 window (at least 640 by 420) built hidden, placed where it was last (`place`), or centred on the monitor in front, then shown and given the keyboard with Tauri's `focus_window` (never GPUI's activation, which injects an Alt press); no system title bar, its header drags it and carries its own minimize and close; it remembers its normal bounds when it closes and stays inside its work area through a display change; the sidebar's search and the page history; the General page. A choice shows at once and goes to Cue, which saves it and answers (`Ask::Setting`); the window never writes a setting itself. It follows the theme as every window does.
+//! Contents: Up / up — the Settings window up, as a GPUI global; open / own / shown — build it, make it the one up, and a test's; raise — show it and bring it forward; remember — tell Cue its bounds; close / closed — destroy it, or forget one the system destroyed; saved — Cue answered a choice; style — the field's colours; SettingsView — the view; its new / repaint / choose / menu_event / header / typed / find_key / opened / reveal; Render; `general` — the sidebar and the General page.
 
 mod general;
+mod place;
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use cue_features::settings::{Find, History, Key, Outcome, Pick, Shown, PAGES, UNLOAD, UNLOAD_SECS};
+use cue_features::settings::{Find, History, Key, Outcome, Pick, Shown, BOUNDS, PAGES, UNLOAD, UNLOAD_SECS};
+use cue_lib::host;
 use cue_process::surface::{Told, Values};
 use cue_runtime::log::note;
 use cue_ui::kit::SelectEvent;
@@ -51,16 +53,17 @@ pub struct SettingsView {
     _subs: Vec<Subscription>,
 }
 
-/// Builds the Settings window as window `id` on the values Cue sent (its own close request goes down the close queue), shows it with the keyboard and tells Cue; a dictionary window up stays. Inputs: the app, the generation and the values. Return: whether it is up.
+/// Builds the Settings window as window `id` on the values Cue sent, hidden, then moves it to where it opens (twice, as a move onto a monitor of another scale resizes it) before its first layout; its own close request goes down the close queue. It is shown with the keyboard and Cue told; a dictionary window up stays. Inputs: the app, the generation and the values. Return: whether it is up.
 pub fn open(cx: &mut App, id: u64, values: Values) -> bool {
     if !window_host::windowed(cx) {
         return false;
     }
-    let bounds = Bounds::centered(None, size(px(W), px(H)), cx);
     let opts = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(W), px(H)), cx))),
         titlebar: Some(TitlebarOptions { title: Some(TITLE.into()), appears_transparent: true, traffic_light_position: None }),
         window_min_size: Some(size(px(MIN.0), px(MIN.1))),
+        focus: false,
+        show: false,
         ..WindowOptions::default()
     };
     let built = gpui_kit::open_window(opts, cx, |window, cx| {
@@ -68,6 +71,15 @@ pub fn open(cx: &mut App, id: u64, values: Values) -> bool {
         if !crate::platform::frame(window) {
             note("settings: Windows refused the window's corners or border");
         }
+        if let Some(handle) = crate::platform::handle(window) {
+            let content = window.viewport_size();
+            let frame = place::frame(handle, (f32::from(content.width), f32::from(content.height)), window.scale_factor());
+            if let Some(at) = place::opening(values.get(BOUNDS), frame) {
+                cue_platform::move_window(handle, at);
+                cue_platform::move_window(handle, at);
+            }
+        }
+        window.bounds_changed(cx);
         cx.new(|cx| SettingsView::new(id, values, window, cx))
     });
     let Some((window, view)) = built.map_err(|e| note(&format!("settings: the window could not be built: {e}"))).ok() else {
@@ -99,10 +111,26 @@ fn up(cx: &App, id: u64) -> Option<(AnyWindowHandle, Entity<SettingsView>)> {
     cx.try_global::<Up>().filter(|u| u.0 == id).and_then(|u| Some((u.1, u.2.upgrade()?)))
 }
 
-/// Brings the Settings window forward (opened again from the tray, a launch or its shortcut). Inputs: the app and the generation.
+/// Shows the Settings window and brings it forward with the keyboard, restored when minimized (opened, or opened again from the tray, a launch or its shortcut), with Tauri's `focus_window` on this thread, the window's own: GPUI's `activate_window` injects an Alt press that Cue's keyboard hook sees (INVARIANTS). Inputs: the app and the generation.
 pub fn raise(cx: &mut App, id: u64) {
-    if let Some((window, _)) = up(cx, id) {
-        let _ = window.update(cx, |_, window, _| window.activate_window());
+    let Some((window, _)) = up(cx, id) else { return };
+    let _ = window.update(cx, |_, window, _| {
+        if !crate::platform::show(window) {
+            note("settings: the window could not be shown");
+        }
+        if let Some(handle) = crate::platform::handle(window) {
+            host::focus_window(handle);
+        }
+    });
+}
+
+/// Tells Cue the Settings window's normal bounds to save, when it is window `id`; Cue checks them at its settings door. Called before Cue hears that it closed, while it still takes the window's messages. Inputs: the app and the generation.
+/// shortcut: saved only when the window closes, so quitting Cue with Settings open keeps the last saved place; save at the end of each move or resize if that is missed.
+pub fn remember(cx: &mut App, id: u64) {
+    let Some((window, _)) = up(cx, id) else { return };
+    let bounds = window.update(cx, |_, window, _| crate::platform::handle(window).and_then(place::remembered)).ok().flatten();
+    if let Some(bounds) = bounds {
+        child::tell(cx, id, &Told::Set(BOUNDS.to_owned(), bounds));
     }
 }
 
@@ -154,6 +182,8 @@ impl SettingsView {
             }),
             cx.observe_global::<Look>(Self::repaint),
         ];
+        let subs =
+            subs.into_iter().chain(crate::platform::handle(window).map(|h| cx.observe_displays(move |_, _| place::refit(h)))).collect();
         SettingsView {
             id,
             skin,

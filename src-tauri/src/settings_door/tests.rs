@@ -99,3 +99,12 @@ fn harness_settings_pass_the_door() {
         }
     }
 }
+
+/// The GPUI Settings window's saved bounds pass only in their shape, with a size, a near edge and a real scale.
+#[test]
+fn settings_bounds_take_only_sane_rectangles() {
+    assert!(accepted("settings_bounds", json!({"rect": {"left": -1900, "top": 20, "right": -1100, "bottom": 620}, "scale": 1.5})));
+    assert!(!accepted("settings_bounds", json!({"rect": {"left": 0, "top": 0, "right": 0, "bottom": 620}, "scale": 1.0})));
+    assert!(!accepted("settings_bounds", json!({"rect": {"left": 0, "top": 0, "right": 800, "bottom": 600}, "scale": 99.0})));
+    assert!(!accepted("settings_bounds", json!("0,0,800,600")));
+}

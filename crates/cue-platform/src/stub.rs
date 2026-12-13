@@ -1,6 +1,6 @@
 //! File: stub.rs
 //! Purpose: Placeholder backend for non-Windows targets (macOS comes later); every call is a harmless no-op, except the child process and pipe twins (`stub/`), which work so cue-process is tested on Linux too.
-//! Contents: the same surface as `win`: work_area_of, FrontWatch / in_front / roots / class_and_owner / watch_front, system_uses_dark_theme / watch_dark_theme, animations_on, float_window / place_window / hide_window / allow_foreground, end_with_parent / TiedChild / ProcessExit / end_self (`stub/process.rs`), PipeServer / PipeEnd (`stub/pipe.rs`).
+//! Contents: the same surface as `win`: work_area_of / display_at / normal_bounds, FrontWatch / in_front / roots / class_and_owner / watch_front, system_uses_dark_theme / watch_dark_theme, animations_on, float_window / place_window / move_window / hide_window / allow_foreground, end_with_parent / TiedChild / ProcessExit / end_self (`stub/process.rs`), PipeServer / PipeEnd (`stub/pipe.rs`).
 
 mod pipe;
 mod process;
@@ -12,6 +12,16 @@ use cue_domain::geometry::Rect;
 
 /// Twin of the Windows `work_area_of`: no monitor is known here.
 pub fn work_area_of(_handle: isize) -> Option<(Rect, f32)> {
+    None
+}
+
+/// Twin of the Windows `display_at`: no monitor is known here.
+pub fn display_at(_x: i32, _y: i32) -> Option<(Rect, f32)> {
+    None
+}
+
+/// Twin of the Windows `normal_bounds`: there is no window to read.
+pub fn normal_bounds(_window: isize) -> Option<(Rect, bool)> {
     None
 }
 
@@ -56,6 +66,9 @@ pub fn float_window(_window: isize) {}
 
 /// Twin of the Windows `place_window`: the window is left alone.
 pub fn place_window(_window: isize, _bounds: Rect) {}
+
+/// Twin of the Windows `move_window`: the window is left alone.
+pub fn move_window(_window: isize, _bounds: Rect) {}
 
 /// Twin of the Windows `hide_window`: the window is left alone.
 pub fn hide_window(_window: isize) {}

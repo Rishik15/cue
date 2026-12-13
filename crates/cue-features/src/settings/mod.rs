@@ -1,6 +1,6 @@
 //! File: crates/cue-features/src/settings/mod.rs
 //! Purpose: The settings as the resident app reads and writes them: every write goes through Cue's own settings door (`cue_lib::host::save_setting`: its allow-list, ranges, snippet clash check, atomic save and effects table), and what a saved key changes in this executable is carried out here. The window process never writes: its Settings window shows a choice at once (`Shown`) and asks the resident, which saves on one thread in the order asked and answers with the value it has now. Launch at Login is the Run entry, as in Tauri. The search over the settings (`index`, `find`), the page history (`nav`) and the General page's choices (`general`) are ported from the Tauri window.
-//! Contents: Owner / OWNER — where the data is and what a saved setting reaches; install — set them, once; get — one saved value; save — write one; Owner::apply — carry out an effect; values — what a Settings window opens on; now — a key's value as Cue has it; store — save a choice and report a failure; Job / SAVES / save_in_order / in_order / queue / start — the one thread that saves and opens Settings in order; tests.
+//! Contents: Owner / OWNER — where the data is and what a saved setting reaches; install — set them, once; get — one saved value; save — write one; Owner::apply — carry out an effect; BOUNDS — the Settings window's saved bounds; values — what a Settings window opens on; now — a key's value as Cue has it; store — save a choice and report a failure; Job / SAVES / save_in_order / in_order / queue / start — the one thread that saves and opens Settings in order; tests.
 
 mod find;
 mod general;
@@ -69,12 +69,15 @@ pub fn now(key: &str) -> Value {
     get(key).unwrap_or(Value::Null)
 }
 
-/// What a Settings window opens on: every key its pages show, as Cue has it now; a Launch at Login that cannot be read is told on the message pill (as the Tauri page does) and shown off. Return: the values.
+/// The Settings window's last normal bounds (`cue_domain::bounds::Saved`), which it saves when it closes and opens on.
+pub const BOUNDS: &str = "settings_bounds";
+
+/// What a Settings window opens on: every key its pages show and its saved bounds, as Cue has them now; a Launch at Login that cannot be read is told on the message pill (as the Tauri page does) and shown off. Return: the values.
 pub fn values() -> Values {
     if let Err(e) = host::autostart() {
         host::show_pill(&format!("Cue could not read whether it starts with Windows: {e}"));
     }
-    KEYS.iter().map(|key| ((*key).to_owned(), now(key))).collect()
+    KEYS.iter().chain([&BOUNDS]).map(|key| ((*key).to_owned(), now(key))).collect()
 }
 
 /// Saves one choice of the Settings window: Launch at Login to the Run entry, any other key through `save`; a refusal or failure is shown on the message pill, as the Tauri window shows it on its toast. It waits on the disk. Inputs: the key and the value. Return: the value Cue has now.
