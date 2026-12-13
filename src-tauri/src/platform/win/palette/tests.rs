@@ -14,7 +14,7 @@ fn dark(family: &str) -> Theme {
 #[test]
 fn only_an_exact_id_names_a_family() {
     let default = resolve(&dark("default"), false);
-    let tokyo = resolve(&dark("tokyo-night"), false);
-    assert_ne!(tokyo, default);
-    assert_eq!(resolve(&dark("Tokyo Night"), false), default);
+    let other = resolve(&dark("terracotta"), false);
+    assert_ne!(other, default);
+    assert_eq!(resolve(&dark("Terracotta"), false), default);
 }

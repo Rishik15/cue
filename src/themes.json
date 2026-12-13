@@ -25,28 +25,28 @@
       "light": { "bg": "#f6f8fa", "sidebar": "#eaeef2", "card": "#ffffff", "control": "#eaeef2", "ink": "#1f2328", "muted": "#59636e", "accent": "#0969da", "danger": "#cf222e" }
     },
     {
-      "id": "one",
-      "name": "One",
-      "dark": { "bg": "#282c34", "sidebar": "#21252b", "card": "#2c313a", "control": "#3a3f4b", "ink": "#c2c7d1", "muted": "#a4aab5", "accent": "#61afef", "danger": "#e89299" },
-      "light": { "bg": "#fafafa", "sidebar": "#eaeaeb", "card": "#ffffff", "control": "#f0f0f1", "ink": "#383a42", "muted": "#656873", "accent": "#326ef1", "danger": "#cf2e1e" }
+      "id": "sepia",
+      "name": "Sepia",
+      "dark": { "bg": "#211d15", "sidebar": "#2e281d", "card": "#3b3427", "control": "#4a4131", "ink": "#faf3e3", "muted": "#c2b69a", "accent": "#bc7c3b", "danger": "#ed998a" },
+      "light": { "bg": "#faf3e3", "sidebar": "#f0e5ca", "card": "#fffaf0", "control": "#f1e5c8", "ink": "#282217", "muted": "#6d6045", "accent": "#854600", "danger": "#af2b24" }
     },
     {
-      "id": "catppuccin",
-      "name": "Catppuccin",
-      "dark": { "bg": "#1e1e2e", "sidebar": "#181825", "card": "#313244", "control": "#45475a", "ink": "#cdd6f4", "muted": "#afb6ce", "accent": "#89b4fa", "danger": "#f59db6" },
-      "light": { "bg": "#eff1f5", "sidebar": "#e6e9ef", "card": "#ffffff", "control": "#ccd0da", "ink": "#484b63", "muted": "#55586b", "accent": "#1e66f5", "danger": "#b30d31" }
+      "id": "aubergine",
+      "name": "Aubergine",
+      "dark": { "bg": "#201627", "sidebar": "#2c1c35", "card": "#392442", "control": "#4b3057", "ink": "#fbf2ff", "muted": "#c5a9cb", "accent": "#36c5f0", "danger": "#ff7d76" },
+      "light": { "bg": "#fbf2ff", "sidebar": "#efe2f3", "card": "#ffffff", "control": "#f1e6f4", "ink": "#291a2f", "muted": "#715c77", "accent": "#007899", "danger": "#c32831" }
     },
     {
-      "id": "tokyo-night",
-      "name": "Tokyo Night",
-      "dark": { "bg": "#1a1b26", "sidebar": "#16161e", "card": "#24283b", "control": "#292e42", "ink": "#c0caf5", "muted": "#9aa5ce", "accent": "#7aa2f7", "danger": "#f7768e" },
-      "light": { "bg": "#e1e2e7", "sidebar": "#d0d5e3", "card": "#eef0f5", "control": "#d9dce8", "ink": "#343b58", "muted": "#525983", "accent": "#1e73e7", "danger": "#c2093f" }
+      "id": "terracotta",
+      "name": "Terracotta",
+      "dark": { "bg": "#211b18", "sidebar": "#2e231f", "card": "#3c2c26", "control": "#4c3931", "ink": "#fff5ed", "muted": "#c7afa1", "accent": "#d97757", "danger": "#ff837c" },
+      "light": { "bg": "#fff5ed", "sidebar": "#f2e5dc", "card": "#ffffff", "control": "#f4e5db", "ink": "#2b201b", "muted": "#725c50", "accent": "#a74425", "danger": "#b92a2b" }
     },
     {
-      "id": "dracula",
-      "name": "Dracula",
-      "dark": { "bg": "#282a36", "sidebar": "#21222c", "card": "#343746", "control": "#44475a", "ink": "#f8f8f2", "muted": "#acb5d8", "accent": "#bd93f9", "danger": "#ff9a9a" },
-      "light": { "bg": "#fffbeb", "sidebar": "#f5f0db", "card": "#ffffff", "control": "#efe9d0", "ink": "#1f1f1f", "muted": "#6c664b", "accent": "#644ac9", "danger": "#c03728" }
+      "id": "forest",
+      "name": "Forest",
+      "dark": { "bg": "#121a14", "sidebar": "#19231b", "card": "#222e25", "control": "#304034", "ink": "#f2f8f2", "muted": "#a5b6a8", "accent": "#1ed760", "danger": "#ff8079" },
+      "light": { "bg": "#f3f8f3", "sidebar": "#e7f0e8", "card": "#ffffff", "control": "#e5f2e8", "ink": "#18231b", "muted": "#58695c", "accent": "#087c35", "danger": "#bf2927" }
     }
   ]
 }

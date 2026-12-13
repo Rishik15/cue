@@ -47,7 +47,7 @@ pub const SETTINGS: &[Entry] = &[
         words: "hold toggle talk long session lecture short phrase",
     },
     Entry { id: "appearance-mode", page: "general", label: "Color Mode", words: "light dark system" },
-    Entry { id: "theme", page: "general", label: "Theme", words: "colors appearance catppuccin tokyo gruvbox solarized" },
+    Entry { id: "theme", page: "general", label: "Theme", words: "colors appearance sepia aubergine terracotta forest" },
     Entry { id: "unload-models", page: "general", label: "Unload Models When Idle", words: "memory idle performance ram" },
     Entry { id: "statistics", page: "dictation", label: "Statistics", words: "wpm words time saved activity heatmap overview" },
     Entry { id: "mic-device", page: "dictation", label: "Microphone", words: "input device default mic" },

@@ -197,7 +197,7 @@ mod tests {
     /// Every family gives both variants a readable ink and muted text on the card.
     #[test]
     fn every_family_reads() {
-        for id in ["default", "github", "one", "catppuccin", "tokyo-night", "dracula"] {
+        for id in ["default", "github", "sepia", "aubergine", "terracotta", "forest"] {
             for mode in ["Dark", "Light"] {
                 let s = skin(mode, id, false);
                 assert!((s.ink.l - s.card.l).abs() > 0.5 && (s.muted.l - s.card.l).abs() > 0.2, "{id} {mode}");

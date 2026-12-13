@@ -46,14 +46,14 @@
 /* Each theme family gives the note its own accent (caret, selection, checkbox, scrollbar, timer dots) and its text colours: name, colon, result, timer. The card itself stays the plain light or dark one, so the window never flashes between two backgrounds while it loads. A name used in an expression is the name colour toned toward the muted one. */
 [data-note-theme="Dark"][data-note-family="github"] { --accent: #4493f8; --caret: #4493f8; --n-key: #4493f8; --n-name: #79c0ff; --n-colon: #ffa657; --n-result: #ff7b72; --n-timer: #ffa657; --n-ref: color-mix(in srgb, #79c0ff 55%, var(--muted)); }
 [data-note-theme="Light"][data-note-family="github"] { --accent: #0969da; --caret: #0969da; --n-key: #0969da; --n-name: #0550ae; --n-colon: #953800; --n-result: #cf222e; --n-timer: #bc4c00; --n-ref: color-mix(in srgb, #0550ae 55%, var(--muted)); }
-[data-note-theme="Dark"][data-note-family="one"] { --accent: #61afef; --caret: #61afef; --n-key: #61afef; --n-name: #56b6c2; --n-colon: #d19a66; --n-result: #e06c75; --n-timer: #d19a66; --n-ref: color-mix(in srgb, #56b6c2 55%, var(--muted)); }
-[data-note-theme="Light"][data-note-family="one"] { --accent: #326ef1; --caret: #326ef1; --n-key: #326ef1; --n-name: #0184bc; --n-colon: #986801; --n-result: #e45649; --n-timer: #c18401; --n-ref: color-mix(in srgb, #0184bc 55%, var(--muted)); }
-[data-note-theme="Dark"][data-note-family="catppuccin"] { --accent: #89b4fa; --caret: #89b4fa; --n-key: #89b4fa; --n-name: #94e2d5; --n-colon: #fab387; --n-result: #f38ba8; --n-timer: #f9e2af; --n-ref: color-mix(in srgb, #94e2d5 55%, var(--muted)); }
-[data-note-theme="Light"][data-note-family="catppuccin"] { --accent: #1e66f5; --caret: #1e66f5; --n-key: #1e66f5; --n-name: #179299; --n-colon: #fe640b; --n-result: #d20f39; --n-timer: #df8e1d; --n-ref: color-mix(in srgb, #179299 55%, var(--muted)); }
-[data-note-theme="Dark"][data-note-family="tokyo-night"] { --accent: #7aa2f7; --caret: #7aa2f7; --n-key: #7aa2f7; --n-name: #7dcfff; --n-colon: #ff9e64; --n-result: #f7768e; --n-timer: #e0af68; --n-ref: color-mix(in srgb, #7dcfff 55%, var(--muted)); }
-[data-note-theme="Light"][data-note-family="tokyo-night"] { --accent: #2e7de9; --caret: #2e7de9; --n-key: #2e7de9; --n-name: #007197; --n-colon: #b15c00; --n-result: #f52a65; --n-timer: #8c6c3e; --n-ref: color-mix(in srgb, #007197 55%, var(--muted)); }
-[data-note-theme="Dark"][data-note-family="dracula"] { --accent: #bd93f9; --caret: #bd93f9; --n-key: #bd93f9; --n-name: #8be9fd; --n-colon: #ffb86c; --n-result: #ff5555; --n-timer: #f1fa8c; --n-ref: color-mix(in srgb, #8be9fd 55%, var(--muted)); }
-[data-note-theme="Light"][data-note-family="dracula"] { --accent: #644ac9; --caret: #644ac9; --n-key: #644ac9; --n-name: #036a96; --n-colon: #a34d14; --n-result: #cb3a2a; --n-timer: #846e15; --n-ref: color-mix(in srgb, #036a96 55%, var(--muted)); }
+[data-note-theme="Dark"][data-note-family="sepia"] { --accent: #bc7c3b; --caret: #bc7c3b; --n-key: #bc7c3b; }
+[data-note-theme="Light"][data-note-family="sepia"] { --accent: #854600; --caret: #854600; --n-key: #854600; }
+[data-note-theme="Dark"][data-note-family="aubergine"] { --accent: #36c5f0; --caret: #36c5f0; --n-key: #36c5f0; }
+[data-note-theme="Light"][data-note-family="aubergine"] { --accent: #007899; --caret: #007899; --n-key: #007899; }
+[data-note-theme="Dark"][data-note-family="terracotta"] { --accent: #d97757; --caret: #d97757; --n-key: #d97757; }
+[data-note-theme="Light"][data-note-family="terracotta"] { --accent: #a74425; --caret: #a74425; --n-key: #a74425; }
+[data-note-theme="Dark"][data-note-family="forest"] { --accent: #1ed760; --caret: #1ed760; --n-key: #1ed760; }
+[data-note-theme="Light"][data-note-family="forest"] { --accent: #087c35; --caret: #087c35; --n-key: #087c35; }
 
 /* Paper: plain, dots, or a small or medium grid in the hairline colour. The pattern is fixed to the card (it does not follow the text lines), and the text padding is the same on every paper. */
 [data-paper="Dots"] { background-image: radial-gradient(circle, var(--line-strong) 1px, transparent 1.2px); background-size: 20px 20px; background-position: 10px 10px; }

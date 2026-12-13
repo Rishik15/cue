@@ -26,7 +26,7 @@ export const SETTINGS = [
   { id: "snippets-skip", page: "snippets", label: "Don't Expand In", words: "programs apps exclude ignore skip" },
   { id: "dictation-mode", page: "dictation", label: "Shortcut Behavior", words: "hold toggle talk long session lecture short phrase" },
   { id: "appearance-mode", page: "general", label: "Color Mode", words: "light dark system" },
-  { id: "theme", page: "general", label: "Theme", words: "colors appearance catppuccin tokyo gruvbox solarized" },
+  { id: "theme", page: "general", label: "Theme", words: "colors appearance sepia aubergine terracotta forest" },
   { id: "unload-models", page: "general", label: "Unload Models When Idle", words: "memory idle performance ram" },
   { id: "statistics", page: "dictation", label: "Statistics", words: "wpm words time saved activity heatmap overview" },
   { id: "mic-device", page: "dictation", label: "Microphone", words: "input device default mic" },

@@ -175,7 +175,7 @@ mod tests {
     fn every_family_has_a_card_and_readable_ink() {
         let families = crate::theme::themes()["families"].as_array().map_or(0, Vec::len);
         assert_eq!(families, 6);
-        for id in ["default", "github", "one", "catppuccin", "tokyo-night", "dracula"] {
+        for id in ["default", "github", "sepia", "aubergine", "terracotta", "forest"] {
             for mode in ["Dark", "Light"] {
                 let t = tokens(mode, id, false);
                 assert_eq!(t.dark, mode == "Dark");
