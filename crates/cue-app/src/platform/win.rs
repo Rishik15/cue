@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/platform/win.rs
 //! Purpose: The Win32 side of the dictionary windows: no frame drawn by the desktop (GPUI's PopUp is created as an overlapped window, so Windows gives it a caption, whose edge shows as a thin line above the transparent margin, and Windows 11's compositor draws its 1 px border and rounds its corners, upstream zed #61508), a Card that a click never activates (`WS_EX_NOACTIVATE`, which GPUI's PopUp kind does not set, and a window procedure answering `WM_MOUSEACTIVATE` with `MA_NOACTIVATE`, since GPUI's answers `MA_ACTIVATE`, which overrides the style; the keyboard stays in the user's app, as Cue's tray menu `popup/mod.rs`), showing a window built hidden without activating it (Tauri's `show`), fading a window as one picture, and ending a window's input while it fades out. Placing, floating, raising and the in-front test are cue_platform's and cue_lib's, called with `handle`.
-//! Contents: hwnd / handle — a GPUI window's handle, as HWND and as cue_platform takes it; set_style — set a window word, logging a warning when Windows refuses; borderless — popup style, no desktop border, square corners; no_border — no desktop border only; GPUI_PROC / card_proc — GPUI's window procedure and the Card's in front of it; no_activate — add `WS_EX_NOACTIVATE` and `card_proc`; fade — the window's opacity in the desktop compositor; opaque — a window that does not fade, for one Windows refuses to fade; show — show it without activating; disable — no pointer or key reaches it any more.
+//! Contents: hwnd / handle — a GPUI window's handle, as HWND and as cue_platform takes it; set_style — set a window word, logging a warning when Windows refuses; borderless — popup style, no desktop border, square corners; frame / dwm — a whole window's corners and no border, and one compositor attribute; GPUI_PROC / card_proc — GPUI's window procedure and the Card's in front of it; no_activate — add `WS_EX_NOACTIVATE` and `card_proc`; fade — the window's opacity in the desktop compositor; opaque — a window that does not fade, for one Windows refuses to fade; show — show it without activating; disable — no pointer or key reaches it any more.
 
 use std::sync::atomic::{AtomicIsize, Ordering};
 
@@ -8,7 +8,8 @@ use gpui_kit::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{GetLastError, SetLastError, COLORREF, HWND, LPARAM, LRESULT, NO_ERROR, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
+    DWMWINDOWATTRIBUTE,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -51,26 +52,28 @@ pub fn borderless(window: &Window) -> bool {
     let Some(hwnd) = hwnd(window) else {
         return false;
     };
-    let corner = DWMWCP_DONOTROUND;
-    let size = |bytes: usize| u32::try_from(bytes).unwrap_or(4);
     unsafe {
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) & !(WS_CAPTION.0 as isize) | WS_POPUP.0 as isize;
         let styled = set_style(hwnd, GWL_STYLE, style);
         let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
         let framed = SetWindowPos(hwnd, None, 0, 0, 0, 0, flags).is_ok();
-        let round = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const corner).cast(), size(size_of_val(&corner)));
-        styled && framed && no_border(window) && round.is_ok()
+        let border = dwm(hwnd, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE);
+        styled && framed && border && dwm(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_DONOTROUND)
     }
 }
 
-/// Has the desktop compositor draw no 1 px border around a window (Windows 11; before it the attribute is refused, which is harmless); its corners and shadow stay. Input: the window. Return: whether it was set. Safety: the handle is the window's own, alive while `window` is borrowed; the value is a local that outlives the call, passed with its own size.
-pub fn no_border(window: &Window) -> bool {
+/// Frames a whole window as Windows 11 frames Tauri's: the usual 8 dip rounded corners and no 1 px border (before Windows 11 both attributes are refused, which is harmless); the shadow stays. Input: the window. Return: whether both were set. Safety: the handle is the window's own, alive while `window` is borrowed; each value is a local that outlives its call, passed with its own size.
+pub fn frame(window: &Window) -> bool {
     let Some(hwnd) = hwnd(window) else {
         return false;
     };
-    let color = DWMWA_COLOR_NONE;
-    let size = u32::try_from(size_of_val(&color)).unwrap_or(4);
-    unsafe { DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, (&raw const color).cast(), size).is_ok() }
+    dwm(hwnd, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE) & dwm(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND)
+}
+
+/// Sets one desktop compositor attribute of a window. Inputs: the handle, which attribute and its value. Return: whether it was set. Safety: as `frame`.
+fn dwm<T>(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, value: &T) -> bool {
+    let size = u32::try_from(size_of::<T>()).unwrap_or(4);
+    unsafe { DwmSetWindowAttribute(hwnd, attribute, std::ptr::from_ref(value).cast(), size).is_ok() }
 }
 
 /// GPUI's window procedure, set when the first Card is made; every GPUI window shares it (one window class), so one slot serves every Card.

@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/platform/stub.rs
 //! Purpose: The twin of `win` for tests, whose GPUI windows have no Win32 handle: every call succeeds and does nothing, except that a test can have Windows refuse to fade.
-//! Contents: REFUSED / refuse_fade — whether fading is refused; borderless / disable / fade / handle / no_activate / no_border / opaque / show — as `win`'s.
+//! Contents: REFUSED / refuse_fade — whether fading is refused; borderless / disable / fade / frame / handle / no_activate / opaque / show — as `win`'s.
 
 use std::cell::Cell;
 
@@ -34,8 +34,8 @@ pub fn handle(_: &Window) -> Option<isize> {
     None
 }
 
-/// As `win::no_border`. Return: true.
-pub fn no_border(_: &Window) -> bool {
+/// As `win::frame`. Return: true.
+pub fn frame(_: &Window) -> bool {
     true
 }
 

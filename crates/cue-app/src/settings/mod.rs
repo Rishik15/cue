@@ -65,8 +65,8 @@ pub fn open(cx: &mut App, id: u64, values: Values) -> bool {
     };
     let built = gpui_kit::open_window(opts, cx, |window, cx| {
         window_host::own_close(window, cx, id);
-        if !crate::platform::no_border(window) {
-            note("settings: Windows kept its border around the window");
+        if !crate::platform::frame(window) {
+            note("settings: Windows refused the window's corners or border");
         }
         cx.new(|cx| SettingsView::new(id, values, window, cx))
     });
