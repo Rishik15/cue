@@ -242,18 +242,22 @@ mod tests {
     #[test]
     fn only_the_current_user_is_let_in() {
         let server = PipeServer::create(&random_key().unwrap()).unwrap();
-        let (mut found, mut text) = (PSECURITY_DESCRIPTOR::default(), PWSTR::null());
-        let list = unsafe {
-            let pipe = HANDLE(server.0.as_raw_handle());
-            GetSecurityInfo(pipe, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, None, None, None, None, Some(&mut found)).ok().unwrap();
-            let _found = Owned::new(HLOCAL(found.0));
-            ConvertSecurityDescriptorToStringSecurityDescriptorW(found, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &mut text, None)
-                .unwrap();
+        let written = |of: PSECURITY_DESCRIPTOR| unsafe {
+            let mut text = PWSTR::null();
+            ConvertSecurityDescriptorToStringSecurityDescriptorW(of, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &mut text, None).unwrap();
             let _text = Owned::new(HLOCAL(text.0.cast()));
             text.to_string().unwrap()
         };
-        assert!(list.starts_with("D:P(A;;") && list.ends_with(&format!(";;;{})", user_sid().unwrap())), "{list}");
-        assert_eq!(list.matches('(').count(), 1, "{list}");
+        let rules = HSTRING::from(format!("D:P(A;;FA;;;{})", user_sid().unwrap()));
+        let (mut found, mut mine) = (PSECURITY_DESCRIPTOR::default(), PSECURITY_DESCRIPTOR::default());
+        unsafe {
+            let pipe = HANDLE(server.0.as_raw_handle());
+            GetSecurityInfo(pipe, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, None, None, None, None, Some(&mut found)).ok().unwrap();
+            let _found = Owned::new(HLOCAL(found.0));
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(&rules, SDDL_REVISION_1, &mut mine, None).unwrap();
+            let _mine = Owned::new(HLOCAL(mine.0));
+            assert_eq!(written(found), written(mine));
+        }
     }
 
     /// A name is made once, and a key that is not hex names no pipe.
