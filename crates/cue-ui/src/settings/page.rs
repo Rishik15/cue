@@ -1,13 +1,13 @@
 //! File: crates/cue-ui/src/settings/page.rs
-//! Purpose: A settings page's parts (Tauri's Page, Section, Card and Row, refined by Artifact "Cue Settings shell"): the page column `PAGE_X` in from the content area's sides with `SECTION_GAP` between sections; a section's heading (12/16 semibold, muted) on the text column `HEADING_GAP` above its card; the card (`CARD_R`, the card colour and its edge shadows); rows `ROW_PAD` in from the card's edges and at least `ROW_MIN` high, the label over its hint `LABEL_GAP` apart on the text column and the control ending on the trailing edge, a hairline from the text column to the trailing edge between rows.
+//! Purpose: A settings page's parts (Tauri's Page, Section, Card and Row, refined by Artifact "Cue Settings shell"): the page column `PAGE_X` in from the content area's sides with `SECTION_GAP` between sections; a section's heading (12/16 semibold, muted) on the text column `HEADING_GAP` above its card; the card (`CARD_R`, the card colour and its edge shadows); rows `ROW_PAD` in from the card's edges and at least `ROW_MIN` high, the label over its hint `LABEL_GAP` apart on the text column and the control ending on the trailing edge (under the label on a row too narrow for both), a hairline from the text column to the trailing edge between rows.
 //! Contents: column — the page's sections; section — a heading and its card; card — rows divided by hairlines; row — a label, its hint and its control; stacked — a label over a wide control (the theme gallery); label — a row's text.
 
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{div, px, AnyElement, Div, FontWeight, IntoElement, ParentElement, SharedString, Styled};
 
 use super::grid::{
-    CARD_R, CONTROL_GAP, HAIR, HEADING_GAP, HINT, HINT_LH, LABEL, LABEL_GAP, LABEL_LH, PAGE_BOTTOM, PAGE_TOP, PAGE_X, ROW_MIN, ROW_PAD,
-    SECTION_GAP,
+    CARD_R, CONTROL_GAP, GALLERY_GAP, HAIR, HEADING_GAP, HINT, HINT_LH, LABEL, LABEL_GAP, LABEL_LH, LABEL_MIN, PAGE_BOTTOM, PAGE_TOP,
+    PAGE_X, ROW_MIN, ROW_PAD, SECTION_GAP,
 };
 use super::skin::Skin;
 use super::surface::surface;
@@ -37,16 +37,18 @@ pub fn card(rows: Vec<AnyElement>, s: &Skin) -> Div {
     div().flex().flex_col().rounded(px(CARD_R)).child(surface(CARD_R, s.card, s.card_shadow.clone())).children(rows)
 }
 
-/// A row: its label and hint on the text column and its control ending on the trailing edge, centred on each other. Input: the label, the hint, the control and the skin. Return: the row.
+/// A row: its label and hint on the text column and its control ending on the trailing edge, centred on each other; on a row too narrow to leave the label `LABEL_MIN`, the control goes under it on the text column, `GALLERY_GAP` below, so the label's words never break. Input: the label, the hint, the control and the skin. Return: the row.
 pub fn row(name: &'static str, hint: Option<SharedString>, control: impl IntoElement, s: &Skin) -> AnyElement {
     div()
         .flex()
+        .flex_wrap()
         .items_center()
         .justify_between()
-        .gap(px(CONTROL_GAP))
+        .gap_x(px(CONTROL_GAP))
+        .gap_y(px(GALLERY_GAP))
         .p(px(ROW_PAD))
         .min_h(px(ROW_MIN))
-        .child(label(name, hint, s))
+        .child(label(name, hint, s).flex_grow_1().flex_basis(px(LABEL_MIN)))
         .child(div().flex_none().child(control))
         .into_any_element()
 }

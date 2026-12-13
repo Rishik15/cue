@@ -57,6 +57,8 @@ pub const ROW_PAD: f32 = 12.0;
 pub const ROW_MIN: f32 = 44.0;
 pub const LABEL_GAP: f32 = 4.0;
 pub const CONTROL_GAP: f32 = 24.0;
+/// A row label's least width beside its control (above the longest word of any label or hint, "Settings" at 13 is 52): on a row too narrow for it, the control goes under the label, `GALLERY_GAP` below, so no word is ever broken.
+pub const LABEL_MIN: f32 = 96.0;
 
 /// The switch: track, padding and knob (the knob travels `SWITCH_W - 2 * SWITCH_PAD - KNOB`).
 pub const SWITCH_W: f32 = 28.0;
@@ -84,9 +86,11 @@ pub const ITEM_PAD: f32 = 8.0;
 pub const ITEM_GAP: f32 = 1.0;
 pub const MENU_GAP: f32 = 6.0;
 
-/// The theme gallery: its columns and the gap between them, the gap from the row's label down to the tiles, a tile's padding and radius, the miniature's radius and aspect (28 by 20 units), and the gap to the tile's name.
+/// The theme gallery: its columns and the gap between them, a tile's least width (the longest name, "Terracotta" at 12 semibold, measures 58) and the gap between rows of tiles (Tauri's `gap-y-5`) when they take more than one, the gap from the row's label down to the tiles (or a control put under its label), a tile's padding and radius, the miniature's radius and aspect (28 by 20 units), and the gap to the tile's name.
 pub const TILES: usize = 6;
 pub const TILE_GAP: f32 = 8.0;
+pub const TILE_MIN: f32 = 64.0;
+pub const TILE_ROW_GAP: f32 = 20.0;
 pub const GALLERY_GAP: f32 = 12.0;
 pub const THEME_PAD: f32 = 4.0;
 pub const THEME_R: f32 = 8.0;

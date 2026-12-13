@@ -1,6 +1,6 @@
 //! File: crates/cue-ui/src/settings/gallery.rs
-//! Purpose: The theme gallery (Tauri's ThemePicker, refined by Artifact "Cue Settings shell"): one row of `TILES` tiles `TILE_GAP` apart, each a miniature Cue settings window in one family's live variant (`src/ui/ThemePicker.tsx`'s 28 by 20 drawing, painted with its rectangles) inside a `THEME_PAD` frame of radius `THEME_R` with a hairline ring, the strong line under the pointer and a 2 dip accent ring when chosen (150 ms, `TILE`), and the family's name `NAME_TOP` under it, muted, ink when chosen. Each tile is a tab stop that Space or Enter chooses. The keyboard focus ring goes round the framed miniature only, concentric with it (`THEME_R`).
-//! Contents: Family / families — a family's id, name and live roles, from `src/themes.json`; Gallery — the component and its builder; Gallery::render; tile; MINI — the miniature's shapes; miniature / paint — draw it.
+//! Purpose: The theme gallery (Tauri's ThemePicker, refined by Artifact "Cue Settings shell"): one row of `TILES` tiles `TILE_GAP` apart (on a row too narrow for that, Tauri's three columns, then fewer, rows `TILE_ROW_GAP` apart), each a miniature Cue settings window in one family's live variant (`src/ui/ThemePicker.tsx`'s 28 by 20 drawing, painted with its rectangles) inside a `THEME_PAD` frame of radius `THEME_R` with a hairline ring, the strong line under the pointer and a 2 dip accent ring when chosen (150 ms, `TILE`), and the family's name `NAME_TOP` under it, muted, ink when chosen. Each tile is a tab stop that Space or Enter chooses. The keyboard focus ring goes round the framed miniature only, concentric with it (`THEME_R`).
+//! Contents: Family / families — a family's id, name and live roles, from `src/themes.json`; Gallery — the component and its builder; Gallery::render; columns — how many a row holds; tile; MINI — the miniature's shapes; miniature / paint — draw it.
 
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
@@ -8,7 +8,10 @@ use gpui_kit::{
     ParentElement, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 
-use super::grid::{GALLERY_GAP, HINT, HINT_LH, MINI_ASPECT, MINI_R, NAME_TOP, THEME_PAD, THEME_R, TILES, TILE_GAP};
+use super::grid::{
+    GALLERY_GAP, HINT, HINT_LH, MINI_ASPECT, MINI_R, NAME_TOP, PAGE_X, ROW_PAD, SIDEBAR, THEME_PAD, THEME_R, TILES, TILE_GAP, TILE_MIN,
+    TILE_ROW_GAP,
+};
 use super::skin::Skin;
 use super::surface::surface;
 use crate::kit::interact::{activate, amount, focus_handle, focused, pointer, track, On};
@@ -64,8 +67,9 @@ impl Gallery {
 }
 
 impl RenderOnce for Gallery {
-    /// One row of `TILES` equal columns `TILE_GAP` apart, `GALLERY_GAP` under the row's label.
+    /// Equal columns `TILE_GAP` apart, as many as the row holds (`columns`, for the row's width in the page: the window less the sidebar, the page's and the row's padding), rows of tiles `TILE_ROW_GAP` apart, `GALLERY_GAP` under the row's label.
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let width = f32::from(window.viewport_size().width) - SIDEBAR - 2.0 * (PAGE_X + ROW_PAD);
         let tiles: Vec<AnyElement> = (0..self.families.len()).map(|i| tile(&self, i, window, cx)).collect();
         div()
             .id(self.id.clone())
@@ -73,10 +77,16 @@ impl RenderOnce for Gallery {
             .aria_label(self.label.clone())
             .mt(px(GALLERY_GAP))
             .grid()
-            .grid_cols(TILES as u16)
-            .gap(px(TILE_GAP))
+            .grid_cols(columns(width) as u16)
+            .gap_x(px(TILE_GAP))
+            .gap_y(px(TILE_ROW_GAP))
             .children(tiles)
     }
+}
+
+/// How many columns the gallery takes in a row this wide: all `TILES` when each tile is at least `TILE_MIN` (so no name runs into the next), else Tauri's three, then two, never none. Input: the row's width in dip. Return: the columns.
+pub fn columns(width: f32) -> usize {
+    [TILES, 3, 2].into_iter().find(|&n| (width - TILE_GAP * (n - 1) as f32) / n as f32 >= TILE_MIN).unwrap_or(1)
 }
 
 /// One tile: the framed miniature over the name; the frame's ring eases between the line, the strong line under the pointer, and 2 dip of accent when chosen. Input: the gallery, the family's index, the window and the app. Return: the element.
@@ -179,5 +189,20 @@ fn paint(bounds: Bounds<Pixels>, roles: [Rgb; 7], window: &mut Window) {
         };
         let quad = fill(Bounds::new(at(x, y), size(px(w * k), px(h * k))), over(roles[role], alpha)).corner_radii(corners);
         window.paint_quad(quad);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::columns;
+
+    /// The approved 797 dip window keeps six columns; the 640 dip minimum takes Tauri's three; narrower rows two, then one.
+    #[test]
+    fn the_gallery_takes_as_many_columns_as_its_names_fit() {
+        assert_eq!(columns(797.0 - 230.0 - 84.0), 6);
+        assert_eq!(columns(640.0 - 230.0 - 84.0), 3);
+        assert_eq!(columns(487.0 - 230.0 - 84.0), 2);
+        assert_eq!(columns(60.0), 1);
+        assert_eq!(columns(-5.0), 1);
     }
 }
