@@ -1,25 +1,28 @@
 //! File: crates/cue-app/src/platform/win.rs
 //! Purpose: The Win32 side of the dictionary windows: no frame drawn by the desktop (GPUI's PopUp is created as an overlapped window, so Windows gives it a caption, whose edge shows as a thin line above the transparent margin, and Windows 11's compositor draws its 1 px border and rounds its corners, upstream zed #61508), a Card that a click never activates (`WS_EX_NOACTIVATE`, which GPUI's PopUp kind does not set, and a window procedure answering `WM_MOUSEACTIVATE` with `MA_NOACTIVATE`, since GPUI's answers `MA_ACTIVATE`, which overrides the style; the keyboard stays in the user's app, as Cue's tray menu `popup/mod.rs`), showing a window built hidden without activating it (Tauri's `show`), fading a window as one picture, and ending a window's input while it fades out. Placing, floating, raising and the in-front test are cue_platform's and cue_lib's, called with `handle`.
-//! Contents: SETTINGS_PROC / ON_WORK_AREA / work_area_proc / on_work_area — a window told when the work area changes, its least size within its work area; hwnd / handle — a GPUI window's handle, as HWND and as cue_platform takes it; set_style — set a window word, logging a warning when Windows refuses; borderless — popup style, no desktop border, square corners; frame / dwm — a whole window's corners and painted edge, and one compositor attribute; GPUI_PROC / card_proc — GPUI's window procedure and the Card's in front of it; no_activate — add `WS_EX_NOACTIVATE` and `card_proc`; fade — the window's opacity in the desktop compositor; opaque — a window that does not fade, for one Windows refuses to fade; show — show it without activating; disable — no pointer or key reaches it any more.
+//! Contents: SETTINGS_PROC / ON_WORK_AREA / RESIZE_BAND / resize_edge / work_area_proc / on_work_area — a window drawn over its whole rectangle with its own resize edges, told when the work area changes, its least size within its work area; hwnd / handle — a GPUI window's handle, as HWND and as cue_platform takes it; set_style — set a window word, logging a warning when Windows refuses; borderless — popup style, no desktop border, square corners; frame / dwm — a whole window's corners and no border, and one compositor attribute; GPUI_PROC / card_proc — GPUI's window procedure and the Card's in front of it; no_activate — add `WS_EX_NOACTIVATE` and `card_proc`; fade — the window's opacity in the desktop compositor; opaque — a window that does not fade, for one Windows refuses to fade; show — show it without activating; disable — no pointer or key reaches it any more.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 use cue_domain::bounds;
+use cue_domain::geometry::Rect;
 
-use gpui_kit::{Hsla, Rgba, Window};
+use gpui_kit::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows::Win32::Foundation::{GetLastError, SetLastError, COLORREF, HWND, LPARAM, LRESULT, NO_ERROR, WPARAM};
+use windows::Win32::Foundation::{GetLastError, SetLastError, COLORREF, HWND, LPARAM, LRESULT, NO_ERROR, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
     DWMWINDOWATTRIBUTE,
 };
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE,
-    LWA_ALPHA, MA_NOACTIVATE, MINMAXINFO, SPI_SETWORKAREA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, WINDOW_LONG_PTR_INDEX, WM_GETMINMAXINFO, WM_MOUSEACTIVATE, WM_SETTINGCHANGE, WNDPROC, WS_CAPTION, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_POPUP,
+    CallWindowProcW, GetWindowLongPtrW, GetWindowRect, IsZoomed, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC,
+    GWL_EXSTYLE, GWL_STYLE, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, LWA_ALPHA, MA_NOACTIVATE,
+    MINMAXINFO, SPI_SETWORKAREA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    WINDOW_LONG_PTR_INDEX, WM_GETMINMAXINFO, WM_MOUSEACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_SETTINGCHANGE, WNDPROC, WS_CAPTION,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_POPUP,
 };
 
 /// The Win32 handle of a GPUI window. Input: the window. Return: the handle, None when GPUI gives none.
@@ -66,15 +69,12 @@ pub fn borderless(window: &Window) -> bool {
     }
 }
 
-/// Frames a whole window as Windows 11 frames Tauri's: the usual 8 dip rounded corners, and the 1 dip edge Windows keeps inside the frame painted in the window's own colour (before Windows 11 both attributes are refused, which is harmless); the shadow stays. The edge is painted, not removed: at the sides and bottom it lies outside the drawn area, so a transparent one cuts the corners into a boxy shape. Inputs: the window and the colour. Return: whether both were set. Safety: the handle is the window's own, alive while `window` is borrowed; each value is a local that outlives its call, passed with its own size.
-pub fn frame(window: &Window, edge: Hsla) -> bool {
+/// Frames a whole window as Windows 11 frames Tauri's: the usual 8 dip rounded corners and no 1 px border (before Windows 11 both attributes are refused, which is harmless); the shadow stays. Input: the window. Return: whether both were set. Safety: the handle is the window's own, alive while `window` is borrowed; each value is a local that outlives its call, passed with its own size.
+pub fn frame(window: &Window) -> bool {
     let Some(hwnd) = hwnd(window) else {
         return false;
     };
-    let Rgba { r, g, b, .. } = edge.into();
-    let byte = |part: f32| (part * 255.0).round() as u32;
-    let edge = COLORREF(byte(r) | byte(g) << 8 | byte(b) << 16);
-    dwm(hwnd, DWMWA_BORDER_COLOR, &edge) & dwm(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND)
+    dwm(hwnd, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE) & dwm(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND)
 }
 
 /// Sets one desktop compositor attribute of a window. Inputs: the handle, which attribute and its value. Return: whether it was set. Safety: as `frame`.
@@ -119,10 +119,42 @@ thread_local! {
     static ON_WORK_AREA: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
 }
 
-/// A window procedure in front of GPUI's: it calls `ON_WORK_AREA` when Windows says the work area changed (`WM_SETTINGCHANGE` with `SPI_SETWORKAREA`, as Tauri's overlay listens; GPUI tells no observer of it), passes every message to GPUI's procedure, and caps the least size GPUI answers to `WM_GETMINMAXINFO` (its fixed minimum) at the work area the window is on now, so Windows never enlarges it past a work area smaller than that minimum. Input: the message. Return: GPUI's answer. Safety: as `card_proc`, with `SETTINGS_PROC`; with `WM_GETMINMAXINFO`, `lp` is the `MINMAXINFO` Windows passes, valid for the call.
+/// How far inside a window's edge the pointer resizes it, in dip.
+const RESIZE_BAND: i32 = 6;
+
+/// The resize edge or corner under the pointer of a window whose drawn area is its whole rectangle, where Windows sees none. Inputs: the window's handle and `WM_NCHITTEST`'s point. Return: the hit-test code, None away from the edges or when maximized. Safety: the rectangle is a local.
+unsafe fn resize_edge(hwnd: HWND, lp: LPARAM) -> Option<u32> {
+    let mut r = RECT::default();
+    if IsZoomed(hwnd).as_bool() || GetWindowRect(hwnd, &mut r).is_err() {
+        return None;
+    }
+    let at = (i32::from(lp.0 as i16), i32::from((lp.0 >> 16) as i16));
+    let band = RESIZE_BAND * i32::try_from(GetDpiForWindow(hwnd)).unwrap_or(96) / 96;
+    match bounds::edge(at, Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, band) {
+        (-1, -1) => Some(HTTOPLEFT),
+        (0, -1) => Some(HTTOP),
+        (1, -1) => Some(HTTOPRIGHT),
+        (-1, 0) => Some(HTLEFT),
+        (1, 0) => Some(HTRIGHT),
+        (-1, 1) => Some(HTBOTTOMLEFT),
+        (0, 1) => Some(HTBOTTOM),
+        (1, 1) => Some(HTBOTTOMRIGHT),
+        _ => None,
+    }
+}
+
+/// A window procedure in front of GPUI's: it makes the drawn area the whole window (GPUI's stops short of the sides and bottom, leaving a strip that the rounded corners miss or Windows draws as a line), answers the resize edges that area then covers, calls `ON_WORK_AREA` when Windows says the work area changed (`WM_SETTINGCHANGE` with `SPI_SETWORKAREA`, as Tauri's overlay listens; GPUI tells no observer of it), passes every message to GPUI's procedure, and caps the least size GPUI answers to `WM_GETMINMAXINFO` (its fixed minimum) at the work area the window is on now, so Windows never enlarges it past a work area smaller than that minimum. Input: the message. Return: GPUI's answer. Safety: as `card_proc`, with `SETTINGS_PROC`; with `WM_GETMINMAXINFO`, `lp` is the `MINMAXINFO` Windows passes, valid for the call.
 unsafe extern "system" fn work_area_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_SETTINGCHANGE && wp.0 == SPI_SETWORKAREA.0 as usize {
         ON_WORK_AREA.with_borrow(|on| on.as_ref().map(|on| on()));
+    }
+    if msg == WM_NCCALCSIZE && wp.0 != 0 && !IsZoomed(hwnd).as_bool() {
+        return LRESULT(0);
+    }
+    if msg == WM_NCHITTEST {
+        if let Some(hit) = resize_edge(hwnd, lp) {
+            return LRESULT(hit as isize);
+        }
     }
     let gpui: WNDPROC = std::mem::transmute::<isize, WNDPROC>(SETTINGS_PROC.load(Ordering::Acquire));
     let answer = CallWindowProcW(gpui, hwnd, msg, wp, lp);
@@ -146,7 +178,8 @@ pub fn on_work_area(window: &Window, on: impl Fn() + 'static) -> bool {
     if current != ours {
         SETTINGS_PROC.store(current, Ordering::Release);
     }
-    current == ours || set_style(hwnd, GWLP_WNDPROC, ours)
+    let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+    (current == ours || set_style(hwnd, GWLP_WNDPROC, ours)) && unsafe { SetWindowPos(hwnd, None, 0, 0, 0, 0, flags) }.is_ok()
 }
 
 /// Makes a window one the desktop compositor can fade (`WS_EX_LAYERED`), at an opacity, as one picture: GPUI's own element opacity is applied to each shape on its own, so mid-fade the shadow shows through the card and the notch's overlap as a line. Input: the window and the opacity, 0 to 1. Return: whether Windows took it. Safety: as `no_activate`.

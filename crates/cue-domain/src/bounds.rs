@@ -1,6 +1,6 @@
 //! File: crates/cue-domain/src/bounds.rs
 //! Purpose: Where a resizable window opens (the GPUI Settings window), as pure arithmetic in physical virtual-screen pixels: its size fitted to a work area and centred in it, or its last normal bounds brought back onto the work area of the monitor they are on now, converted to that monitor's scale and clamped inside it. Negative origins are valid; edges are computed in 64 bits and saturated. Which monitor, its work area and scale, and the window's normal bounds are the OS side's (cue_platform).
-//! Contents: least — a window's least size on a work area, in pixels; Saved — a window's last normal bounds and its monitor's scale, as the settings keep them; read — a stored value checked; fit_logical — a logical size shrunk to a work area; centred — a size centred in a work area; restored — saved bounds on a work area of some scale; clamp — a rectangle moved, and shrunk when larger, into a work area; tests.
+//! Contents: edge — the edge under the pointer; least — a window's least size on a work area, in pixels; Saved — a window's last normal bounds and its monitor's scale, as the settings keep them; read — a stored value checked; fit_logical — a logical size shrunk to a work area; centred — a size centred in a work area; restored — saved bounds on a work area of some scale; clamp — a rectangle moved, and shrunk when larger, into a work area; tests.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -44,6 +44,12 @@ pub fn least((w, h): (i32, i32), work: Rect) -> (i32, i32) {
     (w.min(span(work.left, work.right)).max(1), h.min(span(work.top, work.bottom)).max(1))
 }
 
+/// Which edge of a window the pointer is on. Inputs: the pointer and the window's rectangle in one space, and how far inside an edge still counts. Return: -1 (left or top), 0 (neither) or 1 (right or bottom) for each axis.
+pub fn edge((x, y): (i32, i32), r: Rect, band: i32) -> (i8, i8) {
+    let side = |p: i32, low: i32, high: i32| i8::from(p >= high.saturating_sub(band)) - i8::from(p < low.saturating_add(band));
+    (side(x, r.left, r.right), side(y, r.top, r.bottom))
+}
+
 /// A window of a logical size centred in a work area. Input: the size in dip, the work area in pixels and its scale. Return: the window's rectangle in pixels.
 pub fn centred(size: (f64, f64), work: Rect, scale: f64) -> Rect {
     let (w, h) = physical(size, work, scale);
@@ -84,7 +90,7 @@ mod tests {
     use proptest::prelude::*;
     use serde_json::json;
 
-    use super::{centred, clamp, fit_logical, least, read, restored, Saved};
+    use super::{centred, clamp, edge, fit_logical, least, read, restored, Saved};
     use crate::geometry::Rect;
 
     /// A rectangle from its four sides.
@@ -96,6 +102,15 @@ mod tests {
     const TASKBAR: [Rect; 4] = [r(0, 0, 1920, 1032), r(0, 48, 1920, 1080), r(48, 0, 1920, 1080), r(0, 0, 1872, 1080)];
 
     /// The minimum stands on a roomy work area and shrinks to one smaller than it, at negative origins too, never below one pixel.
+    #[test]
+    fn edges_and_corners_resize_and_the_middle_does_not() {
+        let r = Rect { left: -100, top: 0, right: 100, bottom: 200 };
+        assert_eq!(edge((-100, 0), r, 6), (-1, -1));
+        assert_eq!(edge((99, 100), r, 6), (1, 0));
+        assert_eq!(edge((0, 194), r, 6), (0, 1));
+        assert_eq!(edge((-94, 6), r, 6), (0, 0));
+    }
+
     #[test]
     fn the_least_size_fits_the_work_area() {
         assert_eq!(least((1306, 866), r(0, 0, 2880, 1800)), (1306, 866));

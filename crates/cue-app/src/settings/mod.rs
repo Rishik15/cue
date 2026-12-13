@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/settings/mod.rs
 //! Purpose: The Settings window in the window process (Tauri's settings window, drawn by `cue_ui::settings`), up beside any dictionary window and outside their slot: an ordinary 797 by 565 window (at least 640 by 420) built hidden, placed where it was last (`place`), or centred on the monitor in front, then shown and given the keyboard with Tauri's `focus_window` (never GPUI's activation, which injects an Alt press); no system title bar, its header drags it and carries its own minimize and close; it remembers its normal bounds when it closes and stays inside its work area through a display change; the sidebar's search and the page history; the General page. A choice shows at once and goes to Cue, which saves it and answers (`Ask::Setting`); the window never writes a setting itself. It follows the theme as every window does.
-//! Contents: Up / up — the Settings window up, as a GPUI global; open / own / shown — build it, make it the one up, and a test's; raise — show it and bring it forward; remember — tell Cue its bounds; close / closed — destroy it, or forget one the system destroyed; saved — Cue answered a choice; frame — its corners and edge; style — the field's colours; SettingsView — the view; its new / refits / repaint / choose / menu_event / header / typed / find_key / opened / reveal; Render; `general` — the sidebar and the General page.
+//! Contents: Up / up — the Settings window up, as a GPUI global; open / own / shown — build it, make it the one up, and a test's; raise — show it and bring it forward; remember — tell Cue its bounds; close / closed — destroy it, or forget one the system destroyed; saved — Cue answered a choice; style — the field's colours; SettingsView — the view; its new / refits / repaint / choose / menu_event / header / typed / find_key / opened / reveal; Render; `general` — the sidebar and the General page.
 
 mod general;
 mod place;
@@ -73,11 +73,12 @@ pub fn open(cx: &mut App, id: u64, values: Values) -> bool {
     };
     let built = gpui_kit::open_window(opts, cx, |window, cx| {
         window_host::own_close(window, cx, id);
+        if !crate::platform::frame(window) {
+            note("settings: Windows refused the window's corners or border");
+        }
         let view = cx.new(|cx| SettingsView::new(id, values, window, cx));
         if let (Some(handle), Some(target)) = (crate::platform::handle(window), target) {
-            let content = window.viewport_size();
-            let frame = place::frame(handle, (f32::from(content.width), f32::from(content.height)), window.scale_factor());
-            let at = place::opening(target, frame);
+            let at = place::opening(target);
             cue_platform::move_window(handle, at);
             cue_platform::move_window(handle, at);
         }
@@ -162,13 +163,6 @@ pub fn saved(cx: &mut App, id: u64, key: &str, now: Value) {
     });
 }
 
-/// Rounds the window's corners, its edge in the sidebar's colour, logging a refusal. Inputs: the window and the skin.
-fn frame(window: &Window, skin: &Skin) {
-    if !crate::platform::frame(window, skin.sidebar) {
-        note("settings: Windows refused the window's corners or edge");
-    }
-}
-
 /// The search field's colours. Input: the skin. Return: the style.
 fn style(s: &Skin) -> InputEditorStyle {
     InputEditorStyle { foreground: s.ink, muted_foreground: s.placeholder, caret: s.ink, selection: s.mark, ..Default::default() }
@@ -189,9 +183,8 @@ impl SettingsView {
                     this.typed(cx);
                 }
             }),
-            cx.observe_global_in::<Look>(window, Self::repaint),
+            cx.observe_global::<Look>(Self::repaint),
         ];
-        frame(window, &skin);
         SettingsView {
             id,
             skin,
@@ -230,9 +223,8 @@ impl SettingsView {
     }
 
     /// The theme changed: the window and its field take the new colours. Input: the context.
-    fn repaint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn repaint(&mut self, cx: &mut Context<Self>) {
         self.skin = cx.global::<Look>().skin();
-        frame(window, &self.skin);
         let style = style(&self.skin);
         self.input.update(cx, |state, cx| {
             state.set_editor_style(style);

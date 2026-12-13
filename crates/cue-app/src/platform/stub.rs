@@ -4,7 +4,7 @@
 
 use std::cell::Cell;
 
-use gpui_kit::{Hsla, Window};
+use gpui_kit::Window;
 
 thread_local! {
     /// Whether this test's windows refuse to fade.
@@ -35,7 +35,7 @@ pub fn handle(_: &Window) -> Option<isize> {
 }
 
 /// As `win::frame`. Return: true.
-pub fn frame(_: &Window, _: Hsla) -> bool {
+pub fn frame(_: &Window) -> bool {
     true
 }
 
