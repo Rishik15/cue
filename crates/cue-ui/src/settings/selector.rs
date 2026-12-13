@@ -1,5 +1,5 @@
 //! File: crates/cue-ui/src/settings/selector.rs
-//! Purpose: The selector (Tauri's Segmented, refined by Artifact "Cue Settings shell"): a `CONTROL_H` recessed well (`Skin::well`, a hairline and an inner shadow) holding one button per option, each as wide as its word plus `SEG_PAD` a side and `SEG_GAP` apart; the chosen one sits on a raised face (`Skin::raised` with `Skin::lift`) `SEG_INSET` in from the well, which slides to it in 200 ms (`SLIDE`). A word is muted, ink when chosen or under the pointer (120 ms, `EASE`). Each option is a tab stop that Space or Enter chooses.
+//! Purpose: The selector (Tauri's Segmented, refined by Artifact "Cue Settings shell"): a `CONTROL_H` recessed well (`Skin::well`, a hairline and an inner shadow) holding one button per option, each as wide as its word plus `SEG_PAD` a side and `SEG_GAP` apart; the chosen one sits on a raised face (`Skin::raised` with `Skin::lift`) `SEG_INSET` in from the well, which slides to it in 200 ms (`SLIDE`). A word is muted, ink when chosen or under the pointer (120 ms, `EASE`). Each option is a tab stop that Space or Enter chooses. The keyboard focus is a 2 dip accent edge inside the focused option on its `SEG_R` corners, so it never covers the raised face beside it.
 //! Contents: Selector — the component and its builder; spans — each option's left edge and width; Selector::render; segment — one option.
 
 use gpui_kit::prelude::FluentBuilder;
@@ -13,7 +13,6 @@ use super::skin::Skin;
 use super::surface::surface;
 use super::text_width;
 use crate::kit::interact::{activate, amount, focus_handle, focused, pointer, track, On};
-use crate::kit::ring;
 use crate::motion::{animate, EASE, SLIDE};
 use crate::tokens::blend;
 
@@ -117,7 +116,7 @@ fn segment(sel: &Selector, (i, w): (usize, f32), window: &mut Window, cx: &mut A
         .text_color(blend(s.muted, s.ink, ink))
         .cursor_pointer()
         .track_focus(&handle)
-        .when(focused(&handle, window), |d| d.child(ring(s.accent, CONTROL_R)))
+        .when(focused(&handle, window), |d| d.child(div().absolute().inset_0().rounded(px(SEG_R)).border_2().border_color(s.accent)))
         .child(sel.options[i].clone());
     activate(track(body, &state), std::rc::Rc::new(move |w, cx| on(i, w, cx))).into_any_element()
 }

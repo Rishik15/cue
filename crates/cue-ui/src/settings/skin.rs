@@ -60,9 +60,9 @@ fn ring(color: Hsla, spread: f32, inset: bool) -> BoxShadow {
     BoxShadow { color, offset: point(px(0.0), px(0.0)), blur_radius: px(0.0), spread_radius: px(spread), inset }
 }
 
-/// A soft drop shadow in black. Input: the alpha, the offset down, the blur, the spread and whether it is inset. Return: the shadow.
+/// A soft drop shadow in black, from the mockup's CSS values. GPUI's blur is the shadow's sigma, half of the CSS blur (INVARIANTS), so the blur is halved here. Input: the alpha, the offset down, the CSS blur, the spread and whether it is inset. Return: the shadow.
 fn drop(alpha: f32, y: f32, blur: f32, spread: f32, inset: bool) -> BoxShadow {
-    BoxShadow { color: over(BLACK, alpha), offset: point(px(0.0), px(y)), blur_radius: px(blur), spread_radius: px(spread), inset }
+    BoxShadow { color: over(BLACK, alpha), offset: point(px(0.0), px(y)), blur_radius: px(blur / 2.0), spread_radius: px(spread), inset }
 }
 
 /// A dark surface's lit top edge, a 1 dip inset line of white, before its other shadows. Input: the white's alpha and the other shadows. Return: the shadows.
@@ -192,6 +192,13 @@ mod tests {
             let s = skin(mode, "default", false);
             assert_eq!((s.menu.a, s.menu), (1.0, s.card), "{mode}");
         }
+    }
+
+    /// A CSS shadow "0 1 2" becomes GPUI's sigma 1: half its blur, the same offset.
+    #[test]
+    fn a_css_blur_is_halved_to_gpuis_sigma() {
+        let shadow = super::drop(0.24, 1.0, 2.0, 0.0, false);
+        assert_eq!((f32::from(shadow.blur_radius), f32::from(shadow.offset.y)), (1.0, 1.0));
     }
 
     /// Every family gives both variants a readable ink and muted text on the card.

@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/settings/general.rs
 //! Purpose: What the Settings window shows, assembled from `cue_ui::settings` on the view's state: the sidebar with its search results, and the General page as Tauri's `pages/General.tsx` lays it out (Launch at Login and Open Settings on Launch; Appearance: Color Mode and Theme; Performance: Unload Models When Idle), with the mockup's copy (the default theme named "Default", the unload hint). Every handler reaches the view through a weak handle.
-//! Contents: handler — a weak handler over the view; sidebar / results — the sidebar; on_sidebar — its clicks; on — a switch's value; Parts / page — the General page; switch; startup / appearance / performance — its sections; flashed — a row that flashes and is measured when search opened it.
+//! Contents: handler — a weak handler over the view; sidebar / results — the sidebar; on_sidebar — its clicks; on — a switch's value; Parts / page — the General page; switch; startup / appearance / performance — its sections; TOP / BOTTOM / flashed — a row that flashes, rounded where it meets its card's edges, and is measured when search opened it.
 
 use std::rc::Rc;
 
@@ -8,12 +8,13 @@ use cue_features::settings::{parts, unload_label, FAMILY, LOGIN, MODE, MODES, OP
 use cue_ui::kit::interact::On;
 use cue_ui::kit::SelectEvent;
 use cue_ui::motion::{play, FLASH};
+use cue_ui::settings::grid::CARD_R;
 use cue_ui::settings::{
     card, column, families, row, section, stacked, Dropdown, Gallery, Result as Found, Selector, Sidebar, SidebarEvent, Switch,
 };
 use cue_ui::tokens::fade;
 use gpui_kit::base::input::Input;
-use gpui_kit::{canvas, div, AnyElement, App, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, Window};
+use gpui_kit::{canvas, div, px, AnyElement, App, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, Window};
 use serde_json::{json, Value};
 
 use super::SettingsView;
@@ -94,7 +95,7 @@ fn startup(p: &mut Parts) -> AnyElement {
     let login =
         row("Launch at Login", Some("Run quietly in the tray when you sign in".into()), switch(v, this, LOGIN, "Launch at Login"), s);
     let open = row("Open Settings on Launch", None, switch(v, this, OPEN_ON_LAUNCH, "Open Settings on Launch"), s);
-    let rows = vec![flashed(v, "launch-login", login, p.2, p.3), flashed(v, "open-on-launch", open, p.2, p.3)];
+    let rows = vec![flashed(v, ("launch-login", TOP), login, p.2, p.3), flashed(v, ("open-on-launch", BOTTOM), open, p.2, p.3)];
     section(None, card(rows, s), s)
 }
 
@@ -114,7 +115,10 @@ fn appearance(p: &mut Parts) -> AnyElement {
     let pick = handler(this, move |v, i: usize, _, cx| v.choose(FAMILY, json!(ids[i].as_ref()), cx));
     let gallery = Gallery::new(FAMILY, (list, chosen), "Theme", s, pick);
     let mode_row = row("Color Mode", Some("System matches Windows".into()), modes, s);
-    let rows = vec![flashed(v, "appearance-mode", mode_row, p.2, p.3), flashed(v, "theme", stacked("Theme", gallery, s), p.2, p.3)];
+    let rows = vec![
+        flashed(v, ("appearance-mode", TOP), mode_row, p.2, p.3),
+        flashed(v, ("theme", BOTTOM), stacked("Theme", gallery, s), p.2, p.3),
+    ];
     section(Some("Appearance"), card(rows, s), s)
 }
 
@@ -127,16 +131,30 @@ fn performance(p: &mut Parts) -> AnyElement {
     let on = handler(this, move |v, e: SelectEvent, _, cx| v.menu_event(e, unload, cx));
     let menu = Dropdown::new(UNLOAD_SECS, labels, (unload, v.menu), "Unload Models When Idle", s, on);
     let unload_row = row("Unload Models When Idle", Some(UNLOAD_HINT.into()), menu, s);
-    section(Some("Performance"), card(vec![flashed(v, "unload-models", unload_row, p.2, p.3)], s), s)
+    section(Some("Performance"), card(vec![flashed(v, ("unload-models", TOP | BOTTOM), unload_row, p.2, p.3)], s), s)
 }
 
-/// A row that, when search opened it, flashes the selected wash away over 1.2 s (`FLASH`) and has its bounds kept so the page scrolls it to the middle. Inputs: the view, the row's id, the row, the window and the app. Return: the row.
-fn flashed(v: &SettingsView, id: &'static str, row: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Which of a card's rounded edges a row meets, so its flash takes the card's corners there (GPUI clips to rectangles, INVARIANTS).
+const TOP: u8 = 1;
+const BOTTOM: u8 = 2;
+
+/// A row that, when search opened it, flashes the selected wash away over 1.2 s (`FLASH`), rounded by `CARD_R` at the card edges it meets, and has its bounds kept so the page scrolls it to the middle. Inputs: the view, the row's id with the card edges it meets (`TOP`, `BOTTOM`), the row, the window and the app. Return: the row.
+fn flashed(v: &SettingsView, (id, edges): (&'static str, u8), row: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
     let Some((_, count)) = v.flash.filter(|(flashing, _)| *flashing == id) else {
         return row;
     };
     let amount = play(("flash", count as usize), FLASH, window, cx);
     let keep = v.flashed.clone();
     let measure = canvas(move |bounds, _, _| keep.set(Some(bounds)), |_, (), _, _| {}).absolute().size_full();
-    div().relative().bg(fade(v.skin.selected, amount)).child(measure).child(row).into_any_element()
+    let r = |edge: u8| px(if edges & edge != 0 { CARD_R } else { 0.0 });
+    div()
+        .relative()
+        .rounded_tl(r(TOP))
+        .rounded_tr(r(TOP))
+        .rounded_bl(r(BOTTOM))
+        .rounded_br(r(BOTTOM))
+        .bg(fade(v.skin.selected, amount))
+        .child(measure)
+        .child(row)
+        .into_any_element()
 }

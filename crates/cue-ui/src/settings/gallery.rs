@@ -1,5 +1,5 @@
 //! File: crates/cue-ui/src/settings/gallery.rs
-//! Purpose: The theme gallery (Tauri's ThemePicker, refined by Artifact "Cue Settings shell"): one row of `TILES` tiles `TILE_GAP` apart, each a miniature Cue settings window in one family's live variant (`src/ui/ThemePicker.tsx`'s 28 by 20 drawing, painted with its rectangles) inside a `THEME_PAD` frame of radius `THEME_R` with a hairline ring, the strong line under the pointer and a 2 dip accent ring when chosen (150 ms, `TILE`), and the family's name `NAME_TOP` under it, muted, ink when chosen. Each tile is a tab stop that Space or Enter chooses.
+//! Purpose: The theme gallery (Tauri's ThemePicker, refined by Artifact "Cue Settings shell"): one row of `TILES` tiles `TILE_GAP` apart, each a miniature Cue settings window in one family's live variant (`src/ui/ThemePicker.tsx`'s 28 by 20 drawing, painted with its rectangles) inside a `THEME_PAD` frame of radius `THEME_R` with a hairline ring, the strong line under the pointer and a 2 dip accent ring when chosen (150 ms, `TILE`), and the family's name `NAME_TOP` under it, muted, ink when chosen. Each tile is a tab stop that Space or Enter chooses. The keyboard focus ring goes round the framed miniature only, concentric with it (`THEME_R`).
 //! Contents: Family / families — a family's id, name and live roles, from `src/themes.json`; Gallery — the component and its builder; Gallery::render; tile; MINI — the miniature's shapes; miniature / paint — draw it.
 
 use gpui_kit::prelude::FluentBuilder;
@@ -90,6 +90,7 @@ fn tile(g: &Gallery, i: usize, window: &mut Window, cx: &mut App) -> AnyElement 
     let pick = animate((id.clone(), "chosen"), f32::from(u8::from(chosen)), TILE, window, cx);
     let line = blend(blend(s.line, s.line_strong, hover), s.accent, pick);
     let frame = div()
+        .relative()
         .p(px(THEME_PAD))
         .rounded(px(THEME_R))
         .child(surface(
@@ -103,7 +104,8 @@ fn tile(g: &Gallery, i: usize, window: &mut Window, cx: &mut App) -> AnyElement 
                 inset: false,
             }],
         ))
-        .child(miniature(family.roles));
+        .child(miniature(family.roles))
+        .when(focused(&handle, window), |d| d.child(ring(s.accent, THEME_R)));
     let on = g.on.clone();
     let body = div()
         .id(id)
@@ -117,7 +119,6 @@ fn tile(g: &Gallery, i: usize, window: &mut Window, cx: &mut App) -> AnyElement 
         .min_w_0()
         .cursor_pointer()
         .track_focus(&handle)
-        .when(focused(&handle, window), |d| d.child(ring(s.accent, THEME_R)))
         .child(frame)
         .child(
             div()

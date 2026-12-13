@@ -1,5 +1,5 @@
 //! File: crates/cue-ui/src/settings/header.rs
-//! Purpose: The Settings window's header band (Tauri's TitleBar, refined by Artifact "Cue Settings shell"): `HEADER` high over a hairline, its text `TITLE_DROP` under the centre, split like the body: "Cue" in muted over the sidebar (`BAND_PAD` in, a hairline at the sidebar's edge); over the page the back and forward arrows from `SIDEBAR + BAND_PAD` (ink, a wash under the pointer; muted at 40 percent when there is nowhere to go) and the page name in semibold `NAME_GAP` after them; minimize and close at the right edge, `CAPTION_W` each over the whole band, close turning Windows red under the pointer. Colours ease in 120 ms (`EASE`). Everything but the buttons drags the window.
+//! Purpose: The Settings window's header band (Tauri's TitleBar, refined by Artifact "Cue Settings shell"): `HEADER` high over a hairline, its text `TITLE_DROP` under the centre, split like the body: "Cue" in muted over the sidebar (`BAND_PAD` in, a hairline at the sidebar's edge); over the page the back and forward arrows from `SIDEBAR + BAND_PAD` (ink, a wash under the pointer; muted at 40 percent when there is nowhere to go) and the page name in semibold `NAME_GAP` after them; minimize and close at the right edge, `CAPTION_W` each over the band down to its hairline, close turning Windows red under the pointer. Colours ease in 120 ms (`EASE`). Everything but the buttons drags the window.
 //! Contents: Event — what the header reports; Header — the component and its builder; Header::render; arrow — one history arrow; caption — one window button.
 
 use gpui_kit::prelude::FluentBuilder;
@@ -121,7 +121,7 @@ fn arrow(h: &Header, which: Event, window: &mut Window, cx: &mut App) -> AnyElem
     track(body, &state).on_click(move |_, w, cx| on(which, w, cx)).into_any_element()
 }
 
-/// One window button over the whole band: minimize (a 14 dip line) or close (a 16 dip cross), muted, washed and ink under the pointer, close red with a white cross. Input: the header, which button, the window and the app. Return: the element.
+/// One window button over the whole band above its hairline (`HEADER - HAIR`): minimize (a 14 dip line) or close (a 16 dip cross), muted, washed and ink under the pointer, close red with a white cross. Input: the header, which button, the window and the app. Return: the element.
 fn caption(h: &Header, which: Event, window: &mut Window, cx: &mut App) -> AnyElement {
     let s = &h.skin;
     let close = which == Event::Close;
@@ -140,7 +140,7 @@ fn caption(h: &Header, which: Event, window: &mut Window, cx: &mut App) -> AnyEl
         .items_center()
         .justify_center()
         .w(px(CAPTION_W))
-        .h(px(HEADER))
+        .h_full()
         .bg(fade(wash, hover))
         .child(icon(glyph, blend(s.muted, ink, hover)));
     track(body, &state).on_click(move |_, w, cx| on(which, w, cx)).into_any_element()
