@@ -8,7 +8,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, Window,
 };
 
-use super::grid::{CONTROL_H, CONTROL_R, LABEL, LABEL_LH, SEG_GAP, SEG_INSET, SEG_PAD, SEG_R, TRACK};
+use super::grid::{CONTROL_H, LABEL, LABEL_LH, SEG_GAP, SEG_INSET, SEG_PAD, SEG_R, SEG_WELL_R, TRACK};
 use super::skin::Skin;
 use super::surface::surface;
 use super::text_width;
@@ -80,7 +80,7 @@ impl RenderOnce for Selector {
             .gap(px(SEG_GAP))
             .h(px(CONTROL_H))
             .p(px(SEG_INSET))
-            .rounded(px(CONTROL_R))
+            .rounded(px(SEG_WELL_R))
             .bg(s.well)
             .shadow(s.well_shadow.clone())
             .child(face)
