@@ -1,6 +1,6 @@
 # File: scripts/verify/lifecycle.ps1
-# Purpose: the hard check that stays on every pull request: the release app starts, shows its tray, opens and closes settings repeatedly, ends with only its own process, and leaves no orphan process when it is ended while settings is open. It asserts states and process counts, never memory or CPU numbers (those are tracked by bench). With -Gpui it checks cue-gpui, which has no settings window yet: it starts, shows its tray and is two processes at idle, the app and its warm window process, with no window; a second launch exits and has the first open the Search window in that process, and closing it keeps the same process, $Cycles times; the Kit window (`--open-kit`) does the same and is asked for five times at once; a killed window process is started again by itself and the next window opens; one that cannot start is tried a bounded number of times and harms nothing; it goes with the app when that is killed or quits; `--quit` ends both with no process left.
-# Contents: Test-Settings (repeated open and close, close and reopen at once), Start-App, then for -Gpui: Test-Resident (second launch, close, reopen), Open-Kit, Wait-Kit, Close-Window (the same process stays), Restart-Window (kill it), Test-Windows, Test-FailedStart, Test-ParentDeath (what can happen to the window process), Stop-Gpui (the explicit quit); user data set aside (Enter-UserData), start, Test-Settings or the -Gpui tests, end, orphan check, verdict.
+# Purpose: the hard check that stays on every pull request: the release app starts, shows its tray, opens and closes settings repeatedly, ends with only its own process, and leaves no orphan process when it is ended while settings is open. It asserts states and process counts, never memory or CPU numbers (those are tracked by bench). With -Gpui it checks cue-gpui, which has no settings window yet: it starts, shows its tray and is two processes at idle, the app and its warm window process, with no window; a second launch exits and has the first open the Settings window in that process, a launch while it is open raises the same one, and closing it keeps the same process, $Cycles times; the Kit window (`--open-kit`) does the same and is asked for five times at once; a killed window process is started again by itself and the next window opens; one that cannot start is tried a bounded number of times and harms nothing; it goes with the app when that is killed or quits; `--quit` ends both with no process left.
+# Contents: Test-Settings (repeated open and close, close and reopen at once), Start-App, then for -Gpui: Test-Resident (second launch opens Settings, a launch while open raises it, close, reopen), Open-Kit, Wait-Kit, Close-Window (the same process stays), Restart-Window (kill it), Test-Windows, Test-FailedStart, Test-ParentDeath (what can happen to the window process), Stop-Gpui (the explicit quit); user data set aside (Enter-UserData), start, Test-Settings or the -Gpui tests, end, orphan check, verdict.
 # Usage: pwsh scripts/verify/lifecycle.ps1 [-Exe path] [-Cycles 3] [-Gpui]   (build first: cue.ps1 release, or scripts/gpui.ps1 for -Gpui with -Exe target\release\cue-gpui.exe)
 param(
   [string]$Exe = (Join-Path $PSScriptRoot "..\..\target\release\cue.exe"),
@@ -38,14 +38,19 @@ function Test-Settings {
   }
 }
 
-# Launches cue-gpui again $Cycles times while it runs: each second launch must exit and have the first open its Search window in the window process; closing that window (WM_CLOSE, as the system closes it) must leave both processes as they were, ready to open again.
+# Launches cue-gpui again $Cycles times while it runs: each second launch must exit and have the first open its Settings window ("Cue") in the window process, as Tauri's second launch does; a launch while it is open must raise that same window, never a second one; closing it (WM_CLOSE, as the system closes it) must leave both processes as they were, ready to open again.
 function Test-Resident {
   for ($i = 1; $i -le $Cycles; $i++) {
     $second = Start-Process $Exe -PassThru
     $null = Await "the second launch $i to exit" { $second.HasExited } 15000
-    $null = Await "the first to open its window after launch $i" { DictionaryVisible } 15000
-    Check "second launch ${i}: exits, the window is in the window process" ((-not $p.HasExited) -and (Win $child.Id $null "Cue Dictionary") -ne [IntPtr]::Zero -and @(Get-Process cue-gpui -ErrorAction SilentlyContinue).Count -eq 2)
-    Close-Window "Cue Dictionary" "closing the Search window $i"
+    $null = Await "the first to open its Settings window after launch $i" { Visible $child.Id $null "Cue" } 15000
+    $open = Win $child.Id $null "Cue"
+    Check "second launch ${i}: exits, Settings is in the window process" ((-not $p.HasExited) -and $open -ne [IntPtr]::Zero -and -not (DictionaryVisible) -and @(Get-Process cue-gpui -ErrorAction SilentlyContinue).Count -eq 2)
+    $third = Start-Process $Exe -PassThru
+    $null = Await "the launch $i while Settings is open to exit" { $third.HasExited } 15000
+    Start-Sleep -Milliseconds 1000
+    Check "launch ${i} while Settings is open: the same one window, no second" ((Win $child.Id $null "Cue") -eq $open -and [Win32]::IsWindowVisible($open) -and @(Get-Process cue-gpui -ErrorAction SilentlyContinue).Count -eq 2)
+    Close-Window "Cue" "closing the Settings window $i"
   }
 }
 
@@ -172,7 +177,7 @@ try {
   $atIdle = if ($Gpui) { 2 } else { 1 }
   Check "idle app is $atIdle process(es)" ((Snapshot $p.Id $true).Procs -eq $atIdle)
   if ($Gpui) {
-    Check "the window process has no window at idle" (-not (DictionaryVisible) -and -not (Visible $child.Id $null "Cue Kit - rest"))
+    Check "the window process has no window at idle" (-not (DictionaryVisible) -and -not (Visible $child.Id $null "Cue") -and -not (Visible $child.Id $null "Cue Kit - rest"))
     Test-Resident
     Test-Windows
     Test-FailedStart
