@@ -1,13 +1,13 @@
 //! File: crates/cue-app/src/platform/win.rs
 //! Purpose: The Win32 side of the dictionary windows: no frame drawn by the desktop (GPUI's PopUp is created as an overlapped window, so Windows gives it a caption, whose edge shows as a thin line above the transparent margin, and Windows 11's compositor draws its 1 px border and rounds its corners, upstream zed #61508), a Card that a click never activates (`WS_EX_NOACTIVATE`, which GPUI's PopUp kind does not set, and a window procedure answering `WM_MOUSEACTIVATE` with `MA_NOACTIVATE`, since GPUI's answers `MA_ACTIVATE`, which overrides the style; the keyboard stays in the user's app, as Cue's tray menu `popup/mod.rs`), showing a window built hidden without activating it (Tauri's `show`), fading a window as one picture, and ending a window's input while it fades out. Placing, floating, raising and the in-front test are cue_platform's and cue_lib's, called with `handle`.
-//! Contents: SETTINGS_PROC / ON_WORK_AREA / work_area_proc / on_work_area — a window told when the work area changes, its least size within its work area; hwnd / handle — a GPUI window's handle, as HWND and as cue_platform takes it; set_style — set a window word, logging a warning when Windows refuses; borderless — popup style, no desktop border, square corners; frame / dwm — a whole window's corners and no border, and one compositor attribute; GPUI_PROC / card_proc — GPUI's window procedure and the Card's in front of it; no_activate — add `WS_EX_NOACTIVATE` and `card_proc`; fade — the window's opacity in the desktop compositor; opaque — a window that does not fade, for one Windows refuses to fade; show — show it without activating; disable — no pointer or key reaches it any more.
+//! Contents: SETTINGS_PROC / ON_WORK_AREA / work_area_proc / on_work_area — a window told when the work area changes, its least size within its work area; hwnd / handle — a GPUI window's handle, as HWND and as cue_platform takes it; set_style — set a window word, logging a warning when Windows refuses; borderless — popup style, no desktop border, square corners; frame / dwm — a whole window's corners and painted edge, and one compositor attribute; GPUI_PROC / card_proc — GPUI's window procedure and the Card's in front of it; no_activate — add `WS_EX_NOACTIVATE` and `card_proc`; fade — the window's opacity in the desktop compositor; opaque — a window that does not fade, for one Windows refuses to fade; show — show it without activating; disable — no pointer or key reaches it any more.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 use cue_domain::bounds;
 
-use gpui_kit::Window;
+use gpui_kit::{Hsla, Rgba, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{GetLastError, SetLastError, COLORREF, HWND, LPARAM, LRESULT, NO_ERROR, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -66,12 +66,15 @@ pub fn borderless(window: &Window) -> bool {
     }
 }
 
-/// Frames a whole window as Windows 11 frames Tauri's: the usual 8 dip rounded corners and no 1 px border (before Windows 11 both attributes are refused, which is harmless); the shadow stays. Input: the window. Return: whether both were set. Safety: the handle is the window's own, alive while `window` is borrowed; each value is a local that outlives its call, passed with its own size.
-pub fn frame(window: &Window) -> bool {
+/// Frames a whole window as Windows 11 frames Tauri's: the usual 8 dip rounded corners, and the 1 dip edge Windows keeps inside the frame painted in the window's own colour (before Windows 11 both attributes are refused, which is harmless); the shadow stays. The edge is painted, not removed: at the sides and bottom it lies outside the drawn area, so a transparent one cuts the corners into a boxy shape. Inputs: the window and the colour. Return: whether both were set. Safety: the handle is the window's own, alive while `window` is borrowed; each value is a local that outlives its call, passed with its own size.
+pub fn frame(window: &Window, edge: Hsla) -> bool {
     let Some(hwnd) = hwnd(window) else {
         return false;
     };
-    dwm(hwnd, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE) & dwm(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND)
+    let Rgba { r, g, b, .. } = edge.into();
+    let byte = |part: f32| (part * 255.0).round() as u32;
+    let edge = COLORREF(byte(r) | byte(g) << 8 | byte(b) << 16);
+    dwm(hwnd, DWMWA_BORDER_COLOR, &edge) & dwm(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND)
 }
 
 /// Sets one desktop compositor attribute of a window. Inputs: the handle, which attribute and its value. Return: whether it was set. Safety: as `frame`.
