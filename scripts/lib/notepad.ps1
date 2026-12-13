@@ -46,9 +46,9 @@ function Start-OwnedNotepad($file, $name = "notepad") {
   Get-OwnedNotepad $id $file
 }
 
-# Brings the owned Notepad to the front and waits up to 5 s until one of its processes owns the foreground window, so keys sent next land in it: AppActivate returning true means a window matched, not that Windows let it come to the front. Inputs: the owned ids (from Start-OwnedNotepad), the per-run file name part its window title holds. A timeout throws.
+# Brings the owned Notepad to the front and waits up to 5 s until one of its processes owns the foreground window, so keys sent next land in it: AppActivate returning true means a window matched, not that Windows let it come to the front. Each try first taps the unassigned key 0xE8: Windows lets only the process that sent the last input take the foreground, and without it a hosted runner sometimes refuses. Inputs: the owned ids (from Start-OwnedNotepad), the per-run file name part its window title holds. A timeout throws.
 function Focus-OwnedNotepad($ids, $part) {
-  $null = Await "Notepad to take the focus" { $null = (New-Object -ComObject WScript.Shell).AppActivate($part); @($ids) -contains [int][Win32]::ForegroundPid() } 5000
+  $null = Await "Notepad to take the focus" { [Win32]::keybd_event(0xE8, 0, 0, [UIntPtr]::Zero); [Win32]::keybd_event(0xE8, 0, 2, [UIntPtr]::Zero); $null = (New-Object -ComObject WScript.Shell).AppActivate($part); @($ids) -contains [int][Win32]::ForegroundPid() } 5000
 }
 
 # Closes one of the harness's tabs the way a person would: it selects the tab and presses that tab's own Close Tab button, which Notepad shows only on the selected tab while it is unmodified. A modified tab has none, so its window is closed instead, but only while that tab is the window's only one (a tab arriving in that instant is closed by Notepad itself, which asks about it when it holds changes). Inputs: the window element, the tab element, the file name for the error. Throws, closing nothing, when the modified tab shares the window with another tab.
