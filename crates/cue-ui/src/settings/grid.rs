@@ -69,7 +69,7 @@ pub const KNOB: f32 = 12.0;
 /// The selector and the dropdown button: their height and radius, the selection's inset and radius, the selector well's concentric radius, a segment's side padding and the 1 dip between segments; the button's width, its left and right padding and the menu's.
 pub const CONTROL_H: f32 = 28.0;
 pub const CONTROL_R: f32 = 6.0;
-pub const SEG_INSET: f32 = 4.0;
+pub const SEG_INSET: f32 = 3.0;
 pub const SEG_R: f32 = 4.0;
 pub const SEG_WELL_R: f32 = SEG_R + SEG_INSET;
 pub const SEG_PAD: f32 = 12.0;
