@@ -1,12 +1,15 @@
 //! File: crates/cue-app/src/settings/mod.rs
 //! Purpose: The Settings window in the window process (Tauri's settings window, drawn by `cue_ui::settings`), up beside any dictionary window and outside their slot: an ordinary 797 by 565 window (at least 640 by 420) built hidden, placed where it was last (`place`), or centred on the monitor in front, then shown and given the keyboard with Tauri's `focus_window` (never GPUI's activation, which injects an Alt press); no system title bar, its header drags it and carries its own minimize and close; it remembers its normal bounds when it closes and stays inside its work area through a display change; the sidebar's search and the page history; the General page. A choice shows at once and goes to Cue, which saves it and answers (`Ask::Setting`); the window never writes a setting itself. It follows the theme as every window does.
-//! Contents: Up / up — the Settings window up, as a GPUI global; open / own / shown — build it, make it the one up, and a test's; raise — show it and bring it forward; remember — tell Cue its bounds; close / closed — destroy it, or forget one the system destroyed; saved — Cue answered a choice; style — the field's colours; SettingsView — the view; its new / repaint / choose / menu_event / header / typed / find_key / opened / reveal; Render; `general` — the sidebar and the General page.
+//! Contents: Up / up — the Settings window up, as a GPUI global; open / own / shown — build it, make it the one up, and a test's; raise — show it and bring it forward; remember — tell Cue its bounds; close / closed — destroy it, or forget one the system destroyed; saved — Cue answered a choice; style — the field's colours; SettingsView — the view; its new / refits / repaint / choose / menu_event / header / typed / find_key / opened / reveal; Render; `general` — the sidebar and the General page.
 
 mod general;
 mod place;
 
 use std::cell::Cell;
 use std::rc::Rc;
+
+use futures::channel::mpsc::unbounded;
+use futures::StreamExt;
 
 use cue_features::settings::{Find, History, Key, Outcome, Pick, Shown, BOUNDS, PAGES, UNLOAD, UNLOAD_SECS};
 use cue_lib::host;
@@ -19,7 +22,7 @@ use cue_ui::state::Outcome as MenuOutcome;
 use gpui_kit::base::input::{InputEditorStyle, InputEvent, InputState};
 use gpui_kit::{
     point, px, size, AnyWindowHandle, App, AppContext, Bounds, Context, Entity, Focusable, Global, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Render, ScrollHandle, Styled, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowId,
+    ParentElement, Pixels, Render, ScrollHandle, Styled, Subscription, Task, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowId,
     WindowOptions,
 };
 use serde_json::{json, Value};
@@ -37,7 +40,7 @@ struct Up(u64, AnyWindowHandle, WeakEntity<SettingsView>);
 
 impl Global for Up {}
 
-/// The Settings window: its generation, skin, values, page history, search with its field and the scrolls, the unload menu, the row flashing (its id and a count that replays it), where that row was last laid out, and its subscriptions.
+/// The Settings window: its generation, skin, values, page history, search with its field and the scrolls, the unload menu, the row flashing (its id and a count that replays it), where that row was last laid out, what keeps it inside its work area, and its subscriptions.
 pub struct SettingsView {
     id: u64,
     skin: Skin,
@@ -50,20 +53,20 @@ pub struct SettingsView {
     menu: cue_ui::state::Menu,
     flash: Option<(&'static str, u32)>,
     flashed: Rc<Cell<Option<Bounds<Pixels>>>>,
+    _refit: Option<(Subscription, Task<()>)>,
     _subs: Vec<Subscription>,
 }
 
-/// Builds the Settings window as window `id` on the values Cue sent, hidden, its minimum no larger than the work area it opens on (`place::least`), then moves it to where it opens (twice, as a move onto a monitor of another scale resizes it) before its first layout and has it refit when the work area changes; its own close request goes down the close queue. It is shown with the keyboard and Cue told; a dictionary window up stays. Inputs: the app, the generation and the values. Return: whether it is up.
+/// Builds the Settings window as window `id` on the values Cue sent, hidden, then moves it to where it opens (twice, as a move onto a monitor of another scale resizes it) before its first layout; the view keeps it inside its work area from then on (`refits`). Its own close request goes down the close queue. It is shown with the keyboard and Cue told; a dictionary window up stays. Inputs: the app, the generation and the values. Return: whether it is up.
 pub fn open(cx: &mut App, id: u64, values: Values) -> bool {
     if !window_host::windowed(cx) {
         return false;
     }
     let target = place::target(values.get(BOUNDS));
-    let least = place::least(target.as_ref(), MIN);
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(W), px(H)), cx))),
         titlebar: Some(TitlebarOptions { title: Some(TITLE.into()), appears_transparent: true, traffic_light_position: None }),
-        window_min_size: Some(size(px(least.0), px(least.1))),
+        window_min_size: Some(size(px(MIN.0), px(MIN.1))),
         focus: false,
         show: false,
         ..WindowOptions::default()
@@ -73,20 +76,16 @@ pub fn open(cx: &mut App, id: u64, values: Values) -> bool {
         if !crate::platform::frame(window) {
             note("settings: Windows refused the window's corners or border");
         }
-        if let Some(handle) = crate::platform::handle(window) {
+        let view = cx.new(|cx| SettingsView::new(id, values, window, cx));
+        if let (Some(handle), Some(target)) = (crate::platform::handle(window), target) {
             let content = window.viewport_size();
             let frame = place::frame(handle, (f32::from(content.width), f32::from(content.height)), window.scale_factor());
-            if let Some(target) = target {
-                let at = place::opening(target, frame);
-                cue_platform::move_window(handle, at);
-                cue_platform::move_window(handle, at);
-            }
-            if !crate::platform::on_work_area(window, place::refit) {
-                note("settings: Windows refused to report work-area changes");
-            }
+            let at = place::opening(target, frame);
+            cue_platform::move_window(handle, at);
+            cue_platform::move_window(handle, at);
         }
         window.bounds_changed(cx);
-        cx.new(|cx| SettingsView::new(id, values, window, cx))
+        view
     });
     let Some((window, view)) = built.map_err(|e| note(&format!("settings: the window could not be built: {e}"))).ok() else {
         return false;
@@ -188,8 +187,6 @@ impl SettingsView {
             }),
             cx.observe_global::<Look>(Self::repaint),
         ];
-        let subs =
-            subs.into_iter().chain(crate::platform::handle(window).map(|h| cx.observe_displays(move |_, _| place::refit(h)))).collect();
         SettingsView {
             id,
             skin,
@@ -202,8 +199,29 @@ impl SettingsView {
             menu: cue_ui::state::Menu::default(),
             flash: None,
             flashed: Rc::new(Cell::new(None)),
+            _refit: crate::platform::handle(window).map(|h| Self::refits(h, window, cx)),
             _subs: subs,
         }
+    }
+
+    /// Keeps the window inside its work area (`place::refit`) after a display change (GPUI's observer) or a work-area change (the window procedure, `on_work_area`, which also keeps its least size within the work area). The refit waits for the update that heard the change to finish: moving the window inside one has GPUI's resize and move callbacks find the app borrowed and drop the new size. The task ends with the view, so no refit reaches a closed window or a later one. Inputs: the window's handle, the window and the context. Return: the display subscription and the task.
+    fn refits(handle: isize, window: &Window, cx: &mut Context<Self>) -> (Subscription, Task<()>) {
+        let (changed, mut changes) = unbounded::<()>();
+        let heard = changed.clone();
+        if !crate::platform::on_work_area(window, move || {
+            let _ = heard.unbounded_send(());
+        }) {
+            note("settings: Windows refused to report work-area changes");
+        }
+        let displays = cx.observe_displays(move |_, _| {
+            let _ = changed.unbounded_send(());
+        });
+        let task = cx.spawn(async move |_, _| {
+            while changes.next().await.is_some() {
+                place::refit(handle);
+            }
+        });
+        (displays, task)
     }
 
     /// The theme changed: the window and its field take the new colours. Input: the context.

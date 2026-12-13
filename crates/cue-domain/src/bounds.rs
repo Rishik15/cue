@@ -1,6 +1,6 @@
 //! File: crates/cue-domain/src/bounds.rs
 //! Purpose: Where a resizable window opens (the GPUI Settings window), as pure arithmetic in physical virtual-screen pixels: its size fitted to a work area and centred in it, or its last normal bounds brought back onto the work area of the monitor they are on now, converted to that monitor's scale and clamped inside it. Negative origins are valid; edges are computed in 64 bits and saturated. Which monitor, its work area and scale, and the window's normal bounds are the OS side's (cue_platform).
-//! Contents: BORDER / least — a window's least size on a work area; Saved — a window's last normal bounds and its monitor's scale, as the settings keep them; read — a stored value checked; fit_logical — a logical size shrunk to a work area; centred — a size centred in a work area; restored — saved bounds on a work area of some scale; clamp — a rectangle moved, and shrunk when larger, into a work area; tests.
+//! Contents: least — a window's least size on a work area, in pixels; Saved — a window's last normal bounds and its monitor's scale, as the settings keep them; read — a stored value checked; fit_logical — a logical size shrunk to a work area; centred — a size centred in a work area; restored — saved bounds on a work area of some scale; clamp — a rectangle moved, and shrunk when larger, into a work area; tests.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -38,13 +38,10 @@ fn physical(size: (f64, f64), work: Rect, scale: f64) -> (i64, i64) {
     ((w * scale).round() as i64, (h * scale).round() as i64)
 }
 
-/// The most Windows' invisible resize border adds round a window's drawn area, in dip, across and down: 8 a side and below at any scale (6.5 measured at 200 %).
-pub const BORDER: f64 = 16.0;
-
-/// A window's least drawn size on a work area: its minimum, made smaller where the work area cannot hold it and its resize border, so Windows never enlarges the window past the work area to meet it. Input: the minimum in dip, the work area in pixels and its scale. Return: width and height in dip.
-pub fn least(min: (f64, f64), work: Rect, scale: f64) -> (f64, f64) {
-    let (w, h) = fit_logical((min.0 + BORDER, min.1 + BORDER), work, scale, 0.0);
-    ((w - BORDER).max(1.0), (h - BORDER).max(1.0))
+/// A window's least size on a work area, in pixels: its minimum (its window rectangle, resize border included), no larger than the work area and never below one pixel, so Windows never enlarges the window past the work area to meet it. Input: the minimum width and height and the work area. Return: the two.
+pub fn least((w, h): (i32, i32), work: Rect) -> (i32, i32) {
+    let span = |a: i32, b: i32| (i64::from(b) - i64::from(a)).clamp(1, i64::from(i32::MAX)) as i32;
+    (w.min(span(work.left, work.right)).max(1), h.min(span(work.top, work.bottom)).max(1))
 }
 
 /// A window of a logical size centred in a work area. Input: the size in dip, the work area in pixels and its scale. Return: the window's rectangle in pixels.
@@ -98,15 +95,17 @@ mod tests {
     /// One 1920 by 1080 monitor with the taskbar on each edge in turn.
     const TASKBAR: [Rect; 4] = [r(0, 0, 1920, 1032), r(0, 48, 1920, 1080), r(48, 0, 1920, 1080), r(0, 0, 1872, 1080)];
 
-    /// A window shrinks to the work area (in logical pixels, with a margin) and never grows or vanishes.
-    /// The minimum stands on a roomy work area and shrinks on one smaller than it and its border, never below one dip.
+    /// The minimum stands on a roomy work area and shrinks to one smaller than it, at negative origins too, never below one pixel.
     #[test]
     fn the_least_size_fits_the_work_area() {
-        assert_eq!(least((640.0, 420.0), r(0, 0, 2880, 1800), 2.0), (640.0, 420.0));
-        assert_eq!(least((640.0, 420.0), r(0, 0, 1000, 700), 2.0), (484.0, 334.0));
-        assert_eq!(least((640.0, 420.0), r(-800, 0, -790, 10), 1.0), (1.0, 1.0));
+        assert_eq!(least((1306, 866), r(0, 0, 2880, 1800)), (1306, 866));
+        assert_eq!(least((1306, 866), r(0, 0, 1000, 700)), (1000, 700));
+        assert_eq!(least((1306, 866), r(-800, 40, -790, 50)), (10, 10));
+        assert_eq!(least((1306, 866), r(10, 10, 10, 5)), (1, 1));
+        assert_eq!(least((1306, 866), r(i32::MIN, 0, i32::MAX, 1800)), (1306, 866));
     }
 
+    /// A window shrinks to the work area (in logical pixels, with a margin) and never grows or vanishes.
     #[test]
     fn windows_shrink_to_fit_the_work_area_and_never_vanish() {
         let area = r(0, 0, 1920, 1040);

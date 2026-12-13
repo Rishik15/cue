@@ -1,8 +1,11 @@
 //! File: crates/cue-app/src/platform/win.rs
 //! Purpose: The Win32 side of the dictionary windows: no frame drawn by the desktop (GPUI's PopUp is created as an overlapped window, so Windows gives it a caption, whose edge shows as a thin line above the transparent margin, and Windows 11's compositor draws its 1 px border and rounds its corners, upstream zed #61508), a Card that a click never activates (`WS_EX_NOACTIVATE`, which GPUI's PopUp kind does not set, and a window procedure answering `WM_MOUSEACTIVATE` with `MA_NOACTIVATE`, since GPUI's answers `MA_ACTIVATE`, which overrides the style; the keyboard stays in the user's app, as Cue's tray menu `popup/mod.rs`), showing a window built hidden without activating it (Tauri's `show`), fading a window as one picture, and ending a window's input while it fades out. Placing, floating, raising and the in-front test are cue_platform's and cue_lib's, called with `handle`.
-//! Contents: SETTINGS_PROC / ON_WORK_AREA / work_area_proc / on_work_area — a window told when the work area changes; hwnd / handle — a GPUI window's handle, as HWND and as cue_platform takes it; set_style — set a window word, logging a warning when Windows refuses; borderless — popup style, no desktop border, square corners; frame / dwm — a whole window's corners and no border, and one compositor attribute; GPUI_PROC / card_proc — GPUI's window procedure and the Card's in front of it; no_activate — add `WS_EX_NOACTIVATE` and `card_proc`; fade — the window's opacity in the desktop compositor; opaque — a window that does not fade, for one Windows refuses to fade; show — show it without activating; disable — no pointer or key reaches it any more.
+//! Contents: SETTINGS_PROC / ON_WORK_AREA / work_area_proc / on_work_area — a window told when the work area changes, its least size within its work area; hwnd / handle — a GPUI window's handle, as HWND and as cue_platform takes it; set_style — set a window word, logging a warning when Windows refuses; borderless — popup style, no desktop border, square corners; frame / dwm — a whole window's corners and no border, and one compositor attribute; GPUI_PROC / card_proc — GPUI's window procedure and the Card's in front of it; no_activate — add `WS_EX_NOACTIVATE` and `card_proc`; fade — the window's opacity in the desktop compositor; opaque — a window that does not fade, for one Windows refuses to fade; show — show it without activating; disable — no pointer or key reaches it any more.
 
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, Ordering};
+
+use cue_domain::bounds;
 
 use gpui_kit::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -14,8 +17,9 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE,
-    LWA_ALPHA, MA_NOACTIVATE, SPI_SETWORKAREA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    WINDOW_LONG_PTR_INDEX, WM_MOUSEACTIVATE, WM_SETTINGCHANGE, WNDPROC, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_POPUP,
+    LWA_ALPHA, MA_NOACTIVATE, MINMAXINFO, SPI_SETWORKAREA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, WINDOW_LONG_PTR_INDEX, WM_GETMINMAXINFO, WM_MOUSEACTIVATE, WM_SETTINGCHANGE, WNDPROC, WS_CAPTION, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_POPUP,
 };
 
 /// The Win32 handle of a GPUI window. Input: the window. Return: the handle, None when GPUI gives none.
@@ -104,26 +108,36 @@ pub fn no_activate(window: &Window) -> bool {
     styled && set_style(hwnd, GWLP_WNDPROC, ours)
 }
 
-/// GPUI's window procedure behind `work_area_proc`, and what to call there with the window's handle when the work area changes.
+/// GPUI's window procedure behind `work_area_proc`.
 static SETTINGS_PROC: AtomicIsize = AtomicIsize::new(0);
-static ON_WORK_AREA: AtomicIsize = AtomicIsize::new(0);
 
-/// A window procedure that calls `ON_WORK_AREA` when Windows says the work area changed (`WM_SETTINGCHANGE` with `SPI_SETWORKAREA`, as Tauri's overlay listens; GPUI tells no observer of it), then passes every message to GPUI's procedure. Input: the message. Return: GPUI's answer. Safety: as `card_proc`, with `SETTINGS_PROC`; `ON_WORK_AREA` holds a `fn(isize)` before this procedure is installed (`on_work_area`).
-unsafe extern "system" fn work_area_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if msg == WM_SETTINGCHANGE && wp.0 == SPI_SETWORKAREA.0 as usize {
-        let on = std::mem::transmute::<isize, fn(isize)>(ON_WORK_AREA.load(Ordering::Acquire));
-        on(hwnd.0 as isize);
-    }
-    let gpui: WNDPROC = std::mem::transmute::<isize, WNDPROC>(SETTINGS_PROC.load(Ordering::Acquire));
-    CallWindowProcW(gpui, hwnd, msg, wp, lp)
+thread_local! {
+    /// What `work_area_proc` calls when the work area changes; GPUI's windows and their procedures live on this thread.
+    static ON_WORK_AREA: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
 }
 
-/// Has a window call `on` with its handle each time the work area changes, with no polling: `work_area_proc` in front of GPUI's procedure. Inputs: the window and what to call. Return: whether it was set. Safety: as `no_activate`; `on` is stored before the procedure that reads it.
-pub fn on_work_area(window: &Window, on: fn(isize)) -> bool {
+/// A window procedure in front of GPUI's: it calls `ON_WORK_AREA` when Windows says the work area changed (`WM_SETTINGCHANGE` with `SPI_SETWORKAREA`, as Tauri's overlay listens; GPUI tells no observer of it), passes every message to GPUI's procedure, and caps the least size GPUI answers to `WM_GETMINMAXINFO` (its fixed minimum) at the work area the window is on now, so Windows never enlarges it past a work area smaller than that minimum. Input: the message. Return: GPUI's answer. Safety: as `card_proc`, with `SETTINGS_PROC`; with `WM_GETMINMAXINFO`, `lp` is the `MINMAXINFO` Windows passes, valid for the call.
+unsafe extern "system" fn work_area_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_SETTINGCHANGE && wp.0 == SPI_SETWORKAREA.0 as usize {
+        ON_WORK_AREA.with_borrow(|on| on.as_ref().map(|on| on()));
+    }
+    let gpui: WNDPROC = std::mem::transmute::<isize, WNDPROC>(SETTINGS_PROC.load(Ordering::Acquire));
+    let answer = CallWindowProcW(gpui, hwnd, msg, wp, lp);
+    if msg == WM_GETMINMAXINFO && lp.0 != 0 {
+        if let Some((work, _)) = cue_platform::work_area_of(hwnd.0 as isize) {
+            let least = &mut (*(lp.0 as *mut MINMAXINFO)).ptMinTrackSize;
+            (least.x, least.y) = bounds::least((least.x, least.y), work);
+        }
+    }
+    answer
+}
+
+/// Puts `work_area_proc` in front of GPUI's procedure on a window: it calls `on` each time the work area changes, with no polling, and keeps the window's least size within the work area it is on. Inputs: the window and what to call (on this thread, inside the window procedure, so it must not reach GPUI's app). Return: whether it was set. Safety: as `no_activate`; `on` is stored before the procedure that reads it.
+pub fn on_work_area(window: &Window, on: impl Fn() + 'static) -> bool {
     let Some(hwnd) = hwnd(window) else {
         return false;
     };
-    ON_WORK_AREA.store(on as usize as isize, Ordering::Release);
+    ON_WORK_AREA.set(Some(Box::new(on)));
     let ours = work_area_proc as *const () as isize;
     let current = unsafe { GetWindowLongPtrW(hwnd, GWLP_WNDPROC) };
     if current != ours {

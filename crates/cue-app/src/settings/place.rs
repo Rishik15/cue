@@ -1,6 +1,6 @@
 //! File: crates/cue-app/src/settings/place.rs
 //! Purpose: Where the Settings window opens and what it remembers (rules R1, R2, R3 and R5 of `.scratch/research/gpui-windowing.md`): its saved normal bounds on the monitor that holds their centre, at that monitor's scale and clamped into its work area; with none, a bad value or that monitor gone, `W` by `H` dip fitted to the work area and centred on the monitor of the window in front, else the pointer's. It reads its normal bounds (never minimized, maximized or snapped) for Cue to save, and after a display change pulls a window left outside its work area back in. The arithmetic is `cue_domain::bounds`, the OS calls cue_platform's and cue_lib's.
-//! Contents: target — the monitor and saved bounds to open on; least — the minimum size there; opening — the bounds to open at; frame — the invisible resize border round the drawn area; remembered — the bounds to save; refit — the window back inside its work area (after a display or work-area change); centre — a rectangle's middle.
+//! Contents: target — the monitor and saved bounds to open on; opening — the bounds to open at; frame — the invisible resize border round the drawn area; remembered — the bounds to save; refit — the window back inside its work area (after a display or work-area change); centre — a rectangle's middle.
 
 use cue_domain::bounds::{self, Saved};
 use cue_domain::geometry::Rect;
@@ -23,13 +23,6 @@ pub fn target(saved: Option<&Value>) -> Option<(Option<Saved>, Rect, f32)> {
         let (work, scale) = cue_platform::work_area_of(host::foreground_window()).or_else(|| cue_platform::work_area_of(0))?;
         Some((None, work, scale))
     })
-}
-
-/// The window's least drawn size where it opens: `MIN`, smaller on a work area that cannot hold it (`bounds::least`). Inputs: the target and the minimum in dip. Return: width and height in dip, the minimum when there is no target.
-pub fn least(target: Option<&(Option<Saved>, Rect, f32)>, min: (f32, f32)) -> (f32, f32) {
-    let Some(&(_, work, scale)) = target else { return min };
-    let (w, h) = bounds::least((f64::from(min.0), f64::from(min.1)), work, f64::from(scale));
-    (w as f32, h as f32)
 }
 
 /// Where the window opens, in physical pixels (its window rectangle, which holds Windows' invisible resize border round the drawn `W` by `H`): the saved bounds on their monitor, else centred on the target's work area. Input: the target and the resize border's total width and height in dip. Return: the rectangle.

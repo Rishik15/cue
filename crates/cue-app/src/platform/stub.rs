@@ -50,7 +50,7 @@ pub fn opaque(_: &Window) -> bool {
 }
 
 /// As `win::on_work_area`. Return: true.
-pub fn on_work_area(_: &Window, _: fn(isize)) -> bool {
+pub fn on_work_area(_: &Window, _: impl Fn() + 'static) -> bool {
     true
 }
 
